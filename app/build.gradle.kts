@@ -16,7 +16,14 @@ val hasSigningConfig =
     !keystoreProps.getProperty("RELEASE_STORE_PASSWORD").isNullOrBlank() &&
     !keystoreProps.getProperty("RELEASE_KEY_PASSWORD").isNullOrBlank()
 
+val task33NativeLauncherSpike = providers.gradleProperty("task33NativeLauncherSpike").orNull == "true"
+
 android {
+    if (task33NativeLauncherSpike) {
+        sourceSets.getByName("debug").jniLibs.srcDir(rootProject.file(".tooling/task33-native-launcher/jniLibs"))
+        sourceSets.getByName("androidTest").java.srcDir(rootProject.file("tools/task33-native-launcher/androidTest"))
+    }
+
     namespace = "com.example.qqaihelper"
     compileSdk {
         version = release(37)
