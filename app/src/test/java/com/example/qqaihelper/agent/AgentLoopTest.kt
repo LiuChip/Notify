@@ -84,28 +84,39 @@ class AgentLoopTest {
         assertEquals(RunStatus.ROLLED_BACK, h.state.state.value.status)
     }
 
-    @Test fun nextProposalWaitsForCancelledProposalToFinishDiscarding() = runBlocking {
+    @Test fun nextProposalWaitsForCancelledProposalToFinishDiscarding() =
+        assertCleanupPrecedesNextProposal(separateLoops = false)
+
+    @Test fun distinctLoopsSharingDependenciesWaitForCancelledProposalCleanup() =
+        assertCleanupPrecedesNextProposal(separateLoops = true)
+
+    private fun assertCleanupPrecedesNextProposal(separateLoops: Boolean) = runBlocking {
         val state = RunStateStore()
         val events = mutableListOf<String>()
         val discardStarted = CompletableDeferred<Unit>()
         val releaseDiscard = CompletableDeferred<Unit>()
         var begun = 0
         var modelCalls = 0
-        val loop = AgentLoop(object : LlmClient {
+        val model = object : LlmClient {
             override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
                 if (++modelCalls == 1) awaitCancellation()
                 return FINAL
             }
-        }, ToolCatalog(emptyList(), DefaultAgentPermission()), state, object : ProposalLifecycle {
+        }
+        val catalog = ToolCatalog(emptyList(), DefaultAgentPermission())
+        val lifecycle = object : ProposalLifecycle {
             override fun begin(): String = "tid-${++begun}".also { events += "begin $it" }
             override suspend fun discard(transactionId: String) {
                 discardStarted.complete(Unit)
                 releaseDiscard.await()
                 events += "discard $transactionId"
             }
-        }, ProposalToolDispatcher { _, _, _ -> error("No tools expected") })
-        val first = launch(start = CoroutineStart.UNDISPATCHED) { loop.propose("first") }
-        val second = async(start = CoroutineStart.UNDISPATCHED) { loop.propose("second") }
+        }
+        val dispatcher = ProposalToolDispatcher { _, _, _ -> error("No tools expected") }
+        val firstLoop = AgentLoop(model, catalog, state, lifecycle, dispatcher)
+        val secondLoop = if (separateLoops) AgentLoop(model, catalog, state, lifecycle, dispatcher) else firstLoop
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { firstLoop.propose("first") }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { secondLoop.propose("second") }
         try {
             first.cancel()
             discardStarted.await()

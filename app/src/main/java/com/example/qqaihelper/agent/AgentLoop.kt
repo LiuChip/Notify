@@ -38,9 +38,6 @@ class AgentLoop(
     private val proposals: ProposalLifecycle,
     private val dispatcher: ProposalToolDispatcher
 ) {
-    // Keep the lock through staging cleanup, including cleanup after caller cancellation.
-    private val proposalMutex = Mutex()
-
     suspend fun propose(input: String, onProgress: (RunProgress) -> Unit = {}): String =
         proposalMutex.withLock { runProposal(input, onProgress) }
 
@@ -186,6 +183,9 @@ class AgentLoop(
 
     private companion object {
         const val ROUND_TIMEOUT_MS = 60_000L
+        // All loop instances serialize access to staging through cancellation cleanup.
+        private val proposalMutex = Mutex()
+
         const val MAX_IDLE_ROUNDS = 3
         const val MAX_JSON_DEPTH = 32
         val LIFECYCLE_TOOLS = setOf("begin_transaction", "commit_transaction", "rollback_transaction")
