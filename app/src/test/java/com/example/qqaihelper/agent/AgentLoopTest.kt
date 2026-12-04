@@ -1,0 +1,255 @@
+package com.example.qqaihelper.agent
+
+import com.example.qqaihelper.ai.LlmClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Delay
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.coroutines.CoroutineContext
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AgentLoopTest {
+    @Test fun feedsToolObservationsBackAndReturnsTrustedPreviewId() = runBlocking {
+        val h = Harness()
+        val model = Model(listOf(CALL, FINAL))
+        val progress = mutableListOf<RunProgress>()
+        assertEquals(TID, h.loop(model).propose("private calendar input", progress::add))
+        assertEquals(listOf(TID to "list_items"), h.calls)
+        assertTrue(model.requests[1].contains("calendar observation"))
+        assertTrue(model.requests[0].contains("private calendar input"))
+        assertFalse(progress.any { "private calendar input" in it.message || "calendar observation" in it.message })
+        assertEquals(RunStatus.PREVIEW, h.state.state.value.status)
+        assertTrue(h.discarded.isEmpty())
+    }
+
+    @Test fun stopsBeforeFourthRoundAfterThreeToolLessResponses() = runBlocking {
+        val h = Harness()
+        val model = Model(listOf("continue", "still planning", "almost done", CALL, FINAL))
+        expectFailure<AgentLoopFailure> { h.loop(model).propose("organize") }
+        assertEquals(3, model.requests.size)
+        assertTrue(h.calls.isEmpty())
+        assertEquals(listOf(TID), h.discarded)
+        assertEquals(RunStatus.ROLLED_BACK, h.state.state.value.status)
+    }
+
+    @Test fun progressingToolsResetStallCounterAndAllowMoreThanTwentyRounds() = runBlocking {
+        val h = Harness()
+        val model = Model(List(21) { listOf("plan", "continue", CALL) }.flatten() + FINAL)
+        assertEquals(TID, h.loop(model).propose("organize"))
+        assertEquals(21, h.calls.size)
+        assertEquals(64, h.state.state.value.round)
+    }
+
+    @Test fun roundDeadlineIncludesDispatchAndRestartsForEachRound() = runBlocking {
+        val clock = VirtualDeadlines()
+        val h = Harness(dispatch = { awaitCancellation() })
+        val model = Model(listOf("planning", CALL)) { clock.elapseBy(30_000) }
+        var failure: AgentLoopFailure? = null
+        val job = launch(clock, start = CoroutineStart.UNDISPATCHED) {
+            failure = expectFailure { h.loop(model).propose("organize") }
+        }
+        assertEquals(60_000L, clock.now)
+        assertEquals(listOf(60_000L, 60_000L), model.budgets)
+        clock.elapseBy(29_999)
+        assertTrue(job.isActive)
+        assertTrue(h.discarded.isEmpty())
+        clock.elapseBy(1)
+        job.join()
+        assertNotNull(failure)
+        assertEquals(listOf(TID), h.discarded)
+        assertEquals(RunStatus.FAILED, h.state.state.value.status)
+    }
+
+    @Test fun cancellationDiscardsStagingAndPropagates() = runBlocking {
+        val h = Harness()
+        val model = Model(listOf(FINAL)) { awaitCancellation() }
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { h.loop(model).propose("organize") }
+        job.cancelAndJoin()
+        assertTrue(job.isCancelled)
+        assertEquals(listOf(TID), h.discarded)
+        assertEquals(RunStatus.ROLLED_BACK, h.state.state.value.status)
+    }
+
+    @Test fun nextProposalWaitsForCancelledProposalToFinishDiscarding() = runBlocking {
+        val state = RunStateStore()
+        val events = mutableListOf<String>()
+        val discardStarted = CompletableDeferred<Unit>()
+        val releaseDiscard = CompletableDeferred<Unit>()
+        var begun = 0
+        var modelCalls = 0
+        val loop = AgentLoop(object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                if (++modelCalls == 1) awaitCancellation()
+                return FINAL
+            }
+        }, ToolCatalog(emptyList(), DefaultAgentPermission()), state, object : ProposalLifecycle {
+            override fun begin(): String = "tid-${++begun}".also { events += "begin $it" }
+            override suspend fun discard(transactionId: String) {
+                discardStarted.complete(Unit)
+                releaseDiscard.await()
+                events += "discard $transactionId"
+            }
+        }, ProposalToolDispatcher { _, _, _ -> error("No tools expected") })
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { loop.propose("first") }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { loop.propose("second") }
+        try {
+            first.cancel()
+            discardStarted.await()
+            assertEquals(listOf("begin tid-1"), events)
+            assertEquals(1L, state.state.value.runId)
+        } finally {
+            releaseDiscard.complete(Unit)
+        }
+        first.join()
+        assertEquals("tid-2", second.await())
+        assertEquals(listOf("begin tid-1", "discard tid-1", "begin tid-2"), events)
+        assertEquals(RunStatus.PREVIEW, state.state.value.status)
+    }
+
+    @Test fun malformedProtocolFailsInFirstRoundWithoutDispatch() = runBlocking {
+        val malformed = listOf(
+            """{'tool':'list_items','args':{}}""",
+            """{"tool":"list_items","args":{},}""",
+            """[{"tool":"list_items","args":{}}]""",
+            """{"tool":"list_items","tool":"list_items","args":{}}""",
+            """{"tool":"list_items","args":{}} {"final":"preview-ready"}"""
+        )
+        for (response in malformed) {
+            val h = Harness()
+            val model = Model(listOf(response, FINAL))
+            expectFailure<AgentLoopFailure> { h.loop(model).propose("organize") }
+            assertEquals(1, model.requests.size)
+            assertTrue(h.calls.isEmpty())
+            assertEquals(listOf(TID), h.discarded)
+            assertEquals(RunStatus.FAILED, h.state.state.value.status)
+        }
+    }
+
+    @Test fun toolFailureDiscardsStagingWithoutLeakingFailureTextInRunState() = runBlocking {
+        val h = Harness(dispatch = { error("private tool failure details") })
+        expectFailure<IllegalStateException> { h.loop(Model(listOf(CALL))).propose("organize") }
+        assertEquals(listOf(TID), h.discarded)
+        assertEquals(RunStatus.FAILED, h.state.state.value.status)
+        assertFalse(h.state.state.value.message.contains("private tool failure details"))
+    }
+
+    @Test fun privilegedOrUnknownToolsCannotReachDispatcherOrAppearInToolMetadata() = runBlocking {
+        for (name in listOf("commit_transaction", "rollback_transaction", "begin_transaction", "python")) {
+            val h = Harness()
+            val model = Model(listOf("""{"tool":"$name","args":{}}"""))
+            expectFailure<AgentPermissionDenied> { h.loop(model).propose("organize") }
+            assertTrue(model.systems.single().contains("list_items"))
+            assertFalse(model.systems.single().contains(name))
+            assertTrue(h.calls.isEmpty())
+            assertEquals(listOf(TID), h.discarded)
+        }
+    }
+
+    @Test fun rejectsModelSuppliedTransactionId() = runBlocking {
+        val h = Harness()
+        val model = Model(listOf("""{"tool":"list_items","args":{"transaction_id":"someone-elses-tid"}}"""))
+        expectFailure<AgentLoopFailure> { h.loop(model).propose("organize") }
+        assertTrue(h.calls.isEmpty())
+        assertEquals(listOf(TID), h.discarded)
+    }
+
+    @Test fun termuxRunnerReportsUnavailableInsteadOfPretendingToExecute() = runBlocking {
+        assertEquals(PythonResult.Unavailable, TermuxPythonRunner().run(listOf("python3", "tool.py"), 1_000))
+    }
+
+    private class Harness(private val dispatch: suspend () -> Unit = {}) {
+        val state = RunStateStore()
+        val calls = mutableListOf<Pair<String, String>>()
+        val discarded = mutableListOf<String>()
+        private val catalog = ToolCatalog(listOf("list_items", "begin_transaction", "commit_transaction", "rollback_transaction").map { tool ->
+            object : AgentTool {
+                override val name = tool
+                override val arguments = "{}"
+                override val description = "Schedule tool"
+                override suspend fun execute(args: JSONObject) = JSONObject().put("items", "calendar observation")
+            }
+        }, DefaultAgentPermission())
+
+        fun loop(model: LlmClient): AgentLoop = AgentLoop(model, catalog, state, object : ProposalLifecycle {
+            override fun begin(): String = TID
+            override suspend fun discard(transactionId: String) { discarded += transactionId }
+        }, ProposalToolDispatcher { tid, tool, args ->
+            calls += tid to tool
+            dispatch()
+            catalog.dispatch(tool, args)
+        })
+    }
+
+    private class Model(replies: List<String>, private val beforeReply: suspend () -> Unit = {}) : LlmClient {
+        private val script = replies.iterator()
+        val systems = mutableListOf<String>()
+        val requests = mutableListOf<String>()
+        val budgets = mutableListOf<Long>()
+        override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+            systems += system
+            requests += user
+            budgets += timeoutMs
+            beforeReply()
+            return script.next()
+        }
+    }
+
+    // The module does not depend on coroutines-test. Drive withTimeout's Delay clock directly.
+    @OptIn(InternalCoroutinesApi::class)
+    private class VirtualDeadlines : CoroutineDispatcher(), Delay {
+        private data class Deadline(val time: Long, val callback: Runnable)
+        private val deadlines = mutableListOf<Deadline>()
+        var now = 0L
+            private set
+
+        override fun isDispatchNeeded(context: CoroutineContext) = false
+        override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
+        override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: kotlinx.coroutines.CancellableContinuation<Unit>) =
+            error("Only withTimeout deadlines are expected")
+
+        override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext): DisposableHandle {
+            val deadline = Deadline(now + timeMillis, block)
+            deadlines += deadline
+            return DisposableHandle { deadlines.remove(deadline) }
+        }
+
+        fun elapseBy(millis: Long) {
+            val end = now + millis
+            while (true) {
+                val next = deadlines.filter { it.time <= end }.minByOrNull { it.time } ?: break
+                deadlines.remove(next)
+                now = next.time
+                next.callback.run()
+            }
+            now = end
+        }
+    }
+
+    private suspend inline fun <reified T : Throwable> expectFailure(block: () -> Unit): T {
+        try { block() } catch (e: Throwable) {
+            if (e is T) return e
+            throw e
+        }
+        throw AssertionError("Expected ${T::class.simpleName}")
+    }
+
+    companion object {
+        private const val TID = "trusted-tid"
+        private const val CALL = """{"tool":"list_items","args":{"event_id":1}}"""
+        private const val FINAL = """{"final":"preview-ready"}"""
+    }
+}
