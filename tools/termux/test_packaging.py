@@ -87,6 +87,21 @@ class PackagingFixtures(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('Invalid LOAD segment alignment', result.stderr)
 
+    def test_reject_links_in_staged_inputs(self):
+        for relative in ('MANIFEST.sha256', 'bin/python3', 'lib/python3', 'lib/python3/os.py'):
+            with self.subTest(relative=relative):
+                entry = self.stage/relative
+                outside = self.base/'outside'
+                entry.rename(outside)
+                entry.symlink_to(outside, target_is_directory=outside.is_dir())
+                try:
+                    result = self.run_pack()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('unsupported staged entry', result.stderr)
+                finally:
+                    entry.unlink()
+                    outside.rename(entry)
+
     def test_reject_elf_disguised_as_stdlib_data(self):
         (self.stage/'lib/python3/bad.py').write_bytes(b'\x7fELFfixture')
         r=self.run_pack(); self.assertNotEqual(r.returncode,0)

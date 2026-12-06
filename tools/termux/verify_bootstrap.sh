@@ -37,12 +37,16 @@ for fields in loads:
     if alignment < 0x4000 or alignment & (alignment - 1):
         raise SystemExit(f'Invalid LOAD segment alignment: {raw}')
 PY
-unzip -Z1 "$zipf" | grep -q '^MANIFEST.sha256$' || { echo "ZIP missing internal manifest" >&2; exit 1; }
-if unzip -Z1 "$zipf" | grep -Ev '^(lib/python3(/|$)|MANIFEST.sha256$)' | grep -q .; then echo "ZIP contains non-data or native entry" >&2; exit 1; fi
 python3 - "$zipf" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
-    library = [entry for entry in z.infolist()
+    entries = z.infolist()
+    if not any(entry.filename == 'MANIFEST.sha256' for entry in entries):
+        raise SystemExit('ZIP missing internal manifest')
+    if any(entry.filename != 'MANIFEST.sha256' and not entry.filename.startswith('lib/python3/')
+           for entry in entries):
+        raise SystemExit('ZIP contains non-data or native entry')
+    library = [entry for entry in entries
                if entry.filename.startswith('lib/python3/') and not entry.is_dir()]
     if not library:
         raise SystemExit('ZIP missing standard-library data')

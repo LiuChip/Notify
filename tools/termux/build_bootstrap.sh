@@ -6,6 +6,9 @@ ndk=${1%/}; stage=${2%/}; out=${3:-.tooling/termux}
 [[ "$ndk" = /* && "$stage" = /* ]] || usage
 [[ -f "$ndk/source.properties" ]] || { echo "NDK not found: $ndk" >&2; exit 2; }
 awk '$1=="Pkg.Revision" && $2=="=" && $3=="28.2.13676358" {ok=1} END{exit !ok}' "$ndk/source.properties" || { echo "Expected NDK 28.2.13676358" >&2; exit 2; }
+for entry in "$stage" "$stage/bin" "$stage/bin/python3" "$stage/lib" "$stage/lib/python3" "$stage/MANIFEST.sha256"; do
+    [[ ! -L "$entry" ]] || { echo "unsupported staged entry: $entry" >&2; exit 2; }
+done
 [[ -f "$stage/bin/python3" ]] || { echo "Missing staged bin/python3 (build reviewed CPython first)" >&2; exit 2; }
 [[ -f "$stage/MANIFEST.sha256" ]] || { echo "Missing staged MANIFEST.sha256" >&2; exit 2; }
 out=$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$out")
@@ -18,6 +21,9 @@ allowed=[]
 base=os.path.join(stage, 'lib/python3')
 for root, dirs, files in os.walk(base):
     dirs.sort(); files.sort()
+    for directory in dirs:
+        p=os.path.join(root,directory)
+        if os.path.islink(p): raise SystemExit(f'unsupported staged entry: {p}')
     for f in files:
         p=os.path.join(root,f)
         if os.path.islink(p) or not os.path.isfile(p): raise SystemExit(f'unsupported staged entry: {p}')
