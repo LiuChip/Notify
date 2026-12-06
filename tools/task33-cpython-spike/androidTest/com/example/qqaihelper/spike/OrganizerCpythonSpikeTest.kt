@@ -153,6 +153,41 @@ class OrganizerCpythonSpikeTest {
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(grouped.id).status)
             assertEquals(null, itemEvent())
             assertTrue(graph.events.listWithSummary().isEmpty())
+
+            stagedItemId = null
+            val db = graph.helper.writableDatabase
+            val sourceEvents = listOf("Interview", "Application").map { sourceTitle ->
+                db.compileStatement("INSERT INTO event(title,created_at) VALUES(?,'2026-01-01T00:00:00.000Z')").use {
+                    it.bindString(1, sourceTitle)
+                    it.executeInsert()
+                }
+            }
+            db.execSQL("UPDATE item SET event_id=? WHERE id=?", arrayOf(sourceEvents.first(), itemId))
+            db.execSQL("INSERT INTO item(event_id,title,type,due,created_at) " +
+                "VALUES(?,'Second memo','memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')",
+                arrayOf(sourceEvents.last()))
+            val now = graph.clock.now()
+            fun membership() = graph.items.queryEffective(now).associate { it.id to it.eventId }
+            val originalMembership = membership()
+            toolCall = """{"tool":"merge_events","args":{"ids":[${sourceEvents.joinToString(",")}],"title":"Job search"}}"""
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(flow.propose("Merge events")).status)
+            val merged = graph.events.listWithSummary().single { it.status == "active" }
+            val mergedMembership = membership()
+            assertEquals(originalMembership.keys.associateWith { merged.id }, mergedMembership)
+
+            toolCall = """{"tool":"split_event","args":{"event_id":${merged.id}}}"""
+            val split = flow.propose("Restore the original events")
+            assertEquals(8, requests.size)
+            assertEquals(1, requests.last().length())
+            assertEquals(merged.id, requests.last().getLong("event_id"))
+            assertTrue(split.changes.single().description.contains("Interview"))
+            assertEquals(mergedMembership, membership())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(split).status)
+            assertEquals(originalMembership, membership())
+            assertEquals("archived", graph.events.get(merged.id)?.status)
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(split.id).status)
+            assertEquals(mergedMembership, membership())
+            assertEquals("active", graph.events.get(merged.id)?.status)
         } finally {
             graph.close()
             context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
