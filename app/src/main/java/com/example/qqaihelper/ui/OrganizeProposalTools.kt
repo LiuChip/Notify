@@ -112,10 +112,12 @@ internal class OrganizeProposalTools(
                     val value = args.get("event_ref") as? String ?: error("Invalid event reference")
                     require(value.startsWith("$id:") && value.substringAfter(':').toIntOrNull()?.let { it > 0 } == true)
                     // Store independently checks that the staged event was actually created before this operation.
+                    pythonCreateEvent?.validateGrouping("attach_item", mapOf("item_id" to item, "event_ref" to value))
                     EventRef(value)
                 } else {
                     val event = args.id("event_id")
                     require(graph.events.get(event) != null)
+                    pythonCreateEvent?.validateGrouping("attach_item", mapOf("item_id" to item, "event_id" to event))
                     EventRef(event.toString())
                 }
                 store.record(id, ChangeOperation.Attach(item, ref))
@@ -123,7 +125,9 @@ internal class OrganizeProposalTools(
             }
             Tool.DETACH -> {
                 args.requireKeys("item_id")
-                store.record(id, ChangeOperation.Attach(args.validItemId(), null))
+                val item = args.validItemId()
+                pythonCreateEvent?.validateGrouping("detach_item", mapOf("item_id" to item))
+                store.record(id, ChangeOperation.Attach(item, null))
                 JSONObject().put("staged", true)
             }
             Tool.DELETE -> {

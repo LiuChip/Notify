@@ -15,13 +15,24 @@ internal class PythonCreateEventTool(private val script: File, private val runne
 
     private suspend fun propose(title: String, eventId: Long?): String {
         val kind = if (eventId == null) "create_event" else "rename_event"
-        fun reject(): Nothing = throw AgentLoopFailure("Python ${kind.replace('_', '-')} proposal failed")
         val expected = title.trim()
         if (expected.isEmpty() || expected.length > 200 || expected.any(Char::isISOControl) ||
             (eventId != null && eventId <= 0)
-        ) reject()
-        val request = JSONObject().put("title", title).put("event_id", eventId).toString()
-        val result = runner.run(listOf("python3", script.absolutePath, request), TIMEOUT_MS)
+        ) reject(kind)
+        val fields = mutableMapOf<String, Any>("title" to expected)
+        if (eventId != null) fields["event_id"] = eventId
+        validate(kind, JSONObject(fields).put("title", title), fields)
+        return expected
+    }
+
+    suspend fun validateGrouping(kind: String, fields: Map<String, Any>) {
+        require(kind == "attach_item" || kind == "detach_item")
+        validate(kind, JSONObject(fields), fields)
+    }
+
+    private suspend fun validate(kind: String, request: JSONObject, fields: Map<String, Any>) {
+        fun reject(): Nothing = reject(kind)
+        val result = runner.run(listOf("python3", script.absolutePath, request.toString()), TIMEOUT_MS)
         currentCoroutineContext().ensureActive()
         if (result !is PythonResult.Completed || result.exitCode != 0) reject()
         val reply = try {
@@ -33,17 +44,17 @@ internal class PythonCreateEventTool(private val script: File, private val runne
             reject()
         }
         val operation = reply.optJSONObject("operation") ?: reject()
-        val returnedId = when (val value = operation.opt("event_id")) {
-            is Int -> value.toLong()
-            is Long -> value
-            else -> null
-        }
         if (reply.length() != 2 || reply.opt("ok") != true ||
-            operation.length() != (if (eventId == null) 2 else 3) ||
-            operation.opt("kind") != kind || operation.opt("title") != expected || returnedId != eventId
+            operation.length() != fields.size + 1 || operation.opt("kind") != kind ||
+            fields.any { (key, expected) ->
+                val actual = operation.opt(key)
+                if (expected is Long && actual is Int) actual.toLong() != expected else actual != expected
+            }
         ) reject()
-        return expected
     }
+
+    private fun reject(kind: String): Nothing =
+        throw AgentLoopFailure("Python ${kind.replace('_', '-')} proposal failed")
 
     private companion object {
         const val TIMEOUT_MS = 5_000L

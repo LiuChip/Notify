@@ -68,6 +68,34 @@ class PythonCreateEventToolTest {
         }
     }
 
+    @Test fun groupingRequiresExactTypedArgumentsInTheReply() = runBlocking {
+        val ref = "123e4567-e89b-12d3-a456-426614174000:1"
+        for ((kind, fields) in listOf(
+            "attach_item" to mapOf("item_id" to 3L, "event_id" to 7L),
+            "attach_item" to mapOf("item_id" to 3L, "event_ref" to ref),
+            "detach_item" to mapOf("item_id" to 3L)
+        )) {
+            val response = JSONObject().put("ok", true)
+                .put("operation", JSONObject(fields).put("kind", kind))
+            tool { argv, _ ->
+                val request = JSONObject(argv.last())
+                assertEquals(fields.size, request.length())
+                for ((key, value) in fields) assertEquals(value.toString(), request.get(key).toString())
+                result(response.toString())
+            }.validateGrouping(kind, fields)
+
+            for (wrongId in listOf("3", 4, 3.5)) {
+                response.getJSONObject("operation").put("item_id", wrongId)
+                try {
+                    tool { _, _ -> result(response.toString()) }.validateGrouping(kind, fields)
+                    fail("Expected the grouping operation to be rejected")
+                } catch (failure: AgentLoopFailure) {
+                    assertEquals("Python ${kind.replace('_', '-')} proposal failed", failure.message)
+                }
+            }
+        }
+    }
+
     private suspend fun assertRejected(tool: PythonCreateEventTool) {
         try {
             tool.proposeTitle("Review")
