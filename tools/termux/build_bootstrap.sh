@@ -25,6 +25,8 @@ for top in ('lib/python3', 'lib/python3/site-packages'):
             for f in files:
                 p=os.path.join(root,f)
                 if os.path.islink(p) or not os.path.isfile(p): raise SystemExit(f'unsupported staged entry: {p}')
+                with open(p, 'rb') as fh:
+                    if fh.read(4) == b'\x7fELF': raise SystemExit(f'native ELF in data stage: {p}')
                 allowed.append(os.path.relpath(p, stage))
 allowed.append('MANIFEST.sha256')
 missing=[p for p in allowed if not os.path.isfile(os.path.join(stage,p))]

@@ -1,0 +1,19 @@
+# Android runtime feasibility checkpoint
+
+Status: source and builder metadata inspected; no Termux or Android CPython artifact built in this checkpoint. The existing ARM64 APK launcher probe verifies argv execution from `nativeLibraryDir` on API 35, not interpreter startup, extension loading, package installs or app integration. Do not treat either the probe or the fixture packaging tests as runtime acceptance.
+
+## Selected approach: app-specific Termux build
+
+- Candidate source inspected: [`termux/termux-packages` at `ee0f661dc396036e091e0c2b46d6bf7f0923c8e1`](https://github.com/termux/termux-packages/tree/ee0f661dc396036e091e0c2b46d6bf7f0923c8e1). Its `packages/python/build.sh` specifies CPython 3.14.10, pinned source archives and dependencies including SQLite, libffi and OpenSSL. Its `scripts/properties.sh` defaults to NDK 30 and `com.termux`, so this revision does not match the project's current packaging gate (NDK 28.2.13676358) or application ID (`com.example.qqaihelper`). Resolve the NDK mismatch with a compatible source/image pair or explicitly re-qualify the build and update the packaging contract. Do not silently override the SDK/NDK fields and assume the result is supported.
+- `scripts/build-bootstraps.sh` builds packages from source (rather than consuming the stock archive) and advertises `--architectures aarch64` and `--add python`. Review the package-ID/prefix changes in `scripts/properties.sh` and pin those changes and all dependencies before executing the builder. The published builder `ghcr.io/termux/package-builder:latest` resolved at inspection to index `sha256:a57cb23864419a08c2968af1a3d833d56ce3d5a40c10662710823dad5a13c4be`, with one runnable manifest, Linux/amd64 `sha256:8ccc8295d548427a202f81e798badf4a2b55193f91887c0cfa06ef5542da80aa`. This confirms availability, not correspondence to the chosen source commit. The Darwin arm64 host has the Docker CLI, but `docker version` currently fails because `/Users/liuchip/.docker/run/docker.sock` does not exist. No build was attempted using that image.
+- Changing the app ID resolves a prefix mismatch only. Keep the executable and native libraries in APK-managed locations; keep stdlib data, scripts and pure-Python packages in app-private writable data. A successful interpreter launch does not prove that `pkg` can install executable packages or that compiled `pip` packages can be used. Test both separately with target SDK 37 on Android. Do not lower target SDK, execute binaries from writable app data or claim arbitrary native dependency installation on the basis of a pure-Python smoke test.
+
+## Comparison only: upstream CPython for Android
+
+- [`v3.14.4` (`23116f998f6789d8c2fbe5ed5b8146854c8c2a4f`)](https://github.com/python/cpython/tree/23116f998f6789d8c2fbe5ed5b8146854c8c2a4f/Android) documents a macOS/Linux cross-build via `Android/android.py build aarch64-linux-android`. This revision defaults to NDK 27.3.13750724 and API 24; `android-env.sh` uses 16 KiB segment alignment, and `android.py` configures a shared Python build and fetches versioned dependency bundles. No upstream build was run. This could isolate interpreter-loading problems, but is not a substitute for the selected Termux bootstrap or its package-management acceptance criteria.
+
+## Required proof before acceptance
+
+1. Record reviewed source/image/toolchain digests, app-prefix patch, dependency hashes and license notices. Build in an isolated Linux environment and verify reproducibility and executable/data separation.
+2. Install the target-37 APK and run Python from the package's native library directory on ARM64. Record `sys.version`, app-private startup, `import sqlite3, ssl, zlib`, and SQLite round-trip against an isolated test database.
+3. Run the packaged DOCX converter and a Python organizer operation through app code. Check preview, confirmation, cancellation and rollback. Validate runtime package installation separately; document what remains unsupported.

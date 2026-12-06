@@ -13,4 +13,11 @@ awk '/LOAD/ { if ($NF !~ /^0x(4000|[89a-fA-F][0-9a-fA-F]{3,})$/) bad=1 } END { e
 unzip -Z1 "$zipf" | grep -q '^lib/python3/' || { echo "ZIP missing standard-library data" >&2; exit 1; }
 unzip -Z1 "$zipf" | grep -q '^MANIFEST.sha256$' || { echo "ZIP missing internal manifest" >&2; exit 1; }
 if unzip -Z1 "$zipf" | grep -Ev '^(lib/python3(/|$)|MANIFEST.sha256$)' | grep -q .; then echo "ZIP contains non-data or native entry" >&2; exit 1; fi
+python3 - "$zipf" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    for name in z.namelist():
+        if name.startswith('lib/python3/') and z.read(name).startswith(b'\x7fELF'):
+            raise SystemExit('ZIP contains ELF native payload: '+name)
+PY
 printf 'Verified Task32 payload: SHA-256, AArch64 PIE, 16KiB LOAD alignment, stdlib data.\n'
