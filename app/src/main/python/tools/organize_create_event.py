@@ -47,6 +47,11 @@ def proposal(payload):
         if not valid_id(event_id):
             return INVALID
         return {"ok": True, "operation": {"kind": "split_event", "event_id": event_id}}
+    if request.keys() == {"ids"}:
+        ids = request["ids"]
+        if not isinstance(ids, list) or not ids or not all(map(valid_id, ids)) or len(set(ids)) != len(ids):
+            return INVALID
+        return {"ok": True, "operation": {"kind": "delete_items", "ids": ids}}
     if request.keys() == {"title"}:
         operation = {"kind": "create_event"}
     elif request.keys() == {"event_id", "title"}:

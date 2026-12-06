@@ -133,6 +133,7 @@ internal class OrganizeProposalTools(
             Tool.DELETE -> {
                 args.requireKeys("ids")
                 val items = args.availableItems(minimum = 1)
+                pythonCreateEvent?.validateDelete(items.map { it.id })
                 val deletedAt = ScheduleTime.iso(graph.clock.now())
                 items.forEach { store.record(id, ChangeOperation.SoftDelete(it.id, deletedAt)) }
                 JSONObject().put("staged_count", items.size)

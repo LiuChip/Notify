@@ -83,3 +83,16 @@ class OrganizeCreateEventTest(unittest.TestCase):
             with self.subTest(event_id=event_id):
                 self.assertFalse(self.run_tool({"event_id": event_id})["ok"])
         self.assertFalse(self.run_tool({"event_id": 9, "transaction_id": "other"})["ok"])
+
+    def test_delete_preserves_the_requested_ids_and_order(self):
+        for ids in [[7], [7, 2, 2**63 - 1]]:
+            with self.subTest(ids=ids):
+                self.assertEqual(self.run_tool({"ids": ids}), {
+                    "ok": True, "operation": {"kind": "delete_items", "ids": ids},
+                })
+
+    def test_delete_rejects_empty_duplicate_or_invalid_ids(self):
+        for ids in [[], [7, 7], [True], [0], [-1], [7.0], ["7"], [2**63], "7", None]:
+            with self.subTest(ids=ids):
+                self.assertFalse(self.run_tool({"ids": ids})["ok"])
+        self.assertFalse(self.run_tool({"ids": [7], "transaction_id": "other"})["ok"])

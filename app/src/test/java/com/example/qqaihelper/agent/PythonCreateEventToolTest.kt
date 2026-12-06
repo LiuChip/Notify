@@ -115,6 +115,24 @@ class PythonCreateEventToolTest {
         }
     }
 
+    @Test fun deleteRequiresTheSameOrderedIntegerIds() = runBlocking {
+        val ids = listOf(7L, Long.MAX_VALUE)
+        fun reply(values: String) = """{"ok":true,"operation":{"kind":"delete_items","ids":$values}}"""
+        tool { argv, _ ->
+            assertEquals("""{"ids":[7,${Long.MAX_VALUE}]}""", argv.last())
+            result(reply("[7,${Long.MAX_VALUE}]"))
+        }.validateDelete(ids)
+        for (values in listOf("[${Long.MAX_VALUE},7]", "[8,${Long.MAX_VALUE}]", "[7]",
+            "[7,${Long.MAX_VALUE},9]", "[\"7\",${Long.MAX_VALUE}]", "[7.0,${Long.MAX_VALUE}]")) {
+            try {
+                tool { _, _ -> result(reply(values)) }.validateDelete(ids)
+                fail("Expected changed IDs to be rejected: $values")
+            } catch (failure: AgentLoopFailure) {
+                assertEquals("Python delete-items proposal failed", failure.message)
+            }
+        }
+    }
+
     private suspend fun assertRejected(tool: PythonCreateEventTool) {
         try {
             tool.proposeTitle("Review")

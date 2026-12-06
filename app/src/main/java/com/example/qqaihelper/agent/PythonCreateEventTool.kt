@@ -3,6 +3,7 @@ package com.example.qqaihelper.agent
 import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -36,6 +37,12 @@ internal class PythonCreateEventTool(private val script: File, private val runne
         validate("split_event", JSONObject(fields), fields)
     }
 
+    suspend fun validateDelete(ids: List<Long>) {
+        if (ids.isEmpty() || ids.any { it <= 0 } || ids.toSet().size != ids.size) reject("delete_items")
+        val fields = mapOf("ids" to ids)
+        validate("delete_items", JSONObject(fields), fields)
+    }
+
     private suspend fun validate(kind: String, request: JSONObject, fields: Map<String, Any>) {
         fun reject(): Nothing = reject(kind)
         val result = runner.run(listOf("python3", script.absolutePath, request.toString()), TIMEOUT_MS)
@@ -54,9 +61,20 @@ internal class PythonCreateEventTool(private val script: File, private val runne
             operation.length() != fields.size + 1 || operation.opt("kind") != kind ||
             fields.any { (key, expected) ->
                 val actual = operation.opt(key)
-                if (expected is Long && actual is Int) actual.toLong() != expected else actual != expected
+                !matchesField(expected, actual)
             }
         ) reject()
+    }
+
+    private fun matchesField(expected: Any, actual: Any?): Boolean = when (expected) {
+        is Long -> when (actual) {
+            is Int -> actual.toLong() == expected
+            is Long -> actual == expected
+            else -> false
+        }
+        is List<*> -> actual is JSONArray && actual.length() == expected.size &&
+            expected.indices.all { index -> expected[index]?.let { matchesField(it, actual.opt(index)) } == true }
+        else -> actual == expected
     }
 
     private fun reject(kind: String): Nothing =
