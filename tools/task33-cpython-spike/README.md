@@ -114,3 +114,15 @@ bash ./gradlew :app:connectedDebugAndroidTest -Ptask33CpythonSpike=true \
 ```
 
 The class runs all three document probes. XLSX checks worksheet order, the date, the merged-cell anchor, Markdown escaping, and preview cleanup. These tests do not validate the production Termux runtime or physical devices.
+
+## Combined probe regression at `1021a2d`
+
+With all of the extensions and assets staged as above, the following command ran on the ARM64 API 35 emulator (`ANDROID_SERIAL=emulator-5554`):
+
+```sh
+bash ./gradlew :app:connectedDebugAndroidTest -Ptask33CpythonSpike=true \
+  -Pandroid.testInstrumentationRunnerArguments.package=com.example.qqaihelper.spike \
+  --offline --console=plain -Pkotlin.compiler.execution.strategy=in-process
+```
+
+The report lists eight probe tests with no failures, errors, or skips: two interpreter and native extension checks, three bounded runner checks (private library and dependency loading, timeout, and combined output limit), and three document converter checks (DOCX, PDF, and XLSX). This run used the existing staged CPython probe, not a reproducible production Termux build or a physical device.
