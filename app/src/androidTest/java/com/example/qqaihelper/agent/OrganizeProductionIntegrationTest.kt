@@ -334,6 +334,44 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun mismatchedPythonReplyRollsBackPreviouslyStagedChanges() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val script = File(vaultDir, "organize_create_event.py")
+            var calls = 0
+            val tool = PythonCreateEventTool(script, object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    val title = if (++calls == 2) "Unrequested event" else "Quarterly review"
+                    return PythonResult.Completed(0,
+                        """{"ok":true,"operation":{"kind":"create_event","title":"$title"}}""", "")
+                }
+            })
+            val create = """{"tool":"create_event","args":{"title":"Quarterly review"}}"""
+            val replies = ArrayDeque(listOf(create, create, create, """{"final":"preview-ready"}"""))
+            val flow = OrganizeController(graph, object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long) = replies.removeFirst()
+            }, vault, pythonCreateEvent = tool)
+
+            val failure = runCatching { flow.propose("Create two events") }.exceptionOrNull()
+            assertTrue(failure is AgentLoopFailure)
+            assertEquals(2, calls)
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            graph.helper.readableDatabase.rawQuery("SELECT status FROM change_transaction", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("rolled_back", it.getString(0))
+                assertFalse(it.moveToNext())
+            }
+            assertNull(flow.latestUndo())
+
+            val retry = flow.propose("Create one event")
+            assertEquals(1, retry.changes.size)
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(retry).status)
+            assertEquals("Quarterly review", graph.events.listWithSummary().single().title)
+        } finally {
+            graph.close()
+        }
+    }
+
     private fun organizer(
         graph: AppGraph,
         runs: Int = 1,
