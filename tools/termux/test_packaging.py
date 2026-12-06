@@ -24,6 +24,13 @@ class PackagingFixtures(unittest.TestCase):
         first=(self.base/'out/bootstrap-arm64-v8a.zip').read_bytes()
         self.assertEqual(self.run_pack().returncode,0)
         self.assertEqual(first,(self.base/'out/bootstrap-arm64-v8a.zip').read_bytes())
+    def test_empty_standard_library_is_rejected_before_publishing(self):
+        (self.stage/'lib/python3/os.py').unlink()
+        r=self.run_pack(); self.assertNotEqual(r.returncode,0)
+        self.assertIn('missing standard-library data',r.stderr)
+        self.assertFalse((self.base/'out/bootstrap-arm64-v8a.zip').exists())
+        self.assertFalse((self.base/'out/jniLibs/arm64-v8a/libpython3.so').exists())
+
     def test_reject_elf_disguised_as_stdlib_data(self):
         (self.stage/'lib/python3/bad.py').write_bytes(b'\x7fELFfixture')
         r=self.run_pack(); self.assertNotEqual(r.returncode,0)

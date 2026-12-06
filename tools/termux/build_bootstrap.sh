@@ -8,26 +8,23 @@ ndk=${1%/}; stage=${2%/}; out=${3:-.tooling/termux}
 awk '$1=="Pkg.Revision" && $2=="=" && $3=="28.2.13676358" {ok=1} END{exit !ok}' "$ndk/source.properties" || { echo "Expected NDK 28.2.13676358" >&2; exit 2; }
 [[ -f "$stage/bin/python3" ]] || { echo "Missing staged bin/python3 (build reviewed CPython first)" >&2; exit 2; }
 [[ -f "$stage/MANIFEST.sha256" ]] || { echo "Missing staged MANIFEST.sha256" >&2; exit 2; }
-root=$(pwd -P); out=$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$out")
-mkdir -p "$out/jniLibs/arm64-v8a"
-cp -a "$stage/bin/python3" "$out/jniLibs/arm64-v8a/libpython3.so"
-chmod 0755 "$out/jniLibs/arm64-v8a/libpython3.so"
+out=$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$out")
+mkdir -p "$out"
 # Data-only allowlist: never archive arbitrary stage files or native binaries.
 python3 - "$stage" "$out/bootstrap-arm64-v8a.zip" <<'PY'
 import os, sys, zipfile
 stage, dest = sys.argv[1:]
 allowed=[]
-for top in ('lib/python3', 'lib/python3/site-packages'):
-    base=os.path.join(stage, top)
-    if os.path.isdir(base):
-        for root, dirs, files in os.walk(base):
-            dirs.sort(); files.sort()
-            for f in files:
-                p=os.path.join(root,f)
-                if os.path.islink(p) or not os.path.isfile(p): raise SystemExit(f'unsupported staged entry: {p}')
-                with open(p, 'rb') as fh:
-                    if fh.read(4) == b'\x7fELF': raise SystemExit(f'native ELF in data stage: {p}')
-                allowed.append(os.path.relpath(p, stage))
+base=os.path.join(stage, 'lib/python3')
+for root, dirs, files in os.walk(base):
+    dirs.sort(); files.sort()
+    for f in files:
+        p=os.path.join(root,f)
+        if os.path.islink(p) or not os.path.isfile(p): raise SystemExit(f'unsupported staged entry: {p}')
+        with open(p, 'rb') as fh:
+            if fh.read(4) == b'\x7fELF': raise SystemExit(f'native ELF in data stage: {p}')
+        allowed.append(os.path.relpath(p, stage))
+if not allowed: raise SystemExit('missing standard-library data: lib/python3/')
 allowed.append('MANIFEST.sha256')
 missing=[p for p in allowed if not os.path.isfile(os.path.join(stage,p))]
 if missing: raise SystemExit('missing staged entry: '+', '.join(missing))
@@ -38,6 +35,9 @@ with zipfile.ZipFile(dest,'w',compression=zipfile.ZIP_DEFLATED) as z:
         info.compress_type=zipfile.ZIP_DEFLATED
         with open(os.path.join(stage,rel),'rb') as f: z.writestr(info,f.read())
 PY
+mkdir -p "$out/jniLibs/arm64-v8a"
+cp -a "$stage/bin/python3" "$out/jniLibs/arm64-v8a/libpython3.so"
+chmod 0755 "$out/jniLibs/arm64-v8a/libpython3.so"
 ( cd "$out" && sha256sum bootstrap-arm64-v8a.zip ) > "$out/bootstrap-arm64-v8a.zip.sha256"
 cp "$stage/MANIFEST.sha256" "$out/MANIFEST.sha256"
 printf 'Generated %s and %s\n' "$out/bootstrap-arm64-v8a.zip" "$out/jniLibs/arm64-v8a/libpython3.so"
