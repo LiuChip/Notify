@@ -26,6 +26,12 @@ Two packaging runs from the same staged input into fresh output directories pass
 
 This verifies repeat packaging and validation of a real Android ELF, not independent source-build reproducibility. The staged interpreter is not a standalone runtime: the probe APK supplies native dependencies separately. Neither the output nor these hashes are release assets or proof of Termux provenance, app integration, or physical-device acceptance.
 
+## Packaging revalidation at `84660f1`
+
+Using the same probe stage and the actual NDK r28c `llvm-readelf`, two fresh packaging runs with `SOURCE_DATE_EPOCH=0` passed the updated verifier. The ZIP and executable copies each matched byte-for-byte across the two runs and reproduced the SHA-256 values above. All 10 fixture tests also passed. This revalidates packaging after the checksum, staged-symlink, and archive-path checks; it is not a fresh CPython source build or a Termux build.
+
+Neither the `desktop-linux` nor the `default` Docker context had a reachable daemon during this revalidation. No formal runtime was built or added to the app.
+
 ## Required proof before acceptance
 
 1. Record reviewed source/image/toolchain digests, app-prefix patch, dependency hashes and license notices. Build in an isolated Linux environment and verify reproducibility and executable/data separation.
