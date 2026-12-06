@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,10 +23,27 @@ sealed interface AudioInputState {
     data class Failed(val uri: Uri, val message: String) : AudioInputState
 }
 
-/** Owns one fixed transcription → editable preview → explicit confirmation pipeline. */
+/**
+ * Synchronous final effect of a prepared audio analysis. [commit] must complete atomically
+ * before returning, without suspending, scheduling deferred writes, or re-entering the controller.
+ * A persistence adapter that cannot meet this contract must provide its own transactional
+ * invalidation protocol before it can be wired into this pipeline.
+ */
+fun interface PreparedAudioAnalysis {
+    fun commit()
+}
+
+/**
+ * Owns one fixed transcription → editable preview → explicit confirmation pipeline.
+ * [prepareAnalysis] may suspend and may finish after cancellation. It must not persist results
+ * or schedule persistence. Only the returned action may publish those effects. The final check
+ * and commit are serialized with [cancel], [close], and request replacement. Cancelling a returned
+ * [Job] prevents a commit if observed before the final check; it cannot roll back an admitted commit.
+ * Use [cancel] to restore UI state immediately if a provider does not cooperate with cancellation.
+ */
 class AudioInputController(
     private val transcriber: AudioTranscriber,
-    private val analyzeConfirmedText: suspend (String) -> Unit,
+    private val prepareAnalysis: suspend (String) -> PreparedAudioAnalysis,
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
 ) : Closeable {
     private val ownerJob = SupervisorJob()
@@ -51,24 +69,35 @@ class AudioInputController(
             try {
                 val text = transcriber.transcribe(uri)
                 synchronized(this@AudioInputController) {
+                    ensureActive()
                     if (request == generation && !closed) {
                         _state.value = if (text.isBlank()) AudioInputState.Failed(uri, "No speech was recognized")
                         else AudioInputState.Preview(uri, text)
                     }
                 }
             } catch (cancelled: CancellationException) {
-                synchronized(this@AudioInputController) {
-                    if (request == generation && !closed) _state.value = AudioInputState.Idle
-                }
                 throw cancelled
             } catch (failure: Exception) {
                 synchronized(this@AudioInputController) {
+                    ensureActive()
                     if (request == generation && !closed) {
                         _state.value = AudioInputState.Failed(uri, failure.message ?: "Transcription failed")
                     }
                 }
             }
-        }.also { transcriptionJob = it }
+        }.also { job ->
+            transcriptionJob = job
+            job.invokeOnCompletion { cause ->
+                synchronized(this) {
+                    if (request == generation && !closed) {
+                        transcriptionJob = null
+                        if (cause is CancellationException && _state.value is AudioInputState.Transcribing) {
+                            _state.value = AudioInputState.Idle
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Synchronized
@@ -88,27 +117,37 @@ class AudioInputController(
         _state.value = AudioInputState.Analyzing(preview.uri, preview.text)
         return scope.launch {
             try {
-                analyzeConfirmedText(preview.text)
+                val prepared = prepareAnalysis(preview.text)
                 synchronized(this@AudioInputController) {
-                    if (request == generation && !closed) _state.value = AudioInputState.Idle
+                    ensureActive()
+                    if (request == generation && !closed) {
+                        prepared.commit()
+                        _state.value = AudioInputState.Idle
+                    }
                 }
             } catch (cancelled: CancellationException) {
-                synchronized(this@AudioInputController) {
-                    if (request == generation && !closed) _state.value = preview
-                }
                 throw cancelled
             } catch (failure: Exception) {
                 synchronized(this@AudioInputController) {
+                    ensureActive()
                     if (request == generation && !closed) {
                         _state.value = AudioInputState.Failed(preview.uri, failure.message ?: "Analysis failed")
                     }
                 }
-            } finally {
-                synchronized(this@AudioInputController) {
-                    if (request == generation) analysisJob = null
+            }
+        }.also { job ->
+            analysisJob = job
+            job.invokeOnCompletion { cause ->
+                synchronized(this) {
+                    if (request == generation && !closed) {
+                        analysisJob = null
+                        if (cause is CancellationException && _state.value is AudioInputState.Analyzing) {
+                            _state.value = preview
+                        }
+                    }
                 }
             }
-        }.also { analysisJob = it }
+        }
     }
 
     @Synchronized
