@@ -15,6 +15,8 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -79,6 +81,19 @@ class AppGraph(
             clock = clock,
             reminderSync = { item -> scheduler.sync(item) }
         )
+    }
+
+    internal suspend fun analyzeNotification(
+        request: AnalysisRequest,
+        coordinator: AnalysisCoordinator = analysisCoordinator
+    ): List<Long> {
+        require(request.source == InputSource.NOTIFICATION)
+        val analysis = coordinator.analyze(request)
+        val effective = items.queryEffective(clock.now())
+        currentCoroutineContext().ensureActive()
+        val result = decisionApplier.apply(request, analysis.decision, effective)
+        AppLogger.d("统一分析完成：items=${result.itemIds.size}, draft=${result.draftId}")
+        return result.itemIds
     }
 
     private val coldStartMutex = Mutex()

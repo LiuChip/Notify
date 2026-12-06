@@ -256,14 +256,7 @@ class QQNotificationListener : NotificationListenerService() {
                         sourceSender = sourceSender,
                         documentUri = null
                     )
-                    val analysis = graph.analysisCoordinator.analyze(request)
-                    // analyze() 可能在服务销毁后才返回；同步 apply() 前必须再次检查，
-                    // 防止取消后的网络/模型结果迟到写入 SQLite 或注册提醒。
-                    coroutineContext.ensureActive()
-                    val result = graph.decisionApplier.apply(
-                        request, analysis.decision, graph.items.queryEffective(graph.clock.now())
-                    )
-                    AppLogger.d("统一分析完成：items=${result.itemIds.size}, draft=${result.draftId}")
+                    graph.analyzeNotification(request)
                     success = true
                 } catch (e: CancellationException) {
                     // 取消不是失败：服务销毁时静默退出，不占重试计数。

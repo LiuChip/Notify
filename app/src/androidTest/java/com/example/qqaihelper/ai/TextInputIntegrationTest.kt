@@ -84,6 +84,32 @@ class TextInputIntegrationTest {
     }
 
     @Test
+    fun notificationAnalysisUsesRealStorageAndSharedCoordinator() = runBlocking {
+        val clock = FixedClock(NOW)
+        val graph = AppGraph(context, clock)
+        try {
+            val client = FakeLlmClient(
+                """{"action":"create","confidence":0.9,"reason":"Calendar notice","title":"Notification appointment","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
+            )
+            val coordinator = AnalysisCoordinator(graph.items, graph.profiles, client, clock)
+            val request = AnalysisRequest(
+                source = InputSource.NOTIFICATION,
+                rawContent = "Appointment reminder",
+                sourceApp = "test.calendar",
+                sourceSender = "Calendar",
+                documentUri = null
+            )
+            val item = graph.items.get(graph.analyzeNotification(request, coordinator).single())!!
+            assertEquals("Notification appointment", item.title)
+            assertEquals("test.calendar", item.sourceApp)
+            assertEquals("Calendar", item.sourceSender)
+            assertTrue(item.aiCreated)
+        } finally {
+            graph.helper.close()
+        }
+    }
+
+    @Test
     fun confidentTextDecisionCreatesItemThroughViewModel() {
         val viewModel = viewModelFor(
             """{"action":"create","confidence":0.9,"reason":"明确日程","title":"明天开会","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
