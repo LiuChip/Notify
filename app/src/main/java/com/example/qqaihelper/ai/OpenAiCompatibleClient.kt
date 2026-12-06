@@ -67,17 +67,11 @@ class OpenAiCompatibleClient(
         return withContext(Dispatchers.IO) {
             try {
                 client.newCall(request).execute().use { response ->
-                    val bodyText = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        // 服务端错误体可能回显已发送的 API key（401 常见），嵌入前必须脱敏。
-                        val redacted = if (apiKey.length >= 8) {
-                            bodyText.replace(apiKey, "«redacted»")
-                        } else {
-                            bodyText
-                        }
-                        throw LlmException("LLM HTTP ${response.code}：${redacted.take(SNIPPET_LIMIT)}")
+                        // Error bodies may echo credentials or user input.
+                        throw LlmException("LLM HTTP ${response.code}")
                     }
-                    parseContent(bodyText)
+                    parseContent(response.body?.string().orEmpty())
                 }
             } catch (e: InterruptedIOException) {
                 throw LlmException("LLM 调用超时（${timeoutMs}ms）", e)
@@ -116,7 +110,6 @@ class OpenAiCompatibleClient(
         private const val KEY_CHOICES = "choices"
         private const val KEY_MESSAGE = "message"
         private const val KEY_CONTENT = "content"
-        private const val SNIPPET_LIMIT = 200
         private const val LOCAL_API_KEY = "sk-local"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 

@@ -171,29 +171,17 @@ class OpenAiCompatibleClientTest {
     }
 
     @Test
-    fun http401EchoingApiKeyIsRedactedInExceptionMessage() {
-        // 真实供应商常在 401 错误体中回显完整 key（"Incorrect API key provided: sk-…"）。
+    fun http401DoesNotExposeProviderErrorBody() {
+        // The provider can echo credentials and the user's schedule text.
         server.enqueue(
             MockResponse().setResponseCode(401)
-                .setBody("""{"error": "Incorrect API key provided: $API_KEY"}""")
+                .setBody("""{"error": "Incorrect API key provided: $API_KEY; input: $USER"}""")
         )
         try {
             runClient()
             fail("应当抛 LlmException，但调用成功了")
         } catch (expected: LlmException) {
-            // assertLlmException 语义合并到这里：消息含 401、不含密钥、且出现脱敏占位。
-            assertTrue(
-                "消息应包含 '401'，实际: ${expected.message}",
-                expected.message?.contains("401") == true
-            )
-            assertTrue(
-                "LlmException 消息不得泄露密钥，实际: ${expected.message}",
-                expected.message?.contains(API_KEY) != true
-            )
-            assertTrue(
-                "错误体片段应被脱敏（出现 «redacted»），实际: ${expected.message}",
-                expected.message?.contains("«redacted»") == true
-            )
+            assertEquals("LLM HTTP 401", expected.message)
         }
     }
 
