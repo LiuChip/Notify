@@ -1,7 +1,7 @@
 package com.example.qqaihelper
 
-import android.app.AlertDialog
 import android.content.Context
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
@@ -9,13 +9,10 @@ import android.text.InputType
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.lifecycleScope
-import android.database.sqlite.SQLiteException
-import java.text.NumberFormat
-import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.example.qqaihelper.data.KeywordMode
+import com.example.qqaihelper.ui.RuleEditorDialog
 import com.example.qqaihelper.localllm.LocalLlmManager
 
 /**
@@ -26,6 +23,7 @@ class MainActivity : BaseActivity() {
     companion object {
         /** 本地模型首次提示是否已展示 */
         private const val KEY_LOCAL_PROMPT_SHOWN = "local_model_prompt_shown"
+        const val EXTRA_EDIT_CAPTURE_RULE = "edit_capture_rule_package"
     }
 
     /** 本次进入页面是否已尝试过本地模型提示（防止 onResume 重复触发） */
@@ -102,6 +100,12 @@ class MainActivity : BaseActivity() {
         }
 
         checkAndRequestPermissions()
+        intent.getStringExtra(EXTRA_EDIT_CAPTURE_RULE)?.let { packageName ->
+            val label = try {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+            } catch (_: Exception) { packageName }
+            showRuleEditorDialog(label, packageName)
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -293,127 +297,8 @@ class MainActivity : BaseActivity() {
         }
     }
 
-    private fun showRuleEditorDialog(appName: String, packageName: String) {
-        val rules = HomeActivity.graphFor(this).captureRules
-        val rule = rules.get(packageName) ?: return
-        val currentKeywords = rule.keywords
-        val isAndLogic = rule.keywordMode == KeywordMode.AND
-
-        val scrollView = ScrollView(this)
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 20)
-        }
-        scrollView.addView(container)
-        val statsView = TextView(this)
-        statsView.visibility = android.view.View.GONE
-        container.addView(statsView)
-
-        val keywordEditTexts = mutableListOf<EditText>()
-
-        fun addKeywordInput(keyword: String = "") {
-            val et = EditText(this).apply {
-                hint = getString(R.string.dialog_filter_keyword_hint)
-                setText(keyword)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 10, 0, 10) }
-            }
-            container.addView(et)
-            keywordEditTexts.add(et)
-        }
-
-        if (currentKeywords.isEmpty()) {
-            addKeywordInput()
-        } else {
-            currentKeywords.forEach { addKeywordInput(it) }
-        }
-
-        val btnAdd = Button(this).apply {
-            text = getString(R.string.dialog_filter_add_keyword)
-            setOnClickListener { addKeywordInput() }
-        }
-        container.addView(btnAdd)
-
-        val switchLogic = Switch(this).apply {
-            text = getString(
-                if (isAndLogic) R.string.dialog_filter_logic_and else R.string.dialog_filter_logic_or
-            )
-            isChecked = isAndLogic
-            setOnCheckedChangeListener { _, isChecked ->
-                text = getString(
-                    if (isChecked) R.string.dialog_filter_logic_and else R.string.dialog_filter_logic_or
-                )
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 40, 0, 0) }
-        }
-        container.addView(switchLogic)
-
-        val genericSwitch = Switch(this).apply {
-            setText(R.string.dialog_filter_generic_enabled)
-            isChecked = rule.genericRuleEnabled
-        }
-        val genericPrompt = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            setHint(R.string.dialog_filter_generic_hint)
-            setText(rule.genericPrompt.orEmpty())
-            minLines = 3
-            isEnabled = genericSwitch.isChecked
-        }
-        genericSwitch.setOnCheckedChangeListener { _, checked -> genericPrompt.isEnabled = checked }
-        container.addView(genericSwitch)
-        container.addView(genericPrompt)
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(getString(R.string.dialog_filter_editor_title, appName))
-            .setView(scrollView)
-            .setPositiveButton(R.string.dialog_save, null)
-            .setNegativeButton(R.string.dialog_cancel, null)
-            .show()
-        lifecycleScope.launch {
-            val stats = withContext(Dispatchers.IO) {
-                try {
-                    HomeActivity.graphFor(this@MainActivity).ruleStats.lastSevenDays(packageName, LocalDate.now())
-                } catch (_: SQLiteException) {
-                    null
-                }
-            }
-            if (stats != null && dialog.isShowing) {
-                val percent = NumberFormat.getPercentInstance()
-                fun rate(count: Long, total: Long): String =
-                    if (total == 0L) getString(R.string.dialog_filter_stats_no_rate)
-                    else percent.format(count.toDouble() / total)
-                val summary = getString(
-                    R.string.dialog_filter_stats_summary, stats.captured, stats.keywordHit,
-                    rate(stats.keywordHit, stats.captured), stats.genericJudged, stats.genericKept,
-                    rate(stats.genericKept, stats.genericJudged)
-                )
-                statsView.text = if (stats.genericJudged >= 10 && stats.genericKept.toDouble() / stats.genericJudged < 0.2) {
-                    "$summary\n${getString(R.string.dialog_filter_stats_low_rate)}"
-                } else summary
-                statsView.visibility = android.view.View.VISIBLE
-            }
-        }
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val keywords = keywordEditTexts.map { it.text.toString().trim() }.filter { it.isNotEmpty() }
-            val prompt = genericPrompt.text.toString().trim().ifEmpty { null }
-            if (genericSwitch.isChecked && prompt == null) {
-                genericPrompt.error = getString(R.string.dialog_filter_generic_required)
-                genericPrompt.requestFocus()
-                return@setOnClickListener
-            }
-            val mode = if (switchLogic.isChecked) KeywordMode.AND else KeywordMode.OR
-            if (rules.updateFilters(packageName, keywords, mode, genericSwitch.isChecked, prompt)) {
-                tvStatus.text = getString(R.string.dialog_filter_saved, appName)
-                dialog.dismiss()
-            } else {
-                tvStatus.text = getString(R.string.dialog_filter_save_fail)
-                dialog.dismiss()
-            }
-        }
+    fun showRuleEditorDialog(appName: String, packageName: String) {
+        RuleEditorDialog.show(this, lifecycleScope, appName, packageName, tvStatus)
     }
+
 }

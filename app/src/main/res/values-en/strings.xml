@@ -35,6 +35,15 @@
     <string name="tools_placeholder">Tools (placeholder) — Python tool catalog lands in Task 35</string>
     <string name="settings_placeholder">Settings</string>
     <string name="profile_title">User profile</string>
+    <string name="capture_rules_title">Capture rules</string>
+    <string name="capture_rules_add">Add app rule</string>
+    <string name="capture_rule_edit">Edit rule</string>
+    <string name="capture_rules_empty">No rules yet. Add an app to create a capture rule.</string>
+    <string name="capture_rule_status_enabled">Capture enabled</string>
+    <string name="capture_rule_status_disabled">Capture disabled (rule preserved)</string>
+    <string name="capture_rule_filters_summary">%1$d keywords · generic rule %2$s</string>
+    <string name="capture_rule_no_filters">No filters (all notifications proceed to later processing)</string>
+    <string name="capture_rule_add_title">Select an app to add a rule</string>
     <string name="profile_add">Add fact</string>
     <string name="profile_empty">No profile facts yet</string>
     <string name="profile_pending">Pending confirmation</string>

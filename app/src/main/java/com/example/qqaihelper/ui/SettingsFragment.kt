@@ -10,6 +10,7 @@ import com.example.qqaihelper.AiOptionsActivity
 import com.example.qqaihelper.LogViewerActivity
 import com.example.qqaihelper.MainActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.ui.RulesActivity
 import com.example.qqaihelper.SettingsActivity
 
 /**
@@ -32,6 +33,9 @@ class SettingsFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         view.findViewById<View>(R.id.profileSettingsButton).setOnClickListener {
             startActivity(Intent(requireContext(), ProfileActivity::class.java))
+        }
+        view.findViewById<View>(R.id.captureRulesSettingsButton).setOnClickListener {
+            startActivity(Intent(requireContext(), RulesActivity::class.java))
         }
         view.findViewById<View>(R.id.legacyMainActivityButton).setOnClickListener {
             startActivity(Intent(requireContext(), MainActivity::class.java))

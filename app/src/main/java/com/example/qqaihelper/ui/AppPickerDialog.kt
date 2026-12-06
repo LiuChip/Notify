@@ -29,14 +29,17 @@ import com.example.qqaihelper.R
 class AppPickerDialog(
     context: Context,
     private val mode: Mode = Mode.MONITOR_SELECTION,
-    private val onSaved: ((selectedCount: Int) -> Unit)? = null
+    private val onSaved: ((selectedCount: Int) -> Unit)? = null,
+    private val onPackagesSelected: ((Set<String>) -> Unit)? = null
 ) : Dialog(context) {
 
     enum class Mode {
         /** 选择要监听的应用（写 monitored_packages） */
         MONITOR_SELECTION,
         /** 过滤规则候选（只读展示已监听应用，不写） */
-        FILTER_RULE_CANDIDATES
+        FILTER_RULE_CANDIDATES,
+        /** 添加尚未配置规则的应用，不改变其捕获启用状态。 */
+        RULE_SELECTION
     }
 
     private lateinit var adapter: AppPickerAdapter
@@ -52,6 +55,7 @@ class AppPickerDialog(
             when (mode) {
                 Mode.MONITOR_SELECTION -> R.string.dialog_select_apps_title
                 Mode.FILTER_RULE_CANDIDATES -> R.string.dialog_filter_rules_title
+                Mode.RULE_SELECTION -> R.string.capture_rule_add_title
             }
         )
 
@@ -96,6 +100,15 @@ class AppPickerDialog(
                 btnSave?.visibility = android.view.View.GONE
                 btnCancel?.setOnClickListener { dismiss() }
             }
+            Mode.RULE_SELECTION -> {
+                btnSave?.setOnClickListener {
+                    val selected = adapter.getSelectedPackages()
+                    onPackagesSelected?.invoke(selected)
+                    onSaved?.invoke(selected.size)
+                    dismiss()
+                }
+                btnCancel?.setOnClickListener { dismiss() }
+            }
         }
     }
 
@@ -134,13 +147,26 @@ class AppPickerDialog(
                     }
                     .sortedBy { it.label.lowercase() }
             }
+            Mode.RULE_SELECTION -> {
+                val existing = rules.listAll().map { it.packageName }.toSet()
+                pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                    .filter { it.packageName != selfPackage && it.packageName !in existing }
+                    .map { info ->
+                        AppPickerAdapter.AppEntry(
+                            packageName = info.packageName,
+                            label = pm.getApplicationLabel(info).toString(),
+                            isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                        )
+                    }
+                    .sortedBy { it.label.lowercase() }
+            }
         }
 
         val initialChecked: Set<String> = when (mode) {
             Mode.MONITOR_SELECTION -> {
                 rules.listAll().filter { it.enabled }.map { it.packageName }.toSet()
             }
-            Mode.FILTER_RULE_CANDIDATES -> emptySet()
+            Mode.FILTER_RULE_CANDIDATES, Mode.RULE_SELECTION -> emptySet()
         }
 
         adapter.submitList(allEntries, initialChecked)

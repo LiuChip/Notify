@@ -26,6 +26,14 @@
             android:layout_marginTop="12dp"
             android:text="@string/profile_title" />
 
+        <Button
+            android:id="@+id/captureRulesSettingsButton"
+            android:tag="capture-rules-settings-entry"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/capture_rules_title" />
+
         <!--
             临时设置入口（任务 8 占位）：旧 MainActivity / SettingsActivity /
             AiOptionsActivity / LogViewerActivity 仍由此可达；

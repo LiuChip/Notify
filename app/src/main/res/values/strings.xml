@@ -35,6 +35,15 @@
     <string name="tools_placeholder">工具页（占位）—— 批 5 任务 35 接入 Python 工具目录</string>
     <string name="settings_placeholder">设置</string>
     <string name="profile_title">用户画像</string>
+    <string name="capture_rules_title">规则管理</string>
+    <string name="capture_rules_add">添加应用规则</string>
+    <string name="capture_rule_edit">编辑规则</string>
+    <string name="capture_rules_empty">暂无规则。添加应用以创建捕获规则。</string>
+    <string name="capture_rule_status_enabled">捕获已启用</string>
+    <string name="capture_rule_status_disabled">捕获已停用（规则保留）</string>
+    <string name="capture_rule_filters_summary">关键词 %1$d 条 · 泛式规则 %2$s</string>
+    <string name="capture_rule_no_filters">无过滤条件（所有通知交由后续处理）</string>
+    <string name="capture_rule_add_title">选择要添加规则的应用</string>
     <string name="profile_add">新增事实</string>
     <string name="profile_empty">还没有画像事实</string>
     <string name="profile_pending">待确认</string>
