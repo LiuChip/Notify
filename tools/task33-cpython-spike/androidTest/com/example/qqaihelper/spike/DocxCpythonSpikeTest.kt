@@ -1,6 +1,7 @@
 package com.example.qqaihelper.spike
 
 import android.util.Base64
+import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.qqaihelper.agent.PythonResult
@@ -25,7 +26,7 @@ class DocxCpythonSpikeTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
-        val workspace = Files.createTempDirectory(context.cacheDir.toPath(), "docx-spike-").toFile()
+        val workspace = Files.createTempDirectory(context.filesDir.toPath(), "docx-spike-").toFile()
         try {
             val home = workspace.resolve("home")
             val stdlib = home.resolve("lib/python314.zip")
@@ -51,7 +52,9 @@ class DocxCpythonSpikeTest {
                         if (result is PythonResult.Completed) assertEquals(result.stderr, 0, result.exitCode)
                     }
             }
-            DocxDocumentAdapter(previews, script, runner).parse { deflatedDocx().inputStream() }.use { preview ->
+            val source = workspace.resolve("selected document.docx").apply { writeBytes(deflatedDocx()) }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", source)
+            DocxDocumentAdapter(previews, script, runner).parse(context.contentResolver, uri).use { preview ->
                 assertEquals("\u65e5\u7a0b\n\n![Fixture](image-1.png)", preview.markdown)
                 val image = preview.images.single()
                 assertEquals("image-1.png", image.name)
