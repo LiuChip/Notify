@@ -34,6 +34,14 @@
             android:enabled="false"
             android:text="分析" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pickDocxButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/docx_pick" />
+
         <ProgressBar
             android:id="@+id/analysisProgress"
             android:layout_width="wrap_content"

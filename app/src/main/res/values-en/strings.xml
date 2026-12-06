@@ -5,6 +5,9 @@
     <string name="docx_preview_text">Document text</string>
     <string name="docx_preview_image">Document image %1$d</string>
     <string name="docx_preview_confirm">Confirm and analyze</string>
+    <string name="docx_pick">Choose DOCX</string>
+    <string name="docx_runtime_unavailable">DOCX conversion is unavailable in this build</string>
+    <string name="docx_open_failed">Could not open or preview this DOCX</string>
 
     <!-- Four tab navigation (Task 8) -->
     <string name="tab_schedule">Schedule</string>
