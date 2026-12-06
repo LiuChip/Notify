@@ -162,6 +162,29 @@ class OpenAiCompatibleClientTest {
         assertEquals("pref-model", JSONObject(recorded.body.readUtf8()).getString("model"))
     }
 
+    @Test
+    fun factoryReportsOnlyTheMissingCloudSetting() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        val settings = mapOf(
+            AiOptionsActivity.KEY_API_URL to endpoint(),
+            AiOptionsActivity.KEY_API_KEY to API_KEY,
+            AiOptionsActivity.KEY_MODEL_NAME to MODEL,
+        )
+
+        for (missing in settings.keys) {
+            val editor = prefs.edit().clear()
+            settings.filterKeys { it != missing }.forEach { (key, value) -> editor.putString(key, value) }
+            editor.commit()
+            try {
+                OpenAiCompatibleClient.from(app)
+                fail("Expected a missing-setting error for $missing")
+            } catch (expected: LlmException) {
+                assertEquals("云端 API 缺少配置：$missing", expected.message)
+            }
+        }
+    }
+
     // ---------- 失败路径（受控 LlmException） ----------
 
     @Test

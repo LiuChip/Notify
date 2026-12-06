@@ -136,12 +136,13 @@ class OpenAiCompatibleClient(
                 }
                 return OpenAiCompatibleClient(LocalLlmManager.localEndpoint(port), LOCAL_API_KEY, plugin.id)
             }
-            val endpoint = prefs.getString(AiOptionsActivity.KEY_API_URL, null)?.trim().orEmpty()
-            val apiKey = prefs.getString(AiOptionsActivity.KEY_API_KEY, null)?.trim().orEmpty()
-            val model = prefs.getString(AiOptionsActivity.KEY_MODEL_NAME, null)?.trim().orEmpty()
-            if (endpoint.isEmpty() || apiKey.isEmpty() || model.isEmpty()) {
-                throw LlmException("云端 API 配置不完整（api_url/api_key/model_name）")
-            }
+            fun requiredSetting(key: String): String = prefs.getString(key, null)?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: throw LlmException("云端 API 缺少配置：$key")
+
+            val endpoint = requiredSetting(AiOptionsActivity.KEY_API_URL)
+            val apiKey = requiredSetting(AiOptionsActivity.KEY_API_KEY)
+            val model = requiredSetting(AiOptionsActivity.KEY_MODEL_NAME)
             return OpenAiCompatibleClient(endpoint, apiKey, model)
         }
     }
