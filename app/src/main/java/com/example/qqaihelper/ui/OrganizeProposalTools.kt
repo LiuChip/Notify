@@ -1,5 +1,7 @@
 package com.example.qqaihelper.ui
 
+import android.icu.lang.UCharacter
+import android.icu.text.BreakIterator
 import com.example.qqaihelper.agent.AgentPermission
 import com.example.qqaihelper.agent.AgentTool
 import com.example.qqaihelper.agent.ChangeOperation
@@ -20,6 +22,7 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
         EVENTS("list_events", "{}", "List events with IDs, titles, status, and child counts"),
         ITEMS("query_effective_items", "{}", "List effective items with IDs, titles, event IDs and due times"),
         LIST_ITEMS("list_items", "{event_id?:integer|null,type?:string,done?:boolean}", "List items including visible history; null event_id selects ungrouped items"),
+        SIMILAR("get_similar_items", "{item_id:integer}", "Suggest similar visible items by title, keywords and due time; does not change items"),
         CREATE("create_event", "{title:string}", "Propose creating an event; returns event_ref for attach_item"),
         RENAME("rename_event", "{event_id:integer,title:string}", "Propose renaming an existing event"),
         ATTACH("attach_item", "{item_id:integer,event_id:integer} or {item_id:integer,event_ref:string}", "Propose placing an item in an existing or newly proposed event"),
@@ -72,6 +75,11 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
                 } else null
                 val done = if (args.has("done")) args.get("done") as? Boolean ?: error("Expected boolean done") else null
                 itemResults(graph.items.listVisible(eventId, ungrouped, type, done))
+            }
+            Tool.SIMILAR -> {
+                args.requireKeys("item_id")
+                val source = checkNotNull(graph.items.get(args.validItemId()))
+                itemResults(similarItems(source))
             }
             Tool.CREATE -> {
                 args.requireKeys("title")
@@ -126,6 +134,57 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
                 JSONObject().put("staged", true)
             }
         }
+    }
+
+    private fun similarItems(source: Item): List<Item> {
+        val sourceTitle = UCharacter.foldCase(source.title.trim(), true)
+        val titleWords = words(sourceTitle)
+        val contentWords = words(source.content.orEmpty())
+        val sourceDue = dueMillis(source)
+        return graph.items.listVisible(null, false, source.type, null)
+            .asSequence()
+            .filter { it.id != source.id }
+            .mapNotNull { item ->
+                val title = UCharacter.foldCase(item.title.trim(), true)
+                val textScore = (if (sourceTitle.isNotEmpty() && title == sourceTitle) 4.0 else 0.0) +
+                    2 * overlap(titleWords, words(title)) + overlap(contentWords, words(item.content.orEmpty()))
+                if (textScore == 0.0) return@mapNotNull null
+                val due = dueMillis(item)
+                val daysApart = if (sourceDue != null && due != null) {
+                    kotlin.math.abs(sourceDue.toDouble() - due) / 86_400_000.0
+                } else Double.POSITIVE_INFINITY
+                item to (textScore + 0.5 / (1 + daysApart))
+            }
+            .sortedWith(compareByDescending<Pair<Item, Double>> { it.second }.thenBy { it.first.id })
+            .map { it.first }
+            .toList()
+    }
+
+    private fun dueMillis(item: Item): Long? = try {
+        ScheduleTime.epoch(item.nextOccurrence ?: item.due)
+    } catch (_: java.time.DateTimeException) {
+        null
+    }
+
+    private fun words(value: String): Set<String> {
+        val normalized = UCharacter.foldCase(value, true)
+        val iterator = BreakIterator.getWordInstance(java.util.Locale.ROOT)
+        iterator.setText(normalized)
+        return buildSet {
+            var start = iterator.first()
+            var end = iterator.next()
+            while (end != BreakIterator.DONE) {
+                val word = normalized.substring(start, end)
+                if (word.codePoints().anyMatch(Character::isLetterOrDigit)) add(word)
+                start = end
+                end = iterator.next()
+            }
+        }
+    }
+
+    private fun overlap(left: Set<String>, right: Set<String>): Double {
+        val shared = left.count { it in right }
+        return if (shared == 0) 0.0 else shared.toDouble() / (left.size + right.size - shared)
     }
 
     private fun itemResults(items: List<Item>): JSONObject = JSONObject().put("items", JSONArray(items.map {

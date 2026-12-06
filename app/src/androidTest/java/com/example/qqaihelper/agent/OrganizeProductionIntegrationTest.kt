@@ -199,6 +199,38 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun similarItemsRanksVisibleCandidatesWithoutMutatingThem() {
+        val graph = AppGraph(context)
+        try {
+            val db = graph.helper.writableDatabase
+            fun add(title: String, due: String, content: String, deletedAt: String? = null): Long =
+                db.compileStatement("INSERT INTO item(title,type,due,content,created_at,deleted_at) VALUES(?,'memo',?,?,'2026-01-01T00:00:00.000Z',?)").use {
+                    it.bindString(1, title)
+                    it.bindString(2, due)
+                    it.bindString(3, content)
+                    if (deletedAt == null) it.bindNull(4) else it.bindString(4, deletedAt)
+                    it.executeInsert()
+                }
+            val date = "2099-01-01T00:00:00.000Z"
+            val source = add("Team planning", date, "roadmap budget")
+            val far = add("Team planning", "2099-04-01T00:00:00.000Z", "roadmap budget")
+            val near = add("TEAM planning", date, "roadmap budget")
+            val keyword = add("Budget discussion", date, "roadmap budget")
+            val unrelated = add("Dinner", date, "menu")
+            add("Team planning", date, "roadmap budget", date)
+            val tools = com.example.qqaihelper.ui.OrganizeProposalTools(graph, DefaultAgentPermission())
+            val before = graph.items.listVisible(null, false, null, null)
+            val rows = tools.dispatch("unused-for-reads", "get_similar_items", org.json.JSONObject().put("item_id", source))
+                .getJSONArray("items")
+            val ids = (0 until rows.length()).map { rows.getJSONObject(it).getLong("id") }
+            assertEquals(listOf(near, far, keyword), ids)
+            assertFalse(unrelated in ids)
+            assertEquals(before, graph.items.listVisible(null, false, null, null))
+        } finally {
+            graph.close()
+        }
+    }
+
     private fun organizer(
         graph: AppGraph,
         runs: Int = 1,
