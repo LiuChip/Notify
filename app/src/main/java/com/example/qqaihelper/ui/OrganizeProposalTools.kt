@@ -28,7 +28,8 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
         ATTACH("attach_item", "{item_id:integer,event_id:integer} or {item_id:integer,event_ref:string}", "Propose placing an item in an existing or newly proposed event"),
         DETACH("detach_item", "{item_id:integer}", "Propose removing an item from its event, without deleting it"),
         DELETE("delete_items", "{ids:integer[]}", "Propose soft-deleting one or more items; the user must confirm"),
-        MERGE_ITEMS("merge_items", "{ids:integer[],title:string}", "Propose combining at least two memos while retaining the original rows")
+        MERGE_ITEMS("merge_items", "{ids:integer[],title:string}", "Propose combining at least two memos while retaining the original rows"),
+        MERGE_EVENTS("merge_events", "{ids:integer[],title:string}", "Propose combining events and moving their items; submit as the only change in this proposal")
     }
 
     // AgentLoop serializes proposal lifetimes; only its trusted lifecycle callback sets this ID.
@@ -133,6 +134,13 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
                 store.record(id, ChangeOperation.MergeItem(items.map { it.id }, args.title(), items.first().due, createdAt))
                 JSONObject().put("staged", true)
             }
+            Tool.MERGE_EVENTS -> {
+                args.requireKeys("ids", "title")
+                val ids = args.distinctIds(minimum = 2)
+                require(ids.all { graph.events.get(it) != null }) { "Unavailable event ID" }
+                store.record(id, ChangeOperation.MergeEvent(ids, args.title(), ScheduleTime.iso(graph.clock.now())))
+                JSONObject().put("staged", true)
+            }
         }
     }
 
@@ -192,7 +200,7 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
             .put("due", it.due).put("type", it.type.name).put("done", it.done)
     }))
 
-    private fun JSONObject.availableItems(minimum: Int): List<Item> {
+    private fun JSONObject.distinctIds(minimum: Int): List<Long> {
         val values = getJSONArray("ids")
         val ids = (0 until values.length()).map { index ->
             when (val value = values.get(index)) {
@@ -201,13 +209,16 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
                 else -> error("Invalid schedule ID")
             }.also { require(it > 0) }
         }
-        require(ids.size >= minimum && ids.distinct().size == ids.size) { "Expected distinct item IDs" }
-        return ids.map { id ->
+        require(ids.size >= minimum && ids.distinct().size == ids.size) { "Expected distinct IDs" }
+        return ids
+    }
+
+    private fun JSONObject.availableItems(minimum: Int): List<Item> =
+        distinctIds(minimum).map { id ->
             requireNotNull(graph.items.get(id)?.takeIf { it.deletedAt == null && it.mergedInto == null }) {
                 "Unavailable item ID"
             }
         }
-    }
 
     private fun JSONObject.requireKeys(vararg expected: String) = require(keys().asSequence().toSet() == expected.toSet())
     private fun JSONObject.title(): String = (get("title") as? String)?.trim()

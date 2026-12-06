@@ -20,6 +20,7 @@ sealed interface ChangeOperation {
     data class SoftDelete(val itemId: Long, val deletedAt: String) : ChangeOperation
     data class RenameEvent(val eventId: Long, val title: String) : ChangeOperation
     data class MergeItem(val sourceIds: List<Long>, val title: String, val due: String, val createdAt: String) : ChangeOperation
+    data class MergeEvent(val sourceIds: List<Long>, val title: String, val createdAt: String) : ChangeOperation
 }
 
 class EventRef internal constructor(val value: String)
@@ -58,6 +59,14 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         db.beginTransaction()
         try {
             require(statusOf(db, transactionId) == Status.PROPOSED) { "Transaction is not proposed" }
+            val existing = loadOps(db, transactionId)
+            require(existing.none { it is ChangeOperation.MergeEvent } &&
+                (operation !is ChangeOperation.MergeEvent || existing.isEmpty())) {
+                "Event merge must be the only operation in a proposal"
+            }
+            if (operation is ChangeOperation.MergeEvent) {
+                require(operation.sourceIds.size >= 2 && operation.sourceIds.distinct() == operation.sourceIds)
+            }
             shownPreviews.remove(transactionId)
             authorizations.remove(transactionId)
             val seq = db.rawQuery("SELECT COALESCE(MAX(seq),0)+1 FROM change_operation WHERE transaction_id=?", arrayOf(transactionId)).use { it.moveToFirst(); it.getInt(0) }
@@ -109,6 +118,12 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 is ChangeOperation.SoftDelete -> { save("item",op.itemId); rowJson(db,"item",op.itemId)?.let{nullableLong(it,"event_id")?.let{event->save("event",event)}} }
                 is ChangeOperation.RenameEvent -> save("event",op.eventId)
                 is ChangeOperation.MergeItem -> op.sourceIds.forEach { id -> save("item",id); rowJson(db,"item",id)?.let{nullableLong(it,"event_id")?.let{event->save("event",event)}} }
+                is ChangeOperation.MergeEvent -> op.sourceIds.forEach { id ->
+                    save("event", id)
+                    val children = itemIdsForEvent(db, id).sorted()
+                    preconditions["children:$id"] = JSONArray(children).toString()
+                    children.forEach { save("item", it) }
+                }
                 is ChangeOperation.CreateItem -> op.eventRef?.value?.toLongOrNull()?.let{save("event",it)}
                 else -> Unit
             }
@@ -129,7 +144,9 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 require(current.toString() == authorization.previewJson) { "Preview changed after confirmation" }
             }
             authorization.rowPreconditions.forEach { (key, expected) ->
-                val (table,id)=key.split(":",limit=2); val actual=rowJson(db,table,id.toLong())?.toString() ?: "<missing>"
+                val (table, id) = key.split(":", limit = 2)
+                val actual = if (table == "children") JSONArray(itemIdsForEvent(db, id.toLong()).sorted()).toString()
+                    else rowJson(db, table, id.toLong())?.toString() ?: "<missing>"
                 check(actual==expected) { "Target changed after preview" }
             }
             val stagedEvents = mutableMapOf<String, Long>()
@@ -143,6 +160,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             ops.forEach { op ->
                 val ids = when (op) {
                     is ChangeOperation.RenameEvent -> setOf(op.eventId)
+                    is ChangeOperation.MergeEvent -> op.sourceIds.toSet()
                     is ChangeOperation.CreateItem -> setOfNotNull(op.eventRef?.value?.takeUnless(stagedEventRefs::containsKey)?.toLongOrNull())
                     is ChangeOperation.Attach -> setOfNotNull(op.eventRef?.value?.takeUnless(stagedEventRefs::containsKey)?.toLongOrNull(), rowJson(db,"item",op.itemId)?.let { nullableLong(it,"event_id") })
                     is ChangeOperation.SoftDelete -> setOfNotNull(rowJson(db,"item",op.itemId)?.let { nullableLong(it,"event_id") })
@@ -231,7 +249,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                     if(itemIdsForEvent(db,id)!=expectedChildren)return@synchronized ApplyResult(Status.STALE)
                 }
             }
-            for((_,inv,op) in rows) if(op is ChangeOperation.CreateEvent){
+            for((_,inv,op) in rows) if(op is ChangeOperation.CreateEvent || op is ChangeOperation.MergeEvent){
                 val id=inv.getLong("createdEventId")
                 val expected=inv.optJSONArray("afterChildren")?.let{a->(0 until a.length()).map(a::getLong).toSet()}?:emptySet()
                 if(itemIdsForEvent(db,id)!=expected)return@synchronized ApplyResult(Status.STALE)
@@ -243,6 +261,14 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 is ChangeOperation.MergeItem->{val id=inv.getLong("createdItemId");inv.optJSONObject("afterItem")?.let{finalItems[id]=it};val b=inv.getJSONArray("beforeItems");val a=inv.getJSONArray("afterItems");for(i in 0 until b.length()){val source=b.getJSONObject(i).getLong("id");beforeItems[source]=b.getJSONObject(i);finalItems[source]=a.getJSONObject(i)}}
                 is ChangeOperation.RenameEvent->{val b=inv.getJSONObject("beforeEvent");beforeEvents[b.getLong("id")]=b;inv.optJSONObject("afterEvent")?.let{finalEvents[b.getLong("id")]=it}}
                 is ChangeOperation.CreateEvent->inv.optJSONObject("afterEvent")?.let{finalEvents[inv.getLong("createdEventId")]=it}
+                is ChangeOperation.MergeEvent -> {
+                    finalEvents[inv.getLong("createdEventId")] = inv.getJSONObject("afterEvent")
+                    val items = inv.getJSONArray("afterItems")
+                    for (i in 0 until items.length()) {
+                        val row = items.getJSONObject(i)
+                        finalItems[row.getLong("id")] = row
+                    }
+                }
             }}
             for((id,row) in finalItems) if(!rowEquals(rowJson(db,"item",id),row)) return@synchronized ApplyResult(Status.STALE)
             for((id,row) in finalEvents) if(!rowEquals(rowJson(db,"event",id),row)) return@synchronized ApplyResult(Status.STALE)
@@ -252,6 +278,15 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 is ChangeOperation.Attach,is ChangeOperation.SoftDelete->{val b=inv.getJSONObject("beforeItem");replaceRow(db,"item",b);affected+=b.getLong("id")}
                 is ChangeOperation.RenameEvent->{val b=inv.getJSONObject("beforeEvent");replaceRow(db,"event",b)}
                 is ChangeOperation.MergeItem->{val id=inv.getLong("createdItemId");val b=inv.getJSONArray("beforeItems");for(i in 0 until b.length()) replaceRow(db,"item",b.getJSONObject(i));db.delete("item","id=?",arrayOf(id.toString()));affected+=id}
+                is ChangeOperation.MergeEvent -> {
+                    val items = inv.getJSONArray("beforeItems")
+                    for (i in 0 until items.length()) {
+                        val row = items.getJSONObject(i)
+                        replaceRow(db, "item", row)
+                        affected += row.getLong("id")
+                    }
+                    check(db.delete("event", "id=?", arrayOf(inv.getLong("createdEventId").toString())) == 1)
+                }
             }
             val eventIds=eventUndo.keys(); while(eventIds.hasNext()){val id=eventIds.next().toLong();if(id !in createdEventIds) replaceRow(db,"event",eventUndo.getJSONObject(id.toString()).getJSONObject("before"))}
             refreshTouchedReminders(db,affected)
@@ -302,6 +337,33 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 ids.forEachIndexed { index, id -> check(db.update("item", ContentValues().apply { put("merged_into", mergedId) }, "id=? AND merged_into IS NULL AND deleted_at IS NULL", arrayOf(id.toString())) == 1) { "Missing or concurrently changed source item" }; affected += id; nullableLong(snapshots.getJSONObject(index), "event_id")?.let(touchedEvents::add) }
                 affected += mergedId; inverse.put("createdItemId", mergedId).put("afterItem", rowJson(db, "item", mergedId)).put("beforeItems", snapshots).put("afterItems", JSONArray().also { a -> ids.forEach { a.put(rowJson(db, "item", it)) } })
             }
+            is ChangeOperation.MergeEvent -> {
+                val sources = op.sourceIds.map { id -> checkNotNull(event(id)) { "Missing source event" } }
+                val beforeItems = mutableListOf<JSONObject>()
+                val provenance = JSONArray(sources.map { source ->
+                    val id = source.getLong("id")
+                    val children = itemIdsForEvent(db, id).map { checkNotNull(item(it)) }
+                        .sortedWith(compareBy({ it.getString("due") }, { it.getLong("id") }))
+                    beforeItems += children
+                    JSONObject().put("id", id).put("title", source.getString("title"))
+                        .put("items", JSONArray(children))
+                })
+                val merged = db.insertOrThrow("event", null, ContentValues().apply {
+                    put("title", op.title)
+                    put("created_at", op.createdAt)
+                    put("merged_from", provenance.toString())
+                })
+                for (id in op.sourceIds) {
+                    db.update("item", ContentValues().apply { put("event_id", merged) }, "event_id=?", arrayOf(id.toString()))
+                    check(db.update("event", ContentValues().apply { put("status", "archived") }, "id=?", arrayOf(id.toString())) == 1)
+                    touchedEvents += id
+                }
+                touchedEvents += merged
+                val itemIds = beforeItems.map { it.getLong("id") }
+                affected += itemIds
+                inverse.put("createdEventId", merged).put("beforeItems", JSONArray(beforeItems))
+                    .put("afterItems", JSONArray(itemIds.map { checkNotNull(item(it)) }))
+            }
         }
         return inverse
     }
@@ -313,6 +375,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         is ChangeOperation.SoftDelete -> JSONObject().put("kind", "SoftDelete").put("itemId", op.itemId).put("deletedAt", op.deletedAt).toString()
         is ChangeOperation.RenameEvent -> JSONObject().put("kind", "RenameEvent").put("eventId", op.eventId).put("title", op.title).toString()
         is ChangeOperation.MergeItem -> JSONObject().put("kind", "MergeItem").put("sourceIds", JSONArray(op.sourceIds)).put("title", op.title).put("due", op.due).put("createdAt", op.createdAt).toString()
+        is ChangeOperation.MergeEvent -> JSONObject().put("kind", "MergeEvent").put("sourceIds", JSONArray(op.sourceIds)).put("title", op.title).put("createdAt", op.createdAt).toString()
     }
 
     private fun decode(s: String): ChangeOperation {
@@ -324,6 +387,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             "SoftDelete" -> ChangeOperation.SoftDelete(j.getLong("itemId"), j.getString("deletedAt"))
             "RenameEvent" -> ChangeOperation.RenameEvent(j.getLong("eventId"), j.getString("title"))
             "MergeItem" -> ChangeOperation.MergeItem(j.getJSONArray("sourceIds").let { a -> (0 until a.length()).map(a::getLong) }, j.getString("title"), j.getString("due"), j.getString("createdAt"))
+            "MergeEvent" -> ChangeOperation.MergeEvent(j.getJSONArray("sourceIds").let { a -> (0 until a.length()).map(a::getLong) }, j.getString("title"), j.getString("createdAt"))
             else -> error("Unknown operation")
         }
     }
@@ -354,6 +418,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             is ChangeOperation.SoftDelete -> "Delete item ${title("item", op.itemId)}"
             is ChangeOperation.RenameEvent -> "Rename event ${title("event", op.eventId)} to \"${op.title}\""
             is ChangeOperation.MergeItem -> "Merge items ${op.sourceIds.joinToString { title("item", it) }} into \"${op.title}\", due ${op.due}"
+            is ChangeOperation.MergeEvent -> "Merge events ${op.sourceIds.joinToString { title("event", it) }} and move their items into \"${op.title}\""
         }
     }
     private fun utcNow(): String = ScheduleTime.iso(System.currentTimeMillis())

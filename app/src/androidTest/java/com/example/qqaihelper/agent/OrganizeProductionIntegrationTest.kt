@@ -231,6 +231,43 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun mergeEventsPreservesOriginalMembershipAndSupportsUndo() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val db = graph.helper.writableDatabase
+            val sourceIds = listOf("Interview", "Application").map { title ->
+                db.compileStatement("INSERT INTO event(title,created_at) VALUES(?,'2026-01-01T00:00:00.000Z')").use {
+                    it.bindString(1, title)
+                    it.executeInsert()
+                }
+            }
+            sourceIds.forEach { id ->
+                db.execSQL("INSERT INTO item(event_id,title,type,due,created_at) VALUES(?,'Follow up','memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')", arrayOf(id))
+            }
+            val flow = organizer(graph, toolCall = """{"tool":"merge_events","args":{"ids":[${sourceIds.joinToString(",")}],"title":"Job search"}}""")
+            val review = flow.propose("Combine these related events")
+            val now = graph.clock.now()
+            val original = graph.items.queryEffective(now).associate { it.id to it.eventId }
+            assertEquals(sourceIds.toSet(), original.values.toSet())
+            assertTrue(review.changes.single().description.contains("Interview"))
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
+            val merged = graph.events.listWithSummary().single { it.status == "active" }
+            assertEquals("Job search", merged.title)
+            assertEquals(2, merged.itemCount)
+            assertEquals(setOf(merged.id), graph.items.queryEffective(now).map { it.eventId }.toSet())
+            val provenance = db.rawQuery("SELECT merged_from FROM event WHERE id=?", arrayOf(merged.id.toString())).use {
+                assertTrue(it.moveToFirst())
+                org.json.JSONArray(it.getString(0))
+            }
+            assertEquals(sourceIds, (0 until provenance.length()).map { provenance.getJSONObject(it).getLong("id") })
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(review.id).status)
+            assertEquals(original, graph.items.queryEffective(now).associate { it.id to it.eventId })
+            assertEquals(sourceIds.toSet(), graph.events.listWithSummary().map { it.id }.toSet())
+        } finally {
+            graph.close()
+        }
+    }
+
     private fun organizer(
         graph: AppGraph,
         runs: Int = 1,
