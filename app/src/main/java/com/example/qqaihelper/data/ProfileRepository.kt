@@ -2,6 +2,7 @@ package com.example.qqaihelper.data
 
 import android.content.ContentValues
 import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** 画像事实的最小读取形状（注入 prompt 只需要这三个字段）。 */
@@ -11,77 +12,195 @@ data class ProfileFact(
     val confidence: Double
 )
 
+/** 管理端的完整条目；时间字段均为 epoch milliseconds。 */
+data class ProfileEntry(
+    val id: Long,
+    val fact: String,
+    val confidence: Double,
+    val source: String?,
+    val lastUsed: Long?,
+    val useCount: Long,
+    val expiresAt: Long?,
+    val status: String,
+    val createdAt: Long,
+    val isExpired: Boolean
+)
+
 /**
- * 用户画像仓库（profile 表最小真实 CRUD，任务 10）。
- *
- * 时间约定与其它仓库一致：调用方传 epoch milliseconds，仓库在边界转换为
- * 规范化 ISO-8601 UTC 文本（[ScheduleTime.iso]）后参数绑定，DB 内不存 epoch。
- *
- * [listTopN] 的排序契约（测试按此断言）：
- * - 过滤：`status='active'` 且（`expires_at` 为空或 `>= now`）——过期/停用画像
- *   不注入（过期画像可能误导模型，同 DESIGN.md:1956 的理由）；
- * - 排序：`COALESCE(last_used, created_at) DESC, id ASC` —— **最近接触优先**：
- *   最近使用过的排前面，从未使用过的回退按创建时间倒序，同刻按插入先后；
- * - 截断：`LIMIT n`（注入侧的 top30）。
- *
- * 注意 top-N 只允许出现在画像上：画像是软偏好，而**有效日程绝不允许 top-N**
- * （DESIGN.md:1936-1956 明确废弃的候选筛选清单只针对日程）。
+ * 用户画像仓库。以 ISO-8601 UTC 文本持久化时间，API 边界使用 epoch milliseconds。
+ * 仅已确认、未过期事实可进入 prompt；按最近使用时间倒序、未使用时回退到创建时间。
+ * 单纯选入 prompt 不代表模型实际使用过事实，调用方应在已知命中时调用 [markUsed]。
  */
 class ProfileRepository(private val helper: SQLiteOpenHelper) {
 
+    /** 兼容任务 10 的直接插入。新用户操作走 [upsertUserFact]，Agent 仅走 [propose]。 */
+    fun insert(fact: String, confidence: Double, source: String?, expiresAt: Long?, now: Long): Long =
+        insertFact(helper.writableDatabase, factValues(fact, confidence, source, expiresAt), ACTIVE, now)
+
+    /** Agent 推断只保存到待确认队列，不能隐式更新或替换现有事实。 */
+    fun propose(fact: String, confidence: Double, source: String?, expiresAt: Long?, now: Long): Long =
+        insertFact(helper.writableDatabase, factValues(fact, confidence, source, expiresAt), PENDING, now)
+
+    /** 只能确认待确认事实；已过期事实仍须调整过期时间才能注入。 */
+    fun confirm(id: Long, now: Long): Boolean {
+        val db = helper.writableDatabase
+        return db.inTransaction {
+            val updated = db.update(
+                TABLE, ContentValues().apply { put("status", ACTIVE) },
+                "id = ? AND status = 'pending' AND $USER_FACT", arrayOf(id.toString())
+            ) != 0
+            if (updated) trimActive(db, id, ScheduleTime.iso(now))
+            updated
+        }
+    }
+
     /**
-     * 新建画像事实，返回 rowId；状态默认 active，created_at 取 [now]。
-     *
-     * @param expiresAt 过期时刻（epoch milliseconds，边界转 ISO）；null = 永不过期。
-     * 传 epoch 而非预格式化 ISO 文本，保证与 [ScheduleTime.iso] 的定宽格式一致，
-     * 避免 Lexical 比较被非定宽时间串破坏。
+     * 用户明确提交新事实或编辑并启用现有事实。编辑保留 id、创建时间和使用统计；
+     * 非空 id 已不存在时返回 null，不复活被删除的事实。
      */
-    fun insert(
+    fun upsertUserFact(
+        id: Long?,
         fact: String,
         confidence: Double,
         source: String?,
         expiresAt: Long?,
         now: Long
-    ): Long {
-        val values = ContentValues().apply {
-            put("fact", fact)
-            put("confidence", confidence)
-            put("source", source)
-            put("expires_at", expiresAt?.let { ScheduleTime.iso(it) })
-            put("created_at", ScheduleTime.iso(now))
+    ): Long? {
+        val values = factValues(fact, confidence, source, expiresAt)
+        val db = helper.writableDatabase
+        return db.inTransaction {
+            val savedId = if (id == null) {
+                insertFact(db, values, ACTIVE, now)
+            } else {
+                values.put("status", ACTIVE)
+                if (db.update(TABLE, values, "id = ? AND $USER_FACT", arrayOf(id.toString())) == 0) {
+                    return@inTransaction null
+                }
+                id
+            }
+            trimActive(db, savedId, ScheduleTime.iso(now))
+            savedId
         }
-        return helper.writableDatabase.insertOrThrow("profile", null, values)
     }
 
-    /** 有效画像 top-[limit]，最近接触优先（排序契约见类 KDoc）。 */
-    fun listTopN(now: Long, limit: Int): List<ProfileFact> {
+    fun delete(id: Long): Boolean =
+        helper.writableDatabase.delete(TABLE, "id = ? AND $USER_FACT", arrayOf(id.toString())) != 0
+
+    /** 只降不升：过期条目仍保留来源、状态、过期时间和其他元数据供用户核对。 */
+    fun downgradeExpired(now: Long): Int = downgradeExpired(helper.writableDatabase, ScheduleTime.iso(now))
+
+    /** 管理视图含待确认、停用和过期条目；同时持久化过期降级。 */
+    fun listForManagement(now: Long): List<ProfileEntry> {
+        val db = helper.writableDatabase
         val nowIso = ScheduleTime.iso(now)
-        return helper.readableDatabase.rawQuery(
-            """
-            SELECT id, fact, confidence FROM profile
-            WHERE status = 'active' AND (expires_at IS NULL OR expires_at >= ?)
-            ORDER BY COALESCE(last_used, created_at) DESC, id ASC
-            LIMIT ?
-            """.trimIndent(),
-            arrayOf(nowIso, limit.toString())
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) add(mapFact(cursor))
+        return db.inTransaction {
+            downgradeExpired(db, nowIso)
+            db.rawQuery(
+                "SELECT * FROM profile WHERE $USER_FACT ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, $LRU_ORDER",
+                null
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(mapEntry(cursor, now))
+                }
             }
         }
     }
 
-    /** 记录一次使用：last_used 置为 [now]、use_count 自增；未知 id 为无害空操作。 */
+    /** 有效画像最多 30 条；空或负 limit 都不返回行。 */
+    fun queryTop(limit: Int, now: Long): List<ProfileFact> {
+        if (limit <= 0) return emptyList()
+        return helper.readableDatabase.rawQuery(
+            """
+            SELECT id, fact, confidence FROM profile
+            WHERE $EFFECTIVE
+            ORDER BY $LRU_ORDER
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(ScheduleTime.iso(now), limit.coerceAtMost(MAX_ACTIVE).toString())
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(ProfileFact(cursor.getLong(0), cursor.getString(1), cursor.getDouble(2)))
+            }
+        }
+    }
+
+    /** 保留已有协调器的调用签名。 */
+    fun listTopN(now: Long, limit: Int): List<ProfileFact> = queryTop(limit, now)
+
+    /** 原子累计命中；迟到的命中不会把 last_used 往回拨。未知或无效事实不记命中。 */
     fun markUsed(id: Long, now: Long) {
+        val nowIso = ScheduleTime.iso(now)
         helper.writableDatabase.execSQL(
-            "UPDATE profile SET last_used = ?, use_count = use_count + 1 WHERE id = ?",
-            arrayOf(ScheduleTime.iso(now), id.toString())
+            """
+            UPDATE profile
+            SET last_used = MAX(COALESCE(last_used, ?), ?), use_count = use_count + 1
+            WHERE id = ? AND $EFFECTIVE
+            """.trimIndent(),
+            arrayOf(nowIso, nowIso, id.toString(), nowIso)
         )
     }
 
-    private fun mapFact(cursor: Cursor): ProfileFact = ProfileFact(
-        id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
-        fact = cursor.getString(cursor.getColumnIndexOrThrow("fact")),
-        confidence = cursor.getDouble(cursor.getColumnIndexOrThrow("confidence"))
+    private fun factValues(fact: String, confidence: Double, source: String?, expiresAt: Long?) =
+        ContentValues().apply {
+            put("fact", fact)
+            put("confidence", confidence)
+            put("source", source)
+            put("expires_at", expiresAt?.let(ScheduleTime::iso))
+        }
+
+    private fun insertFact(db: SQLiteDatabase, values: ContentValues, status: String, now: Long): Long {
+        values.put("status", status)
+        values.put("created_at", ScheduleTime.iso(now))
+        return db.insertOrThrow(TABLE, null, values)
+    }
+
+    private fun downgradeExpired(db: SQLiteDatabase, nowIso: String): Int = db.update(
+        TABLE, ContentValues().apply { put("confidence", EXPIRED_CONFIDENCE) },
+        "expires_at < ? AND confidence > ?", arrayOf(nowIso, EXPIRED_CONFIDENCE.toString())
     )
+
+    /** 保留刚经用户确认/编辑的事实，从其余有效事实中停用最久未用的条目。 */
+    private fun trimActive(db: SQLiteDatabase, savedId: Long, nowIso: String) {
+        db.execSQL(
+            """
+            UPDATE profile SET status = 'inactive'
+            WHERE EXISTS (SELECT 1 FROM profile WHERE id = ? AND $EFFECTIVE)
+              AND id IN (
+                SELECT id FROM profile
+                WHERE id != ? AND $EFFECTIVE
+                ORDER BY $LRU_ORDER
+                LIMIT -1 OFFSET ?
+              )
+            """.trimIndent(),
+            arrayOf(savedId.toString(), nowIso, savedId.toString(), nowIso, (MAX_ACTIVE - 1).toString())
+        )
+    }
+
+    private fun mapEntry(cursor: Cursor, now: Long): ProfileEntry = with(cursor) {
+        fun timestamp(column: String): Long? = getString(getColumnIndexOrThrow(column))?.let(ScheduleTime::epoch)
+        val expiresAt = timestamp("expires_at")
+        ProfileEntry(
+            id = getLong(getColumnIndexOrThrow("id")),
+            fact = getString(getColumnIndexOrThrow("fact")),
+            confidence = getDouble(getColumnIndexOrThrow("confidence")),
+            source = getString(getColumnIndexOrThrow("source")),
+            lastUsed = timestamp("last_used"),
+            useCount = getLong(getColumnIndexOrThrow("use_count")),
+            expiresAt = expiresAt,
+            status = getString(getColumnIndexOrThrow("status")),
+            createdAt = ScheduleTime.epoch(getString(getColumnIndexOrThrow("created_at"))),
+            isExpired = expiresAt != null && expiresAt < now
+        )
+    }
+
+    private companion object {
+        const val TABLE = "profile"
+        const val ACTIVE = "active"
+        const val PENDING = "pending"
+        const val MAX_ACTIVE = 30
+        const val EXPIRED_CONFIDENCE = 0.3
+        const val USER_FACT = "(source IS NULL OR source != 'internal:capture-rule-migration-v1')"
+        const val EFFECTIVE = "status = 'active' AND $USER_FACT AND (expires_at IS NULL OR expires_at >= ?)"
+        const val LRU_ORDER = "COALESCE(last_used, created_at) DESC, id ASC"
+    }
 }
