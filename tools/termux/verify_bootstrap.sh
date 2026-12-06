@@ -9,7 +9,19 @@ command -v llvm-readelf >/dev/null || { echo "llvm-readelf required (use NDK too
 llvm-readelf -h -l "$elf" > "$root/elf-report.txt"
 grep -Eq 'AArch64|ARM aarch64' "$root/elf-report.txt" || { echo "ELF is not AArch64" >&2; exit 1; }
 grep -Eq 'DYN|ET_DYN' "$root/elf-report.txt" || { echo "ELF is not PIE ET_DYN" >&2; exit 1; }
-awk '/LOAD/ { if ($NF !~ /^0x(4000|[89a-fA-F][0-9a-fA-F]{3,})$/) bad=1 } END { exit bad }' "$root/elf-report.txt" || { echo "LOAD segment alignment below 16KiB" >&2; exit 1; }
+python3 - "$root/elf-report.txt" <<'PY'
+import re, sys
+
+with open(sys.argv[1]) as report:
+    loads = [line.split() for line in report if re.match(r'^\s*LOAD\s', line)]
+if not loads:
+    raise SystemExit('ELF has no LOAD segments')
+for fields in loads:
+    raw = fields[-1]
+    alignment = int(raw, 16) if re.fullmatch(r'0x[0-9a-f]+', raw, re.I) else 0
+    if alignment < 0x4000 or alignment & (alignment - 1):
+        raise SystemExit(f'Invalid LOAD segment alignment: {raw}')
+PY
 unzip -Z1 "$zipf" | grep -q '^MANIFEST.sha256$' || { echo "ZIP missing internal manifest" >&2; exit 1; }
 if unzip -Z1 "$zipf" | grep -Ev '^(lib/python3(/|$)|MANIFEST.sha256$)' | grep -q .; then echo "ZIP contains non-data or native entry" >&2; exit 1; fi
 python3 - "$zipf" <<'PY'

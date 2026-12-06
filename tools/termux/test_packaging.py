@@ -40,15 +40,38 @@ class PackagingFixtures(unittest.TestCase):
             z.writestr('lib/python3/', '')
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         (out/'bootstrap-arm64-v8a.zip.sha256').write_text(f'{digest}  {archive.name}\n')
-        # Isolate ZIP validation from the NDK toolchain; this is not an ELF test.
-        readelf = self.base/'llvm-readelf'
-        readelf.write_text('#!/bin/sh\nprintf "Machine: AArch64\\nType: DYN\\nLOAD 0x4000\\n"\n')
-        readelf.chmod(0o755)
-        env = dict(os.environ, PATH=f'{self.base}{os.pathsep}{os.environ["PATH"]}')
-        verifier = SCRIPT.with_name('verify_bootstrap.sh')
-        result = subprocess.run(['bash', str(verifier), str(out)], env=env, capture_output=True, text=True)
+        result = self.run_verify('  LOAD 0x4000\n')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('ZIP missing standard-library data', result.stderr)
+
+    def run_verify(self, segments):
+        # Exercise report validation with fixture output, not a forged ELF binary.
+        readelf = self.base/'llvm-readelf'
+        readelf.write_text('#!/bin/sh\nprintf "%s" "$FIXTURE_ELF_REPORT"\n')
+        readelf.chmod(0o755)
+        env = dict(os.environ, PATH=f'{self.base}{os.pathsep}{os.environ["PATH"]}',
+                   FIXTURE_ELF_REPORT='Machine: AArch64\nType: DYN\n'+segments)
+        verifier = SCRIPT.with_name('verify_bootstrap.sh')
+        return subprocess.run(['bash', str(verifier), str(self.base/'out')],
+                              env=env, capture_output=True, text=True)
+
+    def test_verifier_requires_load_segments(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        result = self.run_verify('  NOTE 0x4\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ELF has no LOAD segments', result.stderr)
+
+    def test_verifier_checks_each_load_alignment_numerically(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        for alignment in ('0x4000', '0x8000', '0x10000'):
+            with self.subTest(alignment=alignment):
+                result = self.run_verify(f'  LOAD 0x4000\n  LOAD {alignment}\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+        for alignment in ('0x1000', '0x6000'):
+            with self.subTest(alignment=alignment):
+                result = self.run_verify(f'  LOAD 0x4000\n  LOAD {alignment}\n')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Invalid LOAD segment alignment', result.stderr)
 
     def test_reject_elf_disguised_as_stdlib_data(self):
         (self.stage/'lib/python3/bad.py').write_bytes(b'\x7fELFfixture')
