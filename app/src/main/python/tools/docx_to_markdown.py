@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import posixpath
 import re
+from string import punctuation
 import sys
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
@@ -20,14 +21,14 @@ MAX_IMAGE_BYTES = 8 * MIB
 MAX_STDOUT_BYTES = 64 * 1024
 
 
-class LimitError(ValueError):
-    pass
+class ConversionError(ValueError):
+    """A failure safe to report directly to the caller."""
 
 
 def check_members(archive):
     members = archive.infolist()
     if len(members) > MAX_MEMBERS or sum(part.file_size for part in members) > MAX_EXPANDED_BYTES:
-        raise LimitError("DOCX archive exceeds resource limits")
+        raise ConversionError("DOCX archive exceeds resource limits")
     if len({part.filename for part in members}) != len(members):
         raise ValueError("Duplicate DOCX archive member")
     for part in members:
@@ -38,11 +39,11 @@ def check_members(archive):
 def read_part(archive, name, limit):
     part = archive.getinfo(name)
     if part.is_dir() or part.file_size > limit:
-        raise LimitError("DOCX part exceeds resource limits or is not a file")
+        raise ConversionError("DOCX part exceeds resource limits or is not a file")
     with archive.open(part) as stream:
         data = stream.read(limit + 1)
     if len(data) > limit:
-        raise LimitError("DOCX part exceeds resource limits")
+        raise ConversionError("DOCX part exceeds resource limits")
     if len(data) != part.file_size:
         raise ValueError("Incomplete DOCX part")
     return data
@@ -100,8 +101,13 @@ def main_part(archive):
     return part
 
 
+MARKDOWN_ESCAPES = str.maketrans({char: "\\" + char for char in punctuation})
+
+
 def literal(text):
-    return re.sub(r"([\\\[\]<>])", r"\\\1", text)
+    # CommonMark backslash-escapes ASCII punctuation. Only source text and alt text
+    # pass through here, never the heading, table or image syntax we generate.
+    return text.translate(MARKDOWN_ESCAPES)
 
 
 class Images:
@@ -158,39 +164,92 @@ class Images:
             os.close(directory)
 
 
-def paragraph(node, images):
+class PreviewBudget:
+    def __init__(self, remaining):
+        self.remaining = remaining
+
+    def spend(self, size):
+        if size > self.remaining:
+            raise ConversionError("DOCX preview exceeds the output limit")
+        self.remaining -= size
+
+    def text(self, value):
+        self.spend(len(value.encode("utf-8")))
+
+
+def paragraph(node, images, limit):
+    budget = PreviewBudget(limit)
     pieces = []
+
+    def add(text):
+        budget.text(text)
+        pieces.append(text)
+
     for child in node.iter():
         if child.tag == W + "t":
-            pieces.append(literal(child.text or ""))
+            add(literal(child.text or ""))
         elif child.tag == W + "drawing":
-            pieces.extend(images.markdown(child))
+            for reference in images.markdown(child):
+                add(reference)
         elif child.tag == W + "tab":
-            pieces.append("\t")
+            add("\t")
         elif child.tag in (W + "br", W + "cr"):
-            pieces.append("\n")
+            add("\n")
     text = "".join(pieces).strip()
     style = node.find(f"{W}pPr/{W}pStyle")
     heading = re.fullmatch(r"Heading\s*([1-9])", style.get(W + "val", ""), re.I) if style is not None else None
     if text and heading:
-        text = "#" * min(int(heading[1]), 6) + " " + text
+        prefix = "#" * min(int(heading[1]), 6) + " "
+        budget.text(prefix)
+        text = prefix + text
     return text
 
 
-def table(node, images):
+def block_children(node):
+    """Yield children in order, opening only the visible contents of Word controls."""
+    stack = [iter(node)]
+    while stack:
+        child = next(stack[-1], None)
+        if child is None:
+            stack.pop()
+        elif child.tag == W + "sdt":
+            content = child.find(W + "sdtContent")
+            if content is not None:
+                stack.append(iter(content))
+        else:
+            yield child
+
+
+def table(node, images, limit):
+    budget = PreviewBudget(limit)
     rows = []
-    for row in node.findall(W + "tr"):
+    for row in block_children(node):
+        if row.tag != W + "tr":
+            continue
         cells = []
-        for cell in row.findall(W + "tc"):
-            text = "\n".join(paragraph(p, images) for p in cell.findall(W + "p"))
-            cells.append(text.replace("|", "\\|").replace("\n", "<br>"))
+        budget.spend(2)  # row delimiters; charge remaining formatting once the width is known
+        for cell in block_children(row):
+            if cell.tag != W + "tc":
+                continue
+            budget.spend(3)  # column delimiters
+            pieces = []
+            for p in block_children(cell):
+                if p.tag == W + "tbl":
+                    raise ConversionError("DOCX nested tables are not supported")
+                if p.tag != W + "p":
+                    continue
+                if pieces:
+                    budget.spend(4)  # <br>
+                text = paragraph(p, images, budget.remaining).replace("\n", "<br>")
+                budget.text(text)
+                pieces.append(text)
+            cells.append("<br>".join(pieces))
         rows.append(cells)
     width = max(map(len, rows), default=0)
     if not width:
         return ""
-    # Each padded column costs at least three bytes per row, regardless of cell content.
-    if 3 * width * len(rows) > MAX_STDOUT_BYTES:
-        raise LimitError("DOCX preview exceeds the output limit")
+    # Account for the header separator and every missing cell before allocating padding.
+    budget.spend((6 * width + 2) + 3 * sum(width - len(row) for row in rows))
     rows.insert(1, ["---"] * width)
     return "\n".join("| " + " | ".join(row + [""] * (width - len(row))) + " |" for row in rows)
 
@@ -199,7 +258,7 @@ def convert(source, output):
     with source.open("rb") as file:
         info = os.fstat(file.fileno())
         if info.st_size > MAX_ARCHIVE_BYTES:
-            raise LimitError("DOCX input exceeds resource limits")
+            raise ConversionError("DOCX input exceeds resource limits")
         with ZipFile(file) as archive:
             return convert_archive(archive, output)
 
@@ -212,16 +271,22 @@ def convert_archive(archive, output):
     if document.tag != W + "document" or body is None:
         raise ValueError("Invalid DOCX main document")
     images = Images(archive, part)
+    budget = PreviewBudget(MAX_STDOUT_BYTES)
     blocks = []
-    for node in body:
-        if node.tag == W + "p":
-            blocks.append(paragraph(node, images))
-        elif node.tag == W + "tbl":
-            blocks.append(table(node, images))
+    for node in block_children(body):
+        if node.tag not in (W + "p", W + "tbl"):
+            continue
+        render = paragraph if node.tag == W + "p" else table
+        text = render(node, images, budget.remaining)
+        if text:
+            if blocks:
+                budget.spend(2)  # blank line between body blocks
+            budget.text(text)
+            blocks.append(text)
     payload = encode({"ok": True, "text": "\n\n".join(filter(None, blocks)),
                       "images": list(images.files.values())})
     if len(payload) > MAX_STDOUT_BYTES:
-        raise LimitError("DOCX preview exceeds the output limit")
+        raise ConversionError("DOCX preview exceeds the output limit")
     images.write(archive, output)
     return payload
 
@@ -233,9 +298,9 @@ def encode(result):
 def main():
     try:
         if len(sys.argv) != 3:
-            raise LimitError("Expected an input DOCX path and an output directory")
+            raise ConversionError("Expected an input DOCX path and an output directory")
         payload = convert(Path(sys.argv[1]), Path(sys.argv[2]))
-    except LimitError as exc:
+    except ConversionError as exc:
         payload = encode({"ok": False, "error": str(exc)})
     except (BadZipFile, ET.ParseError, KeyError, LookupError, RuntimeError, ValueError, zlib.error):
         payload = encode({"ok": False, "error": "Invalid, encrypted or unsupported DOCX"})

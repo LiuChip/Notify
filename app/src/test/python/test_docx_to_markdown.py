@@ -85,6 +85,31 @@ class DocxConversionTest(unittest.TestCase):
             "images": [],
         })
 
+    def test_content_controls_preserve_blocks_rows_and_cells_in_order(self):
+        def control(content):
+            return '<w:sdt><w:sdtPr/><w:sdtContent>' + content + '</w:sdtContent></w:sdt>'
+
+        table = ('<w:tbl>' + control('<w:tr>' + control('<w:tc>'
+                 + control(paragraph('Cell')) + '</w:tc>') + '</w:tr>') + '</w:tbl>')
+        inline = '<w:p>' + control('<w:r><w:t>Inline</w:t></w:r>') + '</w:p>'
+        self.write_package(package(paragraph('Before') + control(paragraph('Inside') + table)
+                                   + inline + paragraph('After')))
+        self.assertEqual(self.convert(), {
+            'ok': True, 'text': 'Before\n\nInside\n\n| Cell |\n| --- |\n\nInline\n\nAfter', 'images': [],
+        })
+
+    def test_direct_and_wrapped_nested_tables_are_explicitly_rejected(self):
+        def table(cell):
+            return '<w:tbl><w:tr><w:tc>' + cell + '</w:tc></w:tr></w:tbl>'
+
+        nested = table(paragraph('Nested'))
+        for block in (nested, '<w:sdt><w:sdtContent>' + nested + '</w:sdtContent></w:sdt>'):
+            with self.subTest(block=block):
+                self.write_package(package(table(paragraph('Before') + block + paragraph('After'))))
+                result = self.convert()
+                self.assert_rejected(result)
+                self.assertIn('nested tables', result['error'])
+
     def test_inline_image_position_and_controlled_output_name(self):
         image = (
             '<w:r><w:drawing><wp:inline><wp:docPr id="1" name="picture" descr="Proof"/>'
@@ -97,7 +122,8 @@ class DocxConversionTest(unittest.TestCase):
             f'<Relationships xmlns="{RELS}"><Relationship Id="image" Type="{R}/image" '
             'Target="media/unsafe%20name.png"/></Relationships>'
         )
-        png = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jS8sAAAAASUVORK5CYII=')
+        # Valid 1×1 RGB PNG (one red pixel, with correct chunk CRCs).
+        png = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC')
         parts['word/media/unsafe name.png'] = png
         self.write_package(parts)
         self.assertEqual(self.convert(), {
@@ -138,6 +164,33 @@ class DocxConversionTest(unittest.TestCase):
         self.assertLess(self.source.stat().st_size, 100_000)
         self.assert_rejected(self.convert())
 
+    def test_budget_stops_rendering_before_later_invalid_relationship(self):
+        blip = '<a:blip r:embed="image"/>'
+        bad = '<a:blip r:embed="missing"/>'
+
+        def drawing(blips):
+            return ('<w:r><w:drawing><wp:inline><wp:docPr id="1" name="picture" descr="'
+                    + '\u65e5' * 200 + '"/><a:graphic><a:graphicData>' + blips
+                    + '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>')
+
+        good_paragraph = '<w:p>' + drawing(blip * 64) + '</w:p>'
+        bad_paragraph = '<w:p>' + drawing(bad) + '</w:p>'
+        for scope, body in {
+            'paragraph': '<w:p>' + drawing(blip * 128 + bad) + '</w:p>',
+            'table': '<w:tbl><w:tr><w:tc>' + good_paragraph * 2 + bad_paragraph + '</w:tc></w:tr></w:tbl>',
+            'document': good_paragraph * 2 + bad_paragraph,
+        }.items():
+            with self.subTest(scope=scope):
+                parts = package(body)
+                parts['word/_rels/document.xml.rels'] = (
+                    f'<Relationships xmlns="{RELS}"><Relationship Id="image" Type="{R}/image" '
+                    'Target="media/image.png"/></Relationships>'
+                )
+                self.write_package(parts)
+                result = self.convert()
+                self.assert_rejected(result)
+                self.assertIn('output limit', result['error'])
+
     def test_irregular_table_padding_cannot_expand_past_preview_limit(self):
         cell = '<w:tc>' + paragraph('A') + '</w:tc>'
         wide = '<w:tr>' + cell * 200 + '</w:tr>'
@@ -148,7 +201,8 @@ class DocxConversionTest(unittest.TestCase):
         self.assertIn('output limit', result['error'])
 
     def test_json_output_over_transport_limit_returns_error(self):
-        self.write_package(package(paragraph('\u65e5' * 24_000)))
+        # 50 KB of escaped Markdown, but 75 KB once JSON also escapes its backslashes.
+        self.write_package(package(paragraph('*' * 25_000)))
         self.assert_rejected(self.convert())
 
     def test_zip_with_document_xml_but_no_word_package_metadata_is_rejected(self):
@@ -159,8 +213,37 @@ class DocxConversionTest(unittest.TestCase):
     def test_document_text_is_not_interpreted_as_an_image_link(self):
         self.write_package(package(paragraph('![Fake](https://example.test/remote.png)')))
         self.assertEqual(self.convert(), {
-            'ok': True, 'text': r'!\[Fake\](https://example.test/remote.png)', 'images': [],
+            'ok': True, 'text': r'\!\[Fake\]\(https\:\/\/example\.test\/remote\.png\)', 'images': [],
         })
+
+    def test_markdown_punctuation_remains_literal_in_headings_and_table_cells(self):
+        heading = ('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
+                   '<w:r><w:t>*Not bold* _or italic_</w:t></w:r></w:p>')
+        table = ('<w:tbl><w:tr><w:tc>' + paragraph('`x` | ~~y~~ &lt;b&gt;')
+                 + '</w:tc></w:tr></w:tbl>')
+        self.write_package(package(heading + paragraph('1. [item] #tag') + table))
+        self.assertEqual(self.convert(), {
+            'ok': True, 'images': [],
+            'text': r'# \*Not bold\* \_or italic\_' + '\n\n' + r'1\. \[item\] \#tag' + '\n\n'
+                    + r'| \`x\` \| \~\~y\~\~ \<b\> |' + '\n| --- |',
+        })
+
+    def test_encrypted_archive_member_returns_error_even_when_not_referenced(self):
+        # Info-ZIP traditional encryption (zip -X -P fixture encrypted.zip secret).
+        encrypted = b64decode(
+            'UEsDBAoACQAAALmyhl2yaH5sFQAAAAkAAAAGAAAAc2VjcmV0+51ecMV6Hr3OYzEoWmjog8U0s8WV'
+            'UEsHCLJofmwVAAAACQAAAFBLAQIeAwoACQAAALmyhl2yaH5sFQAAAAkAAAAGAAAAAAAAAAEAAACkgQAA'
+            'AABzZWNyZXRQSwUGAAAAAAEAAQA0AAAASQAAAAAA'
+        )
+        self.source.write_bytes(encrypted)
+        with ZipFile(self.source, 'a', ZIP_DEFLATED) as archive:
+            self.assertTrue(archive.getinfo('secret').flag_bits & 1)
+            self.assertEqual(archive.read('secret', pwd=b'fixture'), b'protected')
+            for name, value in package(paragraph('Ordinary text')).items():
+                archive.writestr(name, value)
+        result = self.convert()
+        self.assert_rejected(result)
+        self.assertIn('encrypted', result['error'])
 
     def test_invalid_packages_return_error(self):
         for name, value in (
