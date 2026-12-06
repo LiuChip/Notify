@@ -42,3 +42,16 @@ The Gradle command above completed successfully against the API 35 ARM64 emulato
 - Tool health: the periodic scheduling test passed. This confirms scheduling, not sample execution by the production Python runtime.
 
 This is a regression checkpoint only. It does not qualify the production Termux runtime, physical-device workflows, or batch acceptance.
+
+## Follow-up at `12743e0`
+
+The same Gradle command exited 0 on the API 35 ARM64 emulator. Lint and debug APK assembly passed; XML reports show 250 JVM and 196 connected Android tests, all with zero failures, errors or skips. The new `filteredNotificationsReachFullAnalysisAndPersistRuleStats` test verified that the batch processor passes only retained notifications to the shared coordinator, that each analysis receives all 36 eligible items and 30 profiles, and that the rule counters persist in SQLite. It uses scripted model replies and does not exercise Android OS notification delivery. The ignored local log is `.tooling/batch4-followup-regression.log`.
+
+## Physical-device acceptance (not yet run)
+
+1. On a physical Android device, install the candidate APK and record its source revision, Android version and device model. Use a test account, synthetic messages and a model endpoint approved for receiving the test data. Grant notification access, enable message listening, and verify the configured listening window is open.
+2. In Settings > Rule management, enable capture for the test messaging app. Add the keyword `面试确认` and enable generic filtering with a rule to keep direct recruiter messages or specific career events and discard unrelated promotions. Note the initial per-app counters and use an otherwise quiet test app.
+3. With the app in the background, send three distinct notifications from that messaging app: `面试确认：明天 14:00 视频面试`, `招聘会：下周五 10:00 校园礼堂`, and `限时优惠：全场五折`. Check that the first bypasses generic filtering, the second passes it and reaches analysis, and the third never reaches full analysis. Check the schedule, drafts and processing results; do not assume that reaching analysis always creates an item.
+4. After processing settles, verify counter deltas of +3 captured, +1 keyword match, +2 generic decisions and +1 generic pass. Separately send a notification from an unselected app and verify it generates no analysis. Record the observed deltas and processing results without including credentials or real notification text.
+
+This remains an acceptance checklist, not evidence of a completed physical-device run.
