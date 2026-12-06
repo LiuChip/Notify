@@ -142,3 +142,21 @@ bash ./gradlew :app:connectedDebugAndroidTest -Ptask33CpythonSpike=true \
 ```
 
 The report lists eight probe tests with no failures, errors, or skips: two interpreter and native extension checks, three bounded runner checks (private library and dependency loading, timeout, and combined output limit), and three document converter checks (DOCX, PDF, and XLSX). This run used the existing staged CPython probe, not a reproducible production Termux build or a physical device.
+
+## Default APK isolation check
+
+With the probe files still staged, build without `-Ptask33CpythonSpike=true` and inspect the resulting archive:
+
+```sh
+set -e
+bash ./gradlew :app:assembleDebug :app:lintDebug --offline --console=plain \
+  -Pkotlin.compiler.execution.strategy=in-process
+apk=app/build/outputs/apk/debug/app-debug.apk
+unzip -tq "$apk"
+entries=$(unzip -Z1 "$apk")
+if printf '%s\n' "$entries" | grep -E '(^|/)(libtask33[^/]*|task33-[^/]*|libsqlite3_python\.so)$'; then
+  exit 1
+fi
+```
+
+Verified at `5a79b3e`: build and lint succeeded; the APK passed the archive integrity check and contained none of the staged probe entries. This is a packaging isolation check, not a production runtime test.
