@@ -41,11 +41,20 @@ python3 - "$zipf" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     entries = z.infolist()
-    if not any(entry.filename == 'MANIFEST.sha256' for entry in entries):
+    seen = set()
+    for entry in entries:
+        name = entry.filename.removesuffix('/')
+        allowed = (name == 'MANIFEST.sha256' and not entry.is_dir()
+                   or name.startswith('lib/python3/')
+                   or entry.is_dir() and name in ('lib', 'lib/python3'))
+        if (not allowed or name in seen
+                or any(part in ('', '.', '..') for part in name.split('/'))
+                or any(ch == '\\' or ord(ch) < 32 or 127 <= ord(ch) <= 159
+                       for ch in entry.orig_filename)):
+            raise SystemExit('Unsupported bootstrap entry')
+        seen.add(name)
+    if 'MANIFEST.sha256' not in seen:
         raise SystemExit('ZIP missing internal manifest')
-    if any(entry.filename != 'MANIFEST.sha256' and not entry.filename.startswith('lib/python3/')
-           for entry in entries):
-        raise SystemExit('ZIP contains non-data or native entry')
     library = [entry for entry in entries
                if entry.filename.startswith('lib/python3/') and not entry.is_dir()]
     if not library:

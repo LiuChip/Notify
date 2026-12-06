@@ -69,6 +69,24 @@ class PackagingFixtures(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Invalid bootstrap checksum manifest', result.stderr)
 
+    def test_verifier_rejects_noncanonical_and_duplicate_members(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        archive = self.base/'out/bootstrap-arm64-v8a.zip'
+        for names in (('lib/python3/./bad.py',), ('lib/python3/module\\bad.py',),
+                      ('lib/python3/conflict', 'lib/python3/conflict/'),
+                      ('MANIFEST.sha256/',)):
+            with self.subTest(names=names):
+                with zipfile.ZipFile(archive, 'w') as z:
+                    z.writestr('MANIFEST.sha256', 'fixture\n')
+                    z.writestr('lib/python3/os.py', '# fixture\n')
+                    for name in names:
+                        z.writestr(name, '')
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                archive.with_suffix('.zip.sha256').write_text(f'{digest}  {archive.name}\n')
+                result = self.run_verify('  LOAD 0x4000\n')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Unsupported bootstrap entry', result.stderr)
+
     def test_verifier_requires_load_segments(self):
         self.assertEqual(self.run_pack().returncode, 0)
         result = self.run_verify('  NOTE 0x4\n')
