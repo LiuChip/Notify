@@ -113,6 +113,32 @@ class DocxDocumentAdapterTest {
         assertEquals(0, root.listFiles()!!.size)
     }
 
+    @Test fun confirmsOnlyEditedTextOnceAndReleasesPreview() = runBlocking {
+        val root = temp.newFolder()
+        val preview = localPreview(root)
+        val session = DocumentPreviewSession("content://test/doc", preview)
+        assertEquals("Original", session.markdown)
+        assertNull(session.confirm("  "))
+        assertEquals(1, root.listFiles()!!.size)
+        assertEquals(ConfirmedDocument("Edited", "content://test/doc"), session.confirm("Edited"))
+        assertNull(session.confirm("Again"))
+        assertEquals(0, root.listFiles()!!.size)
+    }
+
+    @Test fun cancelledPreviewReleasesFilesAndCannotBeConfirmed() = runBlocking {
+        val root = temp.newFolder()
+        val session = DocumentPreviewSession("content://test/doc", localPreview(root))
+        session.close()
+        session.close()
+        assertNull(session.confirm("Edited"))
+        assertEquals(0, root.listFiles()!!.size)
+    }
+
+    private suspend fun localPreview(root: File): DocxPreview =
+        DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ ->
+            PythonResult.Completed(0, """{"ok":true,"text":"Original","images":[]}""", "")
+        }).parse { "doc".byteInputStream() }
+
     private suspend fun expectFailure(reason: DocxPreviewException.Reason, block: suspend () -> Unit) {
         try {
             block()
