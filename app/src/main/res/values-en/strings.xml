@@ -12,6 +12,15 @@
     <string name="audio_upload_message">The selected audio will be sent to %1$s. You can review and edit the transcript before submitting it for schedule analysis.</string>
     <string name="audio_upload_confirm">Upload and transcribe</string>
     <string name="audio_transcript_title">Transcript preview</string>
+    <string name="audio_pick">Choose WAV or M4A audio</string>
+    <string name="audio_service_config">Cloud transcription service</string>
+    <string name="audio_endpoint">Full HTTPS transcription URL</string>
+    <string name="audio_key">Transcription API key</string>
+    <string name="audio_model">Transcription model</string>
+    <string name="audio_continue">Continue</string>
+    <string name="audio_invalid_config">Check the transcription URL, API key, and model</string>
+    <string name="audio_failed">Could not process this audio</string>
+    <string name="audio_analyzed">Transcript analyzed. Check your schedule or drafts.</string>
 
     <!-- Four tab navigation (Task 8) -->
     <string name="tab_schedule">Schedule</string>

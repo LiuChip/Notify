@@ -21,6 +21,10 @@ import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.agent.TermuxPythonRunner
 import com.example.qqaihelper.tools.BuiltInDocxScript
+import com.example.qqaihelper.input.AudioAnalysis
+import com.example.qqaihelper.input.AudioInputController
+import com.example.qqaihelper.input.AudioInputState
+import com.example.qqaihelper.input.CloudAudioTranscriber
 import com.example.qqaihelper.tools.DocumentPreviewSession
 import com.example.qqaihelper.tools.DocxDocumentAdapter
 import com.example.qqaihelper.tools.DocxPreviewException
@@ -47,6 +51,12 @@ class InputFragment : Fragment() {
         })[InputViewModel::class.java]
     }
 
+    private var audioController: AudioInputController? = null
+    private var audioDialog: AlertDialog? = null
+    private var audioJob: Job? = null
+    private val audioPicker = registerForActivityResult(AudioPicker()) { uri ->
+        if (uri?.scheme == "content") configureAudio(uri)
+    }
     private var documentJob: Job? = null
     private var documentDialog: AlertDialog? = null
     private val documentPicker = registerForActivityResult(object : ActivityResultContracts.OpenDocument() {
@@ -69,6 +79,13 @@ class InputFragment : Fragment() {
         val result = view.findViewById<TextView>(R.id.analysisResult)
 
         val pickDocx = view.findViewById<MaterialButton>(R.id.pickDocxButton)
+        view.findViewById<MaterialButton>(R.id.pickAudioButton).setOnClickListener {
+            try {
+                audioPicker.launch(Unit)
+            } catch (_: ActivityNotFoundException) {
+                result.setText(R.string.audio_failed)
+            }
+        }
         input.doAfterTextChanged { updateControls(view) }
         button.setOnClickListener { viewModel.analyzeText(input.text?.toString().orEmpty()) }
         pickDocx.setOnClickListener {
@@ -90,9 +107,72 @@ class InputFragment : Fragment() {
         }
     }
 
+    private fun configureAudio(uri: Uri) {
+        val root = view ?: return
+        if (isLoading()) return
+        val context = requireContext()
+        val result = root.findViewById<TextView>(R.id.analysisResult)
+        audioDialog = showAudioServiceConfig(context) { endpoint, key, model ->
+            if (view !== root || !viewLifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return@showAudioServiceConfig
+            val resolver = context.applicationContext.contentResolver
+            val provider = CloudAudioTranscriber(endpoint, key, model, resolver::openInputStream)
+            val destination = provider.destination
+            if (destination == null) {
+                result.setText(R.string.audio_invalid_config)
+                return@showAudioServiceConfig
+            }
+            audioDialog = showAudioUploadConsent(context, destination) {
+                if (view === root && !isLoading()) transcribeAudio(root, uri, provider)
+            }.also { dialog ->
+                dialog.setOnDismissListener { if (audioDialog === dialog) audioDialog = null }
+            }
+        }
+    }
+
+    private fun transcribeAudio(root: View, uri: Uri, provider: CloudAudioTranscriber) {
+        val graph = HomeActivity.graphFor(requireContext())
+        val analysis = AudioAnalysis(graph.analysisCoordinator, graph.decisionApplier) {
+            graph.items.queryEffective(graph.clock.now())
+        }
+        val result = root.findViewById<TextView>(R.id.analysisResult)
+        result.text = ""
+        audioJob = viewLifecycleOwner.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                AudioInputController(provider, analysis::prepare, Dispatchers.IO).use { controller ->
+                    audioController = controller
+                    controller.requestTranscription(uri)?.join()
+                    val preview = controller.state.value as? AudioInputState.Preview
+                    if (preview == null) result.setText(R.string.audio_failed)
+                    else showAudioReview(preview, controller, result)
+                }
+            } finally {
+                audioController = null
+                audioJob = null
+                if (view === root) updateControls(root)
+            }
+        }
+        audioJob?.start()
+        updateControls(root)
+    }
+
+    private suspend fun showAudioReview(preview: AudioInputState.Preview, controller: AudioInputController, result: TextView) {
+        val reviewed = kotlinx.coroutines.CompletableDeferred<String?>()
+        audioDialog = showAudioTranscriptPreview(requireContext(), preview.text) { reviewed.complete(it) }
+            .also { dialog ->
+                dialog.setOnDismissListener {
+                    if (audioDialog === dialog) audioDialog = null
+                    reviewed.complete(null)
+                }
+            }
+        val text = reviewed.await() ?: return
+        controller.editPreview(text)
+        controller.confirmPreview()?.join()
+        result.setText(if (controller.state.value is AudioInputState.Failed) R.string.audio_failed else R.string.audio_analyzed)
+    }
+
     private fun openDocument(uri: Uri) {
         val root = view ?: return
-        if (documentJob?.isActive == true || viewModel.state.value is AnalysisState.Loading) return
+        if (isLoading()) return
         val context = requireContext().applicationContext
         val result = root.findViewById<TextView>(R.id.analysisResult)
         result.text = ""
@@ -129,15 +209,24 @@ class InputFragment : Fragment() {
         updateControls(root)
     }
 
+    private fun isLoading() = documentJob?.isActive == true || audioJob?.isActive == true ||
+        viewModel.state.value is AnalysisState.Loading
+
     private fun updateControls(root: View) {
-        val loading = documentJob?.isActive == true || viewModel.state.value is AnalysisState.Loading
+        val loading = isLoading()
         root.findViewById<ProgressBar>(R.id.analysisProgress).visibility = if (loading) View.VISIBLE else View.GONE
+        root.findViewById<MaterialButton>(R.id.pickAudioButton).isEnabled = !loading
         root.findViewById<MaterialButton>(R.id.pickDocxButton).isEnabled = !loading
         root.findViewById<MaterialButton>(R.id.analyzeButton).isEnabled = !loading &&
             !root.findViewById<TextInputEditText>(R.id.inputEditText).text.isNullOrBlank()
     }
 
     override fun onDestroyView() {
+        audioJob?.cancel()
+        audioController?.close()
+        audioController = null
+        audioDialog?.dismiss()
+        audioDialog = null
         documentJob?.cancel()
         documentDialog?.dismiss()
         documentDialog = null

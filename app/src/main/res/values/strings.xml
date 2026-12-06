@@ -12,6 +12,15 @@
     <string name="audio_upload_message">所选音频将发送到 %1$s。你可以在提交日程分析前检查和编辑转写文字。</string>
     <string name="audio_upload_confirm">上传并转写</string>
     <string name="audio_transcript_title">转写预览</string>
+    <string name="audio_pick">选择 WAV 或 M4A 音频</string>
+    <string name="audio_service_config">云端转写服务</string>
+    <string name="audio_endpoint">完整 HTTPS 转写地址</string>
+    <string name="audio_key">转写 API 密钥</string>
+    <string name="audio_model">转写模型</string>
+    <string name="audio_continue">继续</string>
+    <string name="audio_invalid_config">请检查转写地址、密钥和模型</string>
+    <string name="audio_failed">无法处理此音频</string>
+    <string name="audio_analyzed">转写文字已分析，请查看日程或草稿</string>
 
     <!-- ================ 四栏导航（任务 8） ================ -->
     <string name="tab_schedule">日程</string>
