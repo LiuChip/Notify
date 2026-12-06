@@ -21,7 +21,8 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
         RENAME("rename_event", "{event_id:integer,title:string}", "Propose renaming an existing event"),
         ATTACH("attach_item", "{item_id:integer,event_id:integer} or {item_id:integer,event_ref:string}", "Propose placing an item in an existing or newly proposed event"),
         DETACH("detach_item", "{item_id:integer}", "Propose removing an item from its event, without deleting it"),
-        DELETE("delete_items", "{ids:integer[]}", "Propose soft-deleting one or more items; the user must confirm")
+        DELETE("delete_items", "{ids:integer[]}", "Propose soft-deleting one or more items; the user must confirm"),
+        MERGE_ITEMS("merge_items", "{ids:integer[],title:string}", "Propose combining at least two memos while retaining the original rows")
     }
 
     // AgentLoop serializes proposal lifetimes; only its trusted lifecycle callback sets this ID.
@@ -92,22 +93,38 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
             }
             Tool.DELETE -> {
                 args.requireKeys("ids")
-                val values = args.getJSONArray("ids")
-                val ids = (0 until values.length()).map { index ->
-                    val itemId = when (val value = values.get(index)) {
-                        is Int -> value.toLong()
-                        is Long -> value
-                        else -> error("Invalid schedule ID")
-                    }
-                    require(itemId > 0 && graph.items.get(itemId)?.let {
-                        it.deletedAt == null && it.mergedInto == null
-                    } == true) { "Unavailable item ID" }
-                    itemId
-                }
-                require(ids.isNotEmpty() && ids.distinct().size == ids.size) { "Expected distinct item IDs" }
+                val items = args.availableItems(minimum = 1)
                 val deletedAt = ScheduleTime.iso(graph.clock.now())
-                ids.forEach { store.record(id, ChangeOperation.SoftDelete(it, deletedAt)) }
-                JSONObject().put("staged_count", ids.size)
+                items.forEach { store.record(id, ChangeOperation.SoftDelete(it.id, deletedAt)) }
+                JSONObject().put("staged_count", items.size)
+            }
+            Tool.MERGE_ITEMS -> {
+                args.requireKeys("ids", "title")
+                val items = args.availableItems(minimum = 2)
+                    .sortedWith(compareBy({ it.due }, { it.id }))
+                require(items.all { it.type == com.example.qqaihelper.data.ItemType.MEMO }) {
+                    "Only memos can be merged without losing task or schedule semantics"
+                }
+                val createdAt = ScheduleTime.iso(graph.clock.now())
+                store.record(id, ChangeOperation.MergeItem(items.map { it.id }, args.title(), items.first().due, createdAt))
+                JSONObject().put("staged", true)
+            }
+        }
+    }
+
+    private fun JSONObject.availableItems(minimum: Int): List<com.example.qqaihelper.data.Item> {
+        val values = getJSONArray("ids")
+        val ids = (0 until values.length()).map { index ->
+            when (val value = values.get(index)) {
+                is Int -> value.toLong()
+                is Long -> value
+                else -> error("Invalid schedule ID")
+            }.also { require(it > 0) }
+        }
+        require(ids.size >= minimum && ids.distinct().size == ids.size) { "Expected distinct item IDs" }
+        return ids.map { id ->
+            requireNotNull(graph.items.get(id)?.takeIf { it.deletedAt == null && it.mergedInto == null }) {
+                "Unavailable item ID"
             }
         }
     }

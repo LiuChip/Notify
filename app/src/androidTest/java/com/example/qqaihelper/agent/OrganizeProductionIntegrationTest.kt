@@ -118,6 +118,36 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun mergeItemsPreservesSourcesAndRestoresThemOnUndo() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val ids = listOf("First memo", "Second memo").map { title ->
+                graph.helper.writableDatabase.compileStatement(
+                    "INSERT INTO item(title,type,due,created_at,content) VALUES(?,'memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z',?)"
+                ).use {
+                    it.bindString(1, title)
+                    it.bindString(2, title)
+                    it.executeInsert()
+                }
+            }
+            val flow = organizer(graph, toolCall = """{"tool":"merge_items","args":{"ids":[${ids.joinToString(",")}],"title":"Combined memos"}}""")
+            val review = flow.propose("Merge the two memos")
+            val now = graph.clock.now()
+            assertEquals(ids, graph.items.queryEffective(now).map { it.id })
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
+            val merged = graph.items.queryEffective(now).single()
+            assertEquals("Combined memos", merged.title)
+            assertEquals("2099-01-01T00:00:00.000Z", merged.due)
+            val sourceIds = org.json.JSONObject(checkNotNull(merged.sourceItems)).getJSONArray("source_ids")
+            assertEquals(ids, (0 until sourceIds.length()).map { sourceIds.getLong(it) })
+            assertEquals(listOf("First memo", "Second memo"), ids.map { graph.items.get(it)?.content })
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(review.id).status)
+            assertEquals(ids, graph.items.queryEffective(now).map { it.id })
+        } finally {
+            graph.close()
+        }
+    }
+
     private fun organizer(
         graph: AppGraph,
         runs: Int = 1,
