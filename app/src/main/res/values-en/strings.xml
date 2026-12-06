@@ -11,6 +11,7 @@
     <string name="audio_upload_title">Upload audio for transcription?</string>
     <string name="audio_upload_message">The selected audio will be sent to %1$s. You can review and edit the transcript before submitting it for schedule analysis.</string>
     <string name="audio_upload_confirm">Upload and transcribe</string>
+    <string name="audio_transcript_title">Transcript preview</string>
 
     <!-- Four tab navigation (Task 8) -->
     <string name="tab_schedule">Schedule</string>
