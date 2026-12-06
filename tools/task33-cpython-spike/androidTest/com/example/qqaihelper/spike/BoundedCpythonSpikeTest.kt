@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.qqaihelper.agent.BoundedProcess
 import com.example.qqaihelper.agent.PythonResult
+import com.example.qqaihelper.agent.TermuxPythonRunner
 import com.example.qqaihelper.python.BootstrapInstaller
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -46,17 +47,11 @@ class BoundedCpythonSpikeTest {
                     "print(json.dumps(sys.argv[1], ensure_ascii=False))\n")
             }
             val argument = "\u4e2d\u6587 two words"
-            val builder = ProcessBuilder(executable.absolutePath, "-S", "-B", script.absolutePath,
-                argument, installedLibrary.absolutePath).directory(root)
-            builder.environment().apply {
-                clear()
-                put("PYTHONHOME", home.absolutePath)
-                put("PYTHONPATH", installedLibrary.absolutePath)
-                put("PYTHONUTF8", "1")
-                put("LD_LIBRARY_PATH", nativeDir.absolutePath)
-            }
+            val runner = TermuxPythonRunner(executable, home, installedLibrary, script)
+            assertEquals(PythonResult.Unavailable, runner.run(listOf("python3", "-c", "print(1)"), 5_000))
+            assertEquals(PythonResult.Unavailable, runner.run(listOf("python3", File(root, "other.py").path), 5_000))
             assertEquals(PythonResult.Completed(0, "\"$argument\"\n", ""),
-                BoundedProcess().run(5_000) { builder.start() })
+                runner.run(listOf("python3", script.absolutePath, argument, installedLibrary.absolutePath), 5_000))
         } finally {
             check(root.deleteRecursively())
         }
