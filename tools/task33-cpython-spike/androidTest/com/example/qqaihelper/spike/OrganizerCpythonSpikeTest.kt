@@ -1,0 +1,81 @@
+package com.example.qqaihelper.spike
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.example.qqaihelper.agent.ChangeTransactionStore
+import com.example.qqaihelper.agent.PythonCreateEventTool
+import com.example.qqaihelper.agent.TermuxPythonRunner
+import com.example.qqaihelper.ai.LlmClient
+import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.ui.OrganizeController
+import com.example.qqaihelper.ui.OrganizeUndoVault
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class OrganizerCpythonSpikeTest {
+    @Test fun realPythonProposalCanBeDiscardedAppliedAndUndone() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        ScheduleDbHelper(context).use { it.writableDatabase }
+        val root = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "organizer-spike-").toFile()
+        val graph = AppGraph(context)
+        try {
+            val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+            val executable = nativeDir.resolve("libtask33_python_spike.so")
+            assertTrue(executable.canExecute())
+            val home = root.resolve("home")
+            val stdlib = home.resolve("lib/python314.zip")
+            check(stdlib.parentFile!!.mkdirs())
+            val script = root.resolve("organize_create_event.py")
+            for ((asset, destination) in listOf(
+                "task33-python314.zip" to stdlib, "tools/${script.name}" to script
+            )) {
+                context.assets.open(asset).use { input -> destination.outputStream().use { input.copyTo(it) } }
+            }
+            val modules = home.resolve("lib/python3.14/lib-dynload")
+            check(modules.mkdirs())
+            for (name in listOf("zlib", "unicodedata")) {
+                val installed = nativeDir.resolve("libtask33_${name}_spike.so")
+                if (installed.isFile) Files.createSymbolicLink(modules.resolve("$name.so").toPath(), installed.toPath())
+            }
+            val title = "\u5468\u4f1a \"review\""
+            val toolCall = JSONObject().put("tool", "create_event")
+                .put("args", JSONObject().put("title", " $title ")).toString()
+            val model = object : LlmClient {
+                private var rounds = 0
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
+                    if (rounds++ % 2 == 0) toolCall else """{"final":"preview-ready"}"""
+            }
+            val flow = OrganizeController(graph, model, OrganizeUndoVault(root.resolve("undo")),
+                PythonCreateEventTool(script, TermuxPythonRunner(executable, home, stdlib, script)))
+
+            val cancelled = flow.propose("Propose an event to discard")
+            assertTrue(cancelled.changes.single().description.contains(title))
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(cancelled))
+            assertTrue(graph.events.listWithSummary().isEmpty())
+
+            val confirmed = flow.propose("Propose an event to confirm")
+            assertTrue(confirmed.changes.single().description.contains(title))
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(confirmed).status)
+            assertEquals(title, graph.events.listWithSummary().single().title)
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(confirmed.id).status)
+            assertTrue(graph.events.listWithSummary().isEmpty())
+        } finally {
+            graph.close()
+            context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+            check(root.deleteRecursively())
+        }
+    }
+}
