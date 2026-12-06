@@ -95,11 +95,38 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
-    private fun organizer(graph: AppGraph, runs: Int = 1): OrganizeController =
+    @Test fun deleteItemsStagesBothRowsAndSupportsUndo() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val db = graph.helper.writableDatabase
+            val ids = List(2) { index ->
+                db.compileStatement("INSERT INTO item(title,type,due,created_at) VALUES(?,'memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')").use {
+                    it.bindString(1, "Memo $index")
+                    it.executeInsert()
+                }
+            }
+            val flow = organizer(graph, toolCall = """{"tool":"delete_items","args":{"ids":[${ids.joinToString(",")}]}}""")
+            val review = flow.propose("Remove these memos")
+            assertEquals(2, review.changes.size)
+            ids.forEach { assertNull(checkNotNull(graph.items.get(it)).deletedAt) }
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
+            ids.forEach { assertTrue(checkNotNull(graph.items.get(it)).deletedAt != null) }
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(review.id).status)
+            ids.forEach { assertNull(checkNotNull(graph.items.get(it)).deletedAt) }
+        } finally {
+            graph.close()
+        }
+    }
+
+    private fun organizer(
+        graph: AppGraph,
+        runs: Int = 1,
+        toolCall: String = """{"tool":"create_event","args":{"title":"Quarterly review"}}"""
+    ): OrganizeController =
         OrganizeController(graph, object : LlmClient {
             private val replies = ArrayDeque(List(runs) {
                 listOf(
-                    """{"tool":"create_event","args":{"title":"Quarterly review"}}""",
+                    toolCall,
                     """{"final":"preview-ready"}"""
                 )
             }.flatten())

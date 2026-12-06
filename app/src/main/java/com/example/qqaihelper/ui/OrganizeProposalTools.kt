@@ -20,7 +20,8 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
         CREATE("create_event", "{title:string}", "Propose creating an event; returns event_ref for attach_item"),
         RENAME("rename_event", "{event_id:integer,title:string}", "Propose renaming an existing event"),
         ATTACH("attach_item", "{item_id:integer,event_id:integer} or {item_id:integer,event_ref:string}", "Propose placing an item in an existing or newly proposed event"),
-        DETACH("detach_item", "{item_id:integer}", "Propose removing an item from its event, without deleting it")
+        DETACH("detach_item", "{item_id:integer}", "Propose removing an item from its event, without deleting it"),
+        DELETE("delete_items", "{ids:integer[]}", "Propose soft-deleting one or more items; the user must confirm")
     }
 
     // AgentLoop serializes proposal lifetimes; only its trusted lifecycle callback sets this ID.
@@ -88,6 +89,25 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
                 args.requireKeys("item_id")
                 store.record(id, ChangeOperation.Attach(args.validItemId(), null))
                 JSONObject().put("staged", true)
+            }
+            Tool.DELETE -> {
+                args.requireKeys("ids")
+                val values = args.getJSONArray("ids")
+                val ids = (0 until values.length()).map { index ->
+                    val itemId = when (val value = values.get(index)) {
+                        is Int -> value.toLong()
+                        is Long -> value
+                        else -> error("Invalid schedule ID")
+                    }
+                    require(itemId > 0 && graph.items.get(itemId)?.let {
+                        it.deletedAt == null && it.mergedInto == null
+                    } == true) { "Unavailable item ID" }
+                    itemId
+                }
+                require(ids.isNotEmpty() && ids.distinct().size == ids.size) { "Expected distinct item IDs" }
+                val deletedAt = ScheduleTime.iso(graph.clock.now())
+                ids.forEach { store.record(id, ChangeOperation.SoftDelete(it, deletedAt)) }
+                JSONObject().put("staged_count", ids.size)
             }
         }
     }
