@@ -13,6 +13,19 @@ Status: source and builder metadata inspected; no Termux or Android CPython arti
 
 - [`v3.14.4` (`23116f998f6789d8c2fbe5ed5b8146854c8c2a4f`)](https://github.com/python/cpython/tree/23116f998f6789d8c2fbe5ed5b8146854c8c2a4f/Android) documents a macOS/Linux cross-build via `Android/android.py build aarch64-linux-android`. This revision defaults to NDK 27.3.13750724 and API 24; `android-env.sh` uses 16 KiB segment alignment, and `android.py` configures a shared Python build and fetches versioned dependency bundles. No upstream build was run. This could isolate interpreter-loading problems, but is not a substitute for the selected Termux bootstrap or its package-management acceptance criteria.
 
+## Follow-up: real ARM64 CPython packaging check
+
+At verifier revision `00e322b`, the upstream CPython 3.14.4 Android probe (API 24, NDK 28.2.13676358) was staged as `bin/python3`, with the probe's stored Python archive under `lib/python3/` and a manifest explicitly marked as probe-only. The NDK's actual `llvm-readelf` reported ELF64 AArch64, an Android `/system/bin/linker64` interpreter, and three `LOAD` segments with alignment `0x4000`.
+
+Two packaging runs from the same staged input into fresh output directories passed `verify_bootstrap.sh`. Both ZIPs and both interpreter copies compared byte-for-byte equal with `cmp`:
+
+| Probe artifact | SHA-256 |
+| --- | --- |
+| Data ZIP | `c39be45163267dcb0ac08233f02d6e5bf0afbf6baca60bb41be888ef25080b1b` |
+| APK-native interpreter copy | `ab4e48dde5643bf60195972148bb0d7b8d2086b0a03821cb3e96b17a8b4dde49` |
+
+This verifies repeat packaging and validation of a real Android ELF, not independent source-build reproducibility. The staged interpreter is not a standalone runtime: the probe APK supplies native dependencies separately. Neither the output nor these hashes are release assets or proof of Termux provenance, app integration, or physical-device acceptance.
+
 ## Required proof before acceptance
 
 1. Record reviewed source/image/toolchain digests, app-prefix patch, dependency hashes and license notices. Build in an isolated Linux environment and verify reproducibility and executable/data separation.
