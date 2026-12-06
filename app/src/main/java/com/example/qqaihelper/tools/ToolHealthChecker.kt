@@ -12,12 +12,16 @@ import kotlinx.coroutines.withContext
 internal class ToolHealthChecker(private val repository: ToolRepository) {
     enum class Status { HEALTHY, STALE, UNKNOWN }
 
-    data class Observation(val expectedSha256: String, val output: PythonResult)
+    data class Observation(
+        val expectedSha256: String,
+        val output: PythonResult,
+        val storedSample: ToolRepository.HealthSample? = null,
+    )
 
     suspend fun checkStoredSamples(run: suspend (ToolRepository.Tool, File) -> PythonResult): Map<Long, Status> =
         check { tool ->
             val sample = repository.builtInHealthSample(tool.id) ?: return@check null
-            Observation(sample.expectedSha256, run(tool, sample.file))
+            Observation(sample.expectedSha256, run(tool, sample.file), sample)
         }
 
     suspend fun check(observe: suspend (ToolRepository.Tool) -> Observation?): Map<Long, Status> =
@@ -33,7 +37,7 @@ internal class ToolHealthChecker(private val repository: ToolRepository) {
                         output == null || !SHA256.matches(observation.expectedSha256) -> Status.UNKNOWN
                         output.exitCode != 0 -> Status.UNKNOWN
                         sha256(output.stdout) == observation.expectedSha256 -> Status.HEALTHY
-                        repository.markBuiltInHealthStale(tool.id) -> Status.STALE
+                        repository.markBuiltInHealthStale(tool, observation.storedSample) -> Status.STALE
                         else -> Status.UNKNOWN
                     }
                     put(tool.id, status)

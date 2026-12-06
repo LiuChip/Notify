@@ -130,7 +130,7 @@ class ToolRepository(
         }
     }
 
-    internal data class HealthSample(val file: File, val expectedSha256: String)
+    internal data class HealthSample(val file: File, val expectedSha256: String, val storedPath: String)
 
     internal fun builtInHealthSample(id: Long): HealthSample? {
         val metadata = helper.readableDatabase.query(
@@ -149,7 +149,7 @@ class ToolRepository(
             if (!stored.isAbsolute) return null
             val file = stored.canonicalFile
             if (!file.toPath().startsWith(root) || !file.isFile || !file.canRead()) return null
-            HealthSample(file, digest)
+            HealthSample(file, digest, path)
         } catch (_: java.io.IOException) {
             null
         } catch (_: SecurityException) {
@@ -157,12 +157,16 @@ class ToolRepository(
         }
     }
 
-    internal fun markBuiltInHealthStale(id: Long): Boolean = helper.writableDatabase.update(
-        "tool",
-        ContentValues().apply { put("status", STATUS_STALE) },
-        "id=? AND builtin=1 AND status=?",
-        arrayOf(id.toString(), STATUS_NORMAL),
-    ) == 1
+    internal fun markBuiltInHealthStale(tool: Tool, sample: HealthSample?): Boolean {
+        val selection = "id=? AND builtin=1 AND status=? AND script_path=?"
+        val args = arrayOf(tool.id.toString(), STATUS_NORMAL, tool.scriptPath)
+        return helper.writableDatabase.update(
+            "tool",
+            ContentValues().apply { put("status", STATUS_STALE) },
+            if (sample == null) selection else "$selection AND sample_path=? AND expected_sha256=?",
+            if (sample == null) args else args + arrayOf(sample.storedPath, sample.expectedSha256),
+        ) == 1
+    }
 
     fun recordUse(id: Long, succeeded: Boolean, at: String) {
         require(at.matches(ISO_UTC_PATTERN) && runCatching { java.time.Instant.parse(at) }.isSuccess) {

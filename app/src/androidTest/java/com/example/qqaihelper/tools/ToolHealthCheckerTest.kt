@@ -44,6 +44,16 @@ class ToolHealthCheckerTest {
                     assertEquals(listOf(valid.id), invoked)
                     assertEquals(ToolHealthChecker.Status.HEALTHY, result[valid.id])
                     assertEquals(ToolHealthChecker.Status.UNKNOWN, result[invalid.id])
+
+                    val repeated = ToolHealthChecker(repository).checkStoredSamples { tool, _ ->
+                        helper.writableDatabase.execSQL(
+                            "UPDATE tool SET expected_sha256=? WHERE id=?",
+                            arrayOf("0".repeat(64), tool.id),
+                        )
+                        PythonResult.Completed(0, "different", "")
+                    }
+                    assertEquals(ToolHealthChecker.Status.UNKNOWN, repeated[valid.id])
+                    assertEquals("normal", repository.get(valid.id)?.status)
                 }
             } finally {
                 context.deleteDatabase(name)
