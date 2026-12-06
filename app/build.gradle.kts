@@ -20,6 +20,8 @@ val task33NativeLauncherSpike = providers.gradleProperty("task33NativeLauncherSp
 val task33CpythonSpike = providers.gradleProperty("task33CpythonSpike").orNull == "true"
 
 android {
+    sourceSets.getByName("main").assets.srcDir("src/main/python")
+
     if (task33NativeLauncherSpike) {
         sourceSets.getByName("debug").jniLibs.srcDir(rootProject.file(".tooling/task33-native-launcher/jniLibs"))
         sourceSets.getByName("androidTest").java.srcDir(rootProject.file("tools/task33-native-launcher/androidTest"))
