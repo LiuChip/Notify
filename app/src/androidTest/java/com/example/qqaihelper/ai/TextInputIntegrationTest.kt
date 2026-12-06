@@ -84,6 +84,89 @@ class TextInputIntegrationTest {
     }
 
     @Test
+    fun notificationBatchFiltersBeforeFullContextAnalysisAndWritesOnlyKeptItems() = runBlocking {
+        val clock = FixedClock(NOW)
+        val graph = AppGraph(context, clock)
+        try {
+            val day = java.time.LocalDate.of(2027, 1, 15)
+            val pkg = "test.recruiting"
+            val rule = com.example.qqaihelper.data.CaptureRule(
+                pkg, true, listOf("confirmed"), com.example.qqaihelper.data.KeywordMode.OR, true, "Keep recruiting events"
+            )
+            graph.captureRules.save(rule)
+            fun seedItem(title: String, due: String, done: Boolean = false): Long =
+                db.insertOrThrow("item", null, android.content.ContentValues().apply {
+                    put("type", "memo"); put("title", title); put("due", due)
+                    put("done", if (done) 1 else 0); put("created_at", due)
+                })
+            val expected = (1..55).map { seedItem("Existing $it", "2028-01-01T00:00:00.000Z") }.toMutableSet()
+            seedItem("Expired", "2026-01-01T00:00:00.000Z")
+            seedItem("Done", "2028-01-01T00:00:00.000Z", done = true)
+            (1..31).forEach { graph.profiles.insert("Fact $it", 0.9, "test", null, NOW + it) }
+            val pending = graph.profiles.propose("Unconfirmed", 0.8, "test", null, NOW)
+            assertTrue(pending > 0)
+
+            var genericCalls = 0
+            val generic = object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                    genericCalls++
+                    val payload = org.json.JSONObject(user).getJSONArray("messages")
+                    return when (payload.getJSONObject(0).getString("text")) {
+                        "sale" -> {
+                            assertEquals(2, payload.length())
+                            assertEquals("interview", payload.getJSONObject(1).getString("text"))
+                            """{"results":[{"i":1,"keep":true,"reason":"interview"},{"i":0,"keep":false,"reason":"sale"}]}"""
+                        }
+                        "connection failure" -> throw LlmException("offline")
+                        "malformed reply" -> "not JSON"
+                        else -> error("Unexpected generic filter input")
+                    }
+                }
+            }
+            val analyses = mutableListOf<String>()
+            val coordinator = AnalysisCoordinator(graph.items, graph.profiles, object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                    fun section(label: String) = org.json.JSONArray(user.substringAfter(label).substringAfter('\n').substringBefore('\n'))
+                    val items = section(AnalysisPrompt.EFFECTIVE_SECTION)
+                    assertEquals(expected.sorted(), (0 until items.length()).map { items.getJSONObject(it).getLong("id") }.sorted())
+                    val facts = section(AnalysisPrompt.PROFILE_SECTION)
+                    assertEquals((31 downTo 2).map { "Fact $it" }, (0 until facts.length()).map { facts.getJSONObject(it).getString("fact") })
+                    val input = user.substringAfter("正文：\n")
+                    analyses += input
+                    // Unique dates isolate filtering from the separately tested conflict-to-draft path.
+                    val due = "2027-05-0${analyses.size}T14:00:00.000Z"
+                    return """{"action":"create","confidence":0.9,"reason":"test","title":"$input","due_text":"$due","type":"schedule"}"""
+                }
+            }, clock)
+            val processor = com.example.qqaihelper.filter.NotificationBatchProcessor(com.example.qqaihelper.filter.GenericFilter(generic))
+            suspend fun process(packageName: String, vararg messages: String) {
+                val retained = mutableListOf<com.example.qqaihelper.filter.CapturedNotification>()
+                processor.process(
+                    graph.captureRules.get(packageName),
+                    messages.map { com.example.qqaihelper.filter.CapturedNotification(packageName, "Recruiter", it, day) },
+                    { date, delta -> graph.ruleStats.record(packageName, date, delta) },
+                    { retained.add(it) }
+                )
+                for (entry in retained) {
+                    expected += graph.analyzeNotification(
+                        AnalysisRequest(InputSource.NOTIFICATION, entry.message, entry.app, entry.title, null), coordinator
+                    ).single()
+                }
+            }
+            process("test.unselected", "confirmed unselected")
+            process(pkg, "confirmed meeting", "sale", "interview")
+            process(pkg, "connection failure")
+            process(pkg, "malformed reply")
+            assertEquals(3, genericCalls)
+            assertEquals(listOf("confirmed meeting", "interview", "connection failure", "malformed reply"), analyses)
+            assertEquals(expected.sorted(), graph.items.queryEffective(NOW).map { it.id }.sorted())
+            assertEquals(com.example.qqaihelper.data.RuleStats(keywordHit = 1, genericJudged = 4, genericKept = 3), graph.ruleStats.lastSevenDays(pkg, day))
+        } finally {
+            graph.helper.close()
+        }
+    }
+
+    @Test
     fun notificationAnalysisUsesRealStorageAndSharedCoordinator() = runBlocking {
         val clock = FixedClock(NOW)
         val graph = AppGraph(context, clock)
