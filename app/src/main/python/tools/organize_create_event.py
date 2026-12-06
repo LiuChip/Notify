@@ -1,11 +1,36 @@
-"""Translate event title requests into operations for the app to preview."""
+"""Translate organizer requests into operations for the app to preview."""
 
 import json
+import re
 import sys
 import unicodedata
 
 
 INVALID = {"ok": False, "error": "invalid_create_event"}
+EVENT_REF = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:([1-9][0-9]{0,9})")
+
+
+def valid_id(value):
+    return type(value) is int and 0 < value < 2**63
+
+
+def grouping_operation(request):
+    keys = request.keys()
+    if not valid_id(request["item_id"]):
+        return INVALID
+    if keys == {"item_id"}:
+        kind = "detach_item"
+    elif keys == {"item_id", "event_id"} and valid_id(request["event_id"]):
+        kind = "attach_item"
+    elif keys == {"item_id", "event_ref"}:
+        ref = request["event_ref"]
+        match = EVENT_REF.fullmatch(ref) if isinstance(ref, str) else None
+        if match is None or int(match[1]) > 2**31 - 1:
+            return INVALID
+        kind = "attach_item"
+    else:
+        return INVALID
+    return {"ok": True, "operation": {"kind": kind, **request}}
 
 
 def proposal(payload):
@@ -15,11 +40,13 @@ def proposal(payload):
         return INVALID
     if not isinstance(request, dict):
         return INVALID
+    if "item_id" in request:
+        return grouping_operation(request)
     if request.keys() == {"title"}:
         operation = {"kind": "create_event"}
     elif request.keys() == {"event_id", "title"}:
         event_id = request["event_id"]
-        if type(event_id) is not int or not 0 < event_id < 2**63:
+        if not valid_id(event_id):
             return INVALID
         operation = {"kind": "rename_event", "event_id": event_id}
     else:

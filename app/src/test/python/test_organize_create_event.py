@@ -48,3 +48,27 @@ class OrganizeCreateEventTest(unittest.TestCase):
         for request in [{"event_id": 9, "title": "a\nb"},
                         {"event_id": 9, "title": "Updated", "transaction_id": "other"}]:
             self.assertEqual(self.run_tool(request)["ok"], False)
+
+    def test_attach_and_detach_return_only_the_requested_operation(self):
+        cases = [
+            ({"item_id": 3, "event_id": 7}, "attach_item"),
+            ({"item_id": 3, "event_ref": "123e4567-e89b-12d3-a456-426614174000:1"}, "attach_item"),
+            ({"item_id": 3}, "detach_item"),
+        ]
+        for request, kind in cases:
+            with self.subTest(request=request):
+                self.assertEqual(self.run_tool(request), {
+                    "ok": True, "operation": {"kind": kind, **request},
+                })
+
+    def test_attach_and_detach_reject_invalid_or_ambiguous_targets(self):
+        cases = [
+            {"item_id": True}, {"item_id": 2**63}, {"item_id": 4, "event_id": 0},
+            {"item_id": 4, "event_id": 8, "event_ref": "other:1"},
+            {"item_id": 4, "event_ref": "123e4567-e89b-12d3-a456-426614174000:0"},
+            {"item_id": 4, "event_ref": "other:1"},
+            {"item_id": 4, "transaction_id": "other"},
+        ]
+        for request in cases:
+            with self.subTest(request=request):
+                self.assertFalse(self.run_tool(request)["ok"])
