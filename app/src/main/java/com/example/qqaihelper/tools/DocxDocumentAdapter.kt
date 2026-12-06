@@ -35,11 +35,18 @@ class DocxPreview internal constructor(
     override fun close() = removePreviewWorkspace(workspace)
 }
 
+enum class DocumentFormat(internal val extension: String, internal val scriptName: String) {
+    DOCX("docx", "docx_to_markdown.py"),
+    PDF("pdf", "pdf_to_markdown.py"),
+    XLSX("xlsx", "excel_to_markdown.py")
+}
+
 /** Produces a local preview; the caller owns it and closes it after use. */
 class DocxDocumentAdapter(
     private val previewRoot: File,
     private val script: File,
-    private val runner: PythonRunner
+    private val runner: PythonRunner,
+    private val format: DocumentFormat = DocumentFormat.DOCX
 ) {
     suspend fun parse(resolver: ContentResolver, uri: Uri): DocxPreview {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) fail(Reason.IO_FAILURE)
@@ -57,9 +64,9 @@ class DocxDocumentAdapter(
         try {
             return withContext(Dispatchers.IO) {
                 Files.createDirectories(previewRoot.toPath())
-                val job = Files.createTempDirectory(previewRoot.toPath(), "docx-").toFile()
+                val job = Files.createTempDirectory(previewRoot.toPath(), "${format.extension}-").toFile()
                 workspace = job
-                val input = File(job, "input.docx")
+                val input = File(job, "input.${format.extension}")
                 try {
                     copyInput(openInput, input)
                     val output = Files.createDirectory(File(job, "images").toPath()).toFile()

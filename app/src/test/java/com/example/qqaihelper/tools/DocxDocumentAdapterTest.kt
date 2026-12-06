@@ -44,6 +44,25 @@ class DocxDocumentAdapterTest {
         assertEquals(0, root.listFiles()!!.size)
     }
 
+    @Test fun stagesPdfAndXlsxWithTheirOwnExtensions() = runBlocking {
+        for ((format, extension) in listOf(DocumentFormat.PDF to "pdf", DocumentFormat.XLSX to "xlsx")) {
+            val root = temp.newFolder()
+            val script = File(root, "${extension}_to_markdown.py")
+            var staged: File? = null
+            val adapter = DocxDocumentAdapter(root, script, runner { args, timeout ->
+                assertEquals(listOf("python3", script.absolutePath), args.take(2))
+                assertEquals(90_000L, timeout)
+                staged = File(args[2])
+                assertEquals("input.$extension", staged!!.name)
+                assertEquals("sample", staged!!.readText())
+                PythonResult.Completed(0, """{"ok":true,"text":"# Sample","images":[]}""", "")
+            }, format)
+            adapter.parse { "sample".byteInputStream() }.use { assertEquals("# Sample", it.markdown) }
+            assertFalse(staged!!.exists())
+            assertEquals(0, root.listFiles()!!.size)
+        }
+    }
+
     @Test fun rejectsNonLocalImagesAndCleansWorkspace() = runBlocking {
         val root = temp.newFolder()
         val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ ->
