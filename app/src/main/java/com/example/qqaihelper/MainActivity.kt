@@ -8,6 +8,13 @@ import android.os.Bundle
 import android.text.InputType
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
+import androidx.lifecycle.lifecycleScope
+import android.database.sqlite.SQLiteException
+import java.text.NumberFormat
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.qqaihelper.data.KeywordMode
 import com.example.qqaihelper.localllm.LocalLlmManager
 
@@ -298,6 +305,9 @@ class MainActivity : BaseActivity() {
             setPadding(40, 20, 40, 20)
         }
         scrollView.addView(container)
+        val statsView = TextView(this)
+        statsView.visibility = android.view.View.GONE
+        container.addView(statsView)
 
         val keywordEditTexts = mutableListOf<EditText>()
 
@@ -364,6 +374,30 @@ class MainActivity : BaseActivity() {
             .setPositiveButton(R.string.dialog_save, null)
             .setNegativeButton(R.string.dialog_cancel, null)
             .show()
+        lifecycleScope.launch {
+            val stats = withContext(Dispatchers.IO) {
+                try {
+                    HomeActivity.graphFor(this@MainActivity).ruleStats.lastSevenDays(packageName, LocalDate.now())
+                } catch (_: SQLiteException) {
+                    null
+                }
+            }
+            if (stats != null && dialog.isShowing) {
+                val percent = NumberFormat.getPercentInstance()
+                fun rate(count: Long, total: Long): String =
+                    if (total == 0L) getString(R.string.dialog_filter_stats_no_rate)
+                    else percent.format(count.toDouble() / total)
+                val summary = getString(
+                    R.string.dialog_filter_stats_summary, stats.captured, stats.keywordHit,
+                    rate(stats.keywordHit, stats.captured), stats.genericJudged, stats.genericKept,
+                    rate(stats.genericKept, stats.genericJudged)
+                )
+                statsView.text = if (stats.genericJudged >= 10 && stats.genericKept.toDouble() / stats.genericJudged < 0.2) {
+                    "$summary\n${getString(R.string.dialog_filter_stats_low_rate)}"
+                } else summary
+                statsView.visibility = android.view.View.VISIBLE
+            }
+        }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val keywords = keywordEditTexts.map { it.text.toString().trim() }.filter { it.isNotEmpty() }
             val prompt = genericPrompt.text.toString().trim().ifEmpty { null }

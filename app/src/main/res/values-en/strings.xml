@@ -74,6 +74,9 @@
     <string name="dialog_filter_generic_enabled">Enable AI filtering</string>
     <string name="dialog_filter_generic_hint">Example: Keep recruiter messages and job fairs with a time and place. Ignore promotions.</string>
     <string name="dialog_filter_generic_required">Enter a rule to enable AI filtering.</string>
+    <string name="dialog_filter_stats_summary">Last 7 days\nCaptured: %1$d\nKeyword matches: %2$d (%3$s)\nAI filtering: %4$d checked, %5$d kept (%6$s)</string>
+    <string name="dialog_filter_stats_no_rate">Not available</string>
+    <string name="dialog_filter_stats_low_rate">Few notifications passed AI filtering. Check whether your keywords miss common terms.</string>
     <string name="dialog_filter_saved">✅ Rules for [%1$s] saved</string>
     <string name="dialog_save">Save</string>
     <string name="dialog_cancel">Cancel</string>

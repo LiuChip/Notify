@@ -190,6 +190,24 @@ class CaptureRuleRepositoryTest {
     }
 
     @Test
+    fun weeklyStatsAggregatePerAppAndPreserveDisabledRuleHistory() {
+        val rules = CaptureRuleRepository(context, helper)
+        rules.replaceEnabledPackages(setOf("app.a", "app.b"))
+        val stats = RuleStatsRepository(helper)
+        val day = java.time.LocalDate.parse("2026-12-06")
+        stats.record("app.a", day.minusDays(6), RuleStats(62, 62, 0, 0))
+        stats.record("app.a", day, RuleStats(148, 0, 148, 18))
+        stats.record("app.a", day, RuleStats(1, 1, 0, 0))
+        stats.record("app.a", day.minusDays(7), RuleStats(40, 0, 0, 0))
+        stats.record("app.a", day.plusDays(1), RuleStats(40, 0, 0, 0))
+        stats.record("app.b", day, RuleStats(10, 0, 0, 0))
+        rules.replaceEnabledPackages(setOf("app.b"))
+        assertEquals(RuleStats(211, 63, 148, 18), stats.lastSevenDays("app.a", day))
+        assertEquals(RuleStats(10, 0, 0, 0), stats.lastSevenDays("app.b", day))
+        assertEquals(RuleStats(), stats.lastSevenDays("app.unknown", day))
+    }
+
+    @Test
     fun crudRoundTripsAllFieldsAndDeletesOnlyRequestedRule() {
         val repository = CaptureRuleRepository(context, helper)
         repository.save(CaptureRule("com.example.one", true, listOf("投票", "会议"), KeywordMode.AND, true, "保留含地点的通知"))

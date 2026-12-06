@@ -13,6 +13,9 @@ import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.CaptureRule
 import com.example.qqaihelper.data.InputSource
+import com.example.qqaihelper.data.RuleStats
+import android.database.sqlite.SQLiteException
+import java.time.LocalDate
 import com.example.qqaihelper.filter.BurstBatcher
 import com.example.qqaihelper.filter.FilterDecision
 import com.example.qqaihelper.filter.GenericFilter
@@ -58,7 +61,15 @@ class QQNotificationListener : NotificationListenerService() {
     private var webhookServer: WebhookServer? = null
     // I3 修复：SupervisorJob 防单子异常毒化整个 scope；onDestroy 显式 cancel。
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private data class PendingNotification(val app: String, val title: String, val message: String)
+    private data class PendingNotification(val app: String, val title: String, val message: String, val day: LocalDate)
+
+    private fun recordRuleStats(packageName: String, day: LocalDate, delta: RuleStats) {
+        try {
+            HomeActivity.graphFor(this).ruleStats.record(packageName, day, delta)
+        } catch (_: SQLiteException) {
+            AppLogger.d("Notification statistics could not be recorded")
+        }
+    }
 
     private val genericFilter = GenericFilter(DeferredLlmClient { OpenAiCompatibleClient.from(this) })
     private val genericBatcher by lazy {
@@ -68,13 +79,20 @@ class QQNotificationListener : NotificationListenerService() {
             if (current?.enabled != true) return@BurstBatcher
             val pending = entries.filter { entry ->
                 val route = NotificationPipeline.route(current, entry.message)
-                if (route == FilterDecision.ANALYZE) deliverMessage(entry.message, entry.app, entry.title)
+                if (route == FilterDecision.ANALYZE) {
+                    if (NotificationPipeline.matchesKeywords(current, entry.message)) {
+                        recordRuleStats(rule.packageName, entry.day, RuleStats(keywordHit = 1))
+                    }
+                    deliverMessage(entry.message, entry.app, entry.title)
+                }
                 route == FilterDecision.GENERIC
             }
             val decisions = genericFilter.filter(current, pending.map { it.message })
             for ((index, entry) in pending.withIndex()) {
                 coroutineContext.ensureActive()
-                if (decisions.getOrNull(index)?.keep != false) deliverMessage(entry.message, entry.app, entry.title)
+                val keep = decisions.getOrNull(index)?.keep != false
+                recordRuleStats(rule.packageName, entry.day, RuleStats(genericJudged = 1, genericKept = if (keep) 1 else 0))
+                if (keep) deliverMessage(entry.message, entry.app, entry.title)
             }
         }
     }
@@ -166,6 +184,7 @@ class QQNotificationListener : NotificationListenerService() {
         if (!prefs.getBoolean("service_enabled", true)) return
         if (!isWithinSchedule()) return
 
+        val day = LocalDate.now()
         val extras = sbn.notification.extras
         val title = extras.getString(Notification.EXTRA_TITLE) ?: "无标题"
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "无内容"
@@ -176,12 +195,15 @@ class QQNotificationListener : NotificationListenerService() {
             val route = NotificationPipeline.route(rule, message)
             if (route == FilterDecision.DROP) return@launch
             if (!deduplicator.accept(packageName, title, text, SystemClock.elapsedRealtime())) return@launch
+            val enabledRule = checkNotNull(rule)
+            val keywordHit = route == FilterDecision.ANALYZE && NotificationPipeline.matchesKeywords(enabledRule, message)
+            recordRuleStats(packageName, day, RuleStats(captured = 1, keywordHit = if (keywordHit) 1 else 0))
             val sourceApp = resolveSourceApp(packageName)
             when (route) {
                 FilterDecision.DROP -> Unit
                 FilterDecision.ANALYZE -> deliverMessage(message, sourceApp, title)
                 FilterDecision.GENERIC -> genericBatcher.enqueue(
-                    checkNotNull(rule), PendingNotification(sourceApp, title, message)
+                    enabledRule, PendingNotification(sourceApp, title, message, day)
                 )
             }
         }
