@@ -51,10 +51,18 @@ class OrganizerCpythonSpikeTest {
             val title = "\u5468\u4f1a \"review\""
             var toolCall = JSONObject().put("tool", "create_event")
                 .put("args", JSONObject().put("title", " $title ")).toString()
+            val finalReply = """{"final":"preview-ready"}"""
+            var stagedItemId: Long? = null
             val model = object : LlmClient {
-                private var rounds = 0
-                override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
-                    if (rounds++ % 2 == 0) toolCall else """{"final":"preview-ready"}"""
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                    val observations = JSONObject(user).getJSONArray("observations")
+                    if (observations.length() == 0) return toolCall
+                    val itemId = stagedItemId ?: return finalReply
+                    if (observations.length() != 1) return finalReply
+                    val ref = observations.getJSONObject(0).getJSONObject("result").getString("event_ref")
+                    return JSONObject().put("tool", "attach_item").put("args",
+                        JSONObject().put("item_id", itemId).put("event_ref", ref)).toString()
+                }
             }
             val runner = TermuxPythonRunner(executable, home, stdlib, script)
             val requests = mutableListOf<JSONObject>()
@@ -123,6 +131,27 @@ class OrganizerCpythonSpikeTest {
             assertEquals(null, itemEvent())
 
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(confirmed.id).status)
+            assertTrue(graph.events.listWithSummary().isEmpty())
+
+            val stagedTitle = "New event for the memo"
+            toolCall = JSONObject().put("tool", "create_event").put("args",
+                JSONObject().put("title", stagedTitle)).toString()
+            stagedItemId = itemId
+            val grouped = flow.propose("Create the event and attach the memo")
+            assertEquals(7, requests.size)
+            val stagedRef = requests.last().getString("event_ref")
+            assertTrue(stagedRef.startsWith("${grouped.id}:"))
+            assertEquals(itemId, requests.last().getLong("item_id"))
+            assertEquals(2, grouped.changes.size)
+            assertEquals(null, itemEvent())
+            assertTrue(graph.events.listWithSummary().isEmpty())
+
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(grouped).status)
+            val newEvent = graph.events.listWithSummary().single()
+            assertEquals(stagedTitle, newEvent.title)
+            assertEquals(newEvent.id, itemEvent())
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(grouped.id).status)
+            assertEquals(null, itemEvent())
             assertTrue(graph.events.listWithSummary().isEmpty())
         } finally {
             graph.close()
