@@ -33,3 +33,18 @@ class OrganizeCreateEventTest(unittest.TestCase):
         for request in invalid:
             with self.subTest(request=request):
                 self.assertEqual(self.run_tool(request), {"ok": False, "error": "invalid_create_event"})
+
+    def test_rename_returns_only_a_normalized_proposal(self):
+        self.assertEqual(self.run_tool({"event_id": 9, "title": " Updated "}), {
+            "ok": True, "operation": {"kind": "rename_event", "event_id": 9, "title": "Updated"},
+        })
+
+    def test_rename_rejects_non_positive_or_non_long_ids(self):
+        for invalid in [False, True, 0, -1, 9.0, "9", 2**63, None]:
+            with self.subTest(event_id=invalid):
+                self.assertEqual(self.run_tool({"event_id": invalid, "title": "Updated"})["ok"], False)
+
+    def test_rename_rejects_invalid_title_and_extra_fields(self):
+        for request in [{"event_id": 9, "title": "a\nb"},
+                        {"event_id": 9, "title": "Updated", "transaction_id": "other"}]:
+            self.assertEqual(self.run_tool(request)["ok"], False)
