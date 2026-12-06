@@ -11,7 +11,8 @@ import android.service.notification.StatusBarNotification
 import com.example.qqaihelper.ai.DeferredLlmClient
 import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.data.AnalysisRequest
-import com.example.qqaihelper.data.CaptureRule
+import com.example.qqaihelper.filter.CapturedNotification
+import com.example.qqaihelper.filter.NotificationBatchProcessor
 import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.RuleStats
 import android.database.sqlite.SQLiteException
@@ -29,9 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlin.coroutines.coroutineContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,7 +60,6 @@ class QQNotificationListener : NotificationListenerService() {
     private var webhookServer: WebhookServer? = null
     // I3 修复：SupervisorJob 防单子异常毒化整个 scope；onDestroy 显式 cancel。
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private data class PendingNotification(val app: String, val title: String, val message: String, val day: LocalDate)
 
     private fun recordRuleStats(packageName: String, day: LocalDate, delta: RuleStats) {
         try {
@@ -71,29 +69,18 @@ class QQNotificationListener : NotificationListenerService() {
         }
     }
 
-    private val genericFilter = GenericFilter(DeferredLlmClient { OpenAiCompatibleClient.from(this) })
+    private val batchProcessor = NotificationBatchProcessor(
+        GenericFilter(DeferredLlmClient { OpenAiCompatibleClient.from(this) })
+    )
     private val genericBatcher by lazy {
-        BurstBatcher<CaptureRule, PendingNotification>(serviceScope) { rule, entries ->
+        BurstBatcher<String, CapturedNotification>(serviceScope) { packageName, entries ->
             if (!prefs.getBoolean("service_enabled", true) || !isWithinSchedule()) return@BurstBatcher
-            val current = HomeActivity.graphFor(this).captureRules.get(rule.packageName)
-            if (current?.enabled != true) return@BurstBatcher
-            val pending = entries.filter { entry ->
-                val route = NotificationPipeline.route(current, entry.message)
-                if (route == FilterDecision.ANALYZE) {
-                    if (NotificationPipeline.matchesKeywords(current, entry.message)) {
-                        recordRuleStats(rule.packageName, entry.day, RuleStats(keywordHit = 1))
-                    }
-                    deliverMessage(entry.message, entry.app, entry.title)
-                }
-                route == FilterDecision.GENERIC
-            }
-            val decisions = genericFilter.filter(current, pending.map { it.message })
-            for ((index, entry) in pending.withIndex()) {
-                coroutineContext.ensureActive()
-                val keep = decisions.getOrNull(index)?.keep != false
-                recordRuleStats(rule.packageName, entry.day, RuleStats(genericJudged = 1, genericKept = if (keep) 1 else 0))
-                if (keep) deliverMessage(entry.message, entry.app, entry.title)
-            }
+            val current = HomeActivity.graphFor(this).captureRules.get(packageName)
+            batchProcessor.process(
+                current, entries,
+                record = { day, delta -> recordRuleStats(packageName, day, delta) },
+                deliver = { entry -> deliverMessage(entry.message, entry.app, entry.title) }
+            )
         }
     }
 
@@ -203,7 +190,7 @@ class QQNotificationListener : NotificationListenerService() {
                 FilterDecision.DROP -> Unit
                 FilterDecision.ANALYZE -> deliverMessage(message, sourceApp, title)
                 FilterDecision.GENERIC -> genericBatcher.enqueue(
-                    enabledRule, PendingNotification(sourceApp, title, message, day)
+                    packageName, CapturedNotification(sourceApp, title, message, day)
                 )
             }
         }
