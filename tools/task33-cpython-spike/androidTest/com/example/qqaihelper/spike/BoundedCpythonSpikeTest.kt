@@ -35,6 +35,9 @@ class BoundedCpythonSpikeTest {
                     zip.putNextEntry(ZipEntry(stdlibPath))
                     zip.write(standardLibrary)
                     zip.closeEntry()
+                    zip.putNextEntry(ZipEntry("lib/python3/site-packages/spike_dependency.py"))
+                    zip.write("VALUE = 'loaded'\n".toByteArray())
+                    zip.closeEntry()
                     zip.putNextEntry(ZipEntry("MANIFEST.sha256"))
                     zip.write("${sha256(standardLibrary)}  $stdlibPath\n".toByteArray())
                     zip.closeEntry()
@@ -43,7 +46,8 @@ class BoundedCpythonSpikeTest {
             val home = BootstrapInstaller(root.resolve("termux")).install(sha256(archive)) { archive.inputStream() }
             val installedLibrary = home.resolve(stdlibPath)
             val script = root.resolve("\u4e2d\u6587 script.py").apply {
-                writeText("import json, sys\nassert json.__file__.startswith(sys.argv[2] + '/')\n" +
+                writeText("import json, sys, spike_dependency\nassert spike_dependency.VALUE == 'loaded'\n" +
+                    "assert json.__file__.startswith(sys.argv[2] + '/')\n" +
                     "print(json.dumps(sys.argv[1], ensure_ascii=False))\n")
             }
             val argument = "\u4e2d\u6587 two words"

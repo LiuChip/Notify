@@ -29,9 +29,11 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
                     clear()
                     put("PYTHONHOME", configured.home.absolutePath)
                     // -S skips site initialization, including .pth execution.
+                    val library = configured.standardLibrary.absoluteFile
+                    val packageRoot = if (library.isFile) library.parentFile else library
                     put("PYTHONPATH", listOf(
-                        configured.standardLibrary,
-                        File(configured.standardLibrary, "site-packages")
+                        library,
+                        File(packageRoot, "site-packages")
                     ).joinToString(File.pathSeparator) { it.absolutePath })
                     put("PYTHONUTF8", "1")
                     put("LD_LIBRARY_PATH", configured.executable.parentFile!!.absolutePath)
