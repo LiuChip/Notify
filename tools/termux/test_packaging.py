@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fixture tests for Task32 packager; fixtures are not CPython artifacts."""
-import os, pathlib, subprocess, tempfile, unittest, zipfile
+import hashlib, os, pathlib, subprocess, tempfile, unittest, zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 SCRIPT=ROOT/'tools/termux/build_bootstrap.sh'
 class PackagingFixtures(unittest.TestCase):
@@ -30,6 +30,25 @@ class PackagingFixtures(unittest.TestCase):
         self.assertIn('missing standard-library data',r.stderr)
         self.assertFalse((self.base/'out/bootstrap-arm64-v8a.zip').exists())
         self.assertFalse((self.base/'out/jniLibs/arm64-v8a/libpython3.so').exists())
+
+    def test_verifier_rejects_zip_with_only_library_directories(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        out = self.base/'out'
+        archive = out/'bootstrap-arm64-v8a.zip'
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('MANIFEST.sha256', 'fixture provenance; not CPython\n')
+            z.writestr('lib/python3/', '')
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (out/'bootstrap-arm64-v8a.zip.sha256').write_text(f'{digest}  {archive.name}\n')
+        # Isolate ZIP validation from the NDK toolchain; this is not an ELF test.
+        readelf = self.base/'llvm-readelf'
+        readelf.write_text('#!/bin/sh\nprintf "Machine: AArch64\\nType: DYN\\nLOAD 0x4000\\n"\n')
+        readelf.chmod(0o755)
+        env = dict(os.environ, PATH=f'{self.base}{os.pathsep}{os.environ["PATH"]}')
+        verifier = SCRIPT.with_name('verify_bootstrap.sh')
+        result = subprocess.run(['bash', str(verifier), str(out)], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ZIP missing standard-library data', result.stderr)
 
     def test_reject_elf_disguised_as_stdlib_data(self):
         (self.stage/'lib/python3/bad.py').write_bytes(b'\x7fELFfixture')
