@@ -55,6 +55,20 @@ class PackagingFixtures(unittest.TestCase):
         return subprocess.run(['bash', str(verifier), str(self.base/'out')],
                               env=env, capture_output=True, text=True)
 
+    def test_verifier_requires_checksum_for_the_actual_bootstrap_archive(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        out = self.base/'out'
+        archive = out/'bootstrap-arm64-v8a.zip'
+        decoy = out/'other.zip'
+        decoy.write_bytes(archive.read_bytes())
+        digest = hashlib.sha256(decoy.read_bytes()).hexdigest()
+        (out/'bootstrap-arm64-v8a.zip.sha256').write_text(f'{digest}  {decoy.name}\n')
+        with zipfile.ZipFile(archive, 'a') as z:
+            z.writestr('lib/python3/extra.py', '# changed after hashing\n')
+        result = self.run_verify('  LOAD 0x4000\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Invalid bootstrap checksum manifest', result.stderr)
+
     def test_verifier_requires_load_segments(self):
         self.assertEqual(self.run_pack().returncode, 0)
         result = self.run_verify('  NOTE 0x4\n')
