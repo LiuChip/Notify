@@ -9,6 +9,8 @@ import com.example.qqaihelper.agent.PythonRunner
 import com.example.qqaihelper.agent.TermuxPythonRunner
 import com.example.qqaihelper.tools.BuiltInDocxScript
 import com.example.qqaihelper.tools.DocxDocumentAdapter
+import com.example.qqaihelper.tools.DocumentFormat
+import java.util.zip.ZipInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -59,6 +61,62 @@ class DocxCpythonSpikeTest {
                 val image = preview.images.single()
                 assertEquals("image-1.png", image.name)
                 assertTrue(png.contentEquals(image.readBytes()))
+            }
+            assertTrue(checkNotNull(previews.list()).isEmpty())
+        } finally {
+            workspace.deleteRecursively()
+        }
+        Unit
+    }
+
+    @Test fun previewsPdfWithPackagedDependency() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+        val workspace = Files.createTempDirectory(context.filesDir.toPath(), "pdf-spike-").toFile()
+        try {
+            val home = workspace.resolve("home")
+            val stdlib = home.resolve("lib/python314.zip")
+            val dependencies = stdlib.parentFile!!.resolve("site-packages").toPath()
+            Files.createDirectories(dependencies)
+            context.assets.open("task33-python314.zip").use { input ->
+                stdlib.outputStream().use { input.copyTo(it) }
+            }
+            ZipInputStream(context.assets.open("task33-pypdf.zip")).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val target = dependencies.resolve(entry.name).normalize()
+                    check(!entry.isDirectory && target.startsWith(dependencies.resolve("pypdf")))
+                    Files.createDirectories(target.parent)
+                    Files.copy(zip, target)
+                }
+            }
+            val modules = home.resolve("lib/python3.14/lib-dynload")
+            check(modules.mkdirs())
+            val extensions = listOf("zlib", "binascii", "_struct", "math", "_bisect", "_random",
+                "unicodedata", "_md5", "_sha1", "_sha2", "_sha3", "_blake2", "_posixsubprocess", "select", "pyexpat")
+            for (name in extensions) {
+                val installed = nativeDir.resolve("libtask33_${name}_spike.so")
+                assertTrue("Missing APK extension: $name", installed.isFile)
+                Files.createSymbolicLink(modules.resolve("$name.so").toPath(), installed.toPath())
+            }
+            val format = DocumentFormat.PDF
+            val script = BuiltInDocxScript(workspace.resolve("tools"), context.assets).install(format)
+            val runtime = TermuxPythonRunner(nativeDir.resolve("libtask33_python_spike.so"), home, stdlib, script)
+            val runner = object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult =
+                    runtime.run(argv, timeoutMs).also { result ->
+                        if (result is PythonResult.Completed) {
+                            assertEquals(result.stderr, 0, result.exitCode)
+                            assertTrue(result.stdout, org.json.JSONObject(result.stdout).getBoolean("ok"))
+                        }
+                    }
+            }
+            val previews = workspace.resolve("previews")
+            DocxDocumentAdapter(previews, script, runner, format).parse {
+                context.assets.open("task33-two-pages.pdf")
+            }.use { preview ->
+                assertEquals("## Page 1\n\nFirst \\*meeting\\*\n\n## Page 2\n\nSecond reminder", preview.markdown)
+                assertTrue(preview.images.isEmpty())
             }
             assertTrue(checkNotNull(previews.list()).isEmpty())
         } finally {
