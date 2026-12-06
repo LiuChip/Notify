@@ -168,6 +168,37 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun listItemsFiltersVisibleHistoryWithoutChangingEffectiveQuery() {
+        val graph = AppGraph(context)
+        try {
+            val db = graph.helper.writableDatabase
+            val eventId = db.compileStatement(
+                "INSERT INTO event(title,created_at) VALUES('Trip','2026-01-01T00:00:00.000Z')"
+            ).use { it.executeInsert() }
+            fun add(title: String, type: String, done: Int, event: Long?, deletedAt: String? = null) {
+                db.execSQL(
+                    "INSERT INTO item(event_id,title,type,done,due,created_at,deleted_at) VALUES(?,?,?,?,'2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z',?)",
+                    arrayOf(event, title, type, done, deletedAt)
+                )
+            }
+            add("Completed task", "task", 1, eventId)
+            add("Open task", "task", 0, eventId)
+            add("Completed memo", "memo", 1, eventId)
+            add("Ungrouped task", "task", 1, null)
+            add("Deleted task", "task", 1, eventId, "2026-01-01T00:00:00.000Z")
+            val tools = com.example.qqaihelper.ui.OrganizeProposalTools(graph, DefaultAgentPermission())
+            fun titles(tool: String, args: String): List<String> {
+                val rows = tools.dispatch("unused-for-reads", tool, org.json.JSONObject(args)).getJSONArray("items")
+                return (0 until rows.length()).map { rows.getJSONObject(it).getString("title") }
+            }
+            assertEquals(listOf("Completed task"), titles("list_items", """{"event_id":$eventId,"type":"task","done":true}"""))
+            assertEquals(listOf("Ungrouped task"), titles("list_items", """{"event_id":null}"""))
+            assertEquals(listOf("Open task"), titles("query_effective_items", "{}"))
+        } finally {
+            graph.close()
+        }
+    }
+
     private fun organizer(
         graph: AppGraph,
         runs: Int = 1,

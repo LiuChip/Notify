@@ -7,6 +7,8 @@ import com.example.qqaihelper.agent.EventRef
 import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.ToolCatalog
 import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.Item
+import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleTime
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,6 +19,7 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
     private enum class Tool(val wire: String, val arguments: String, val help: String) {
         EVENTS("list_events", "{}", "List events with IDs, titles, status, and child counts"),
         ITEMS("query_effective_items", "{}", "List effective items with IDs, titles, event IDs and due times"),
+        LIST_ITEMS("list_items", "{event_id?:integer|null,type?:string,done?:boolean}", "List items including visible history; null event_id selects ungrouped items"),
         CREATE("create_event", "{title:string}", "Propose creating an event; returns event_ref for attach_item"),
         RENAME("rename_event", "{event_id:integer,title:string}", "Propose renaming an existing event"),
         ATTACH("attach_item", "{item_id:integer,event_id:integer} or {item_id:integer,event_ref:string}", "Propose placing an item in an existing or newly proposed event"),
@@ -54,10 +57,21 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
             }
             Tool.ITEMS -> {
                 args.requireKeys()
-                JSONObject().put("items", JSONArray(graph.items.queryEffective(graph.clock.now()).map {
-                    JSONObject().put("id", it.id).put("title", it.title).put("event_id", it.eventId ?: JSONObject.NULL)
-                        .put("due", it.due).put("type", it.type.name)
-                }))
+                itemResults(graph.items.queryEffective(graph.clock.now()))
+            }
+            Tool.LIST_ITEMS -> {
+                require(args.keys().asSequence().all { it in setOf("event_id", "type", "done") })
+                val hasEvent = args.has("event_id")
+                val ungrouped = hasEvent && args.isNull("event_id")
+                val eventId = if (hasEvent && !ungrouped) args.id("event_id") else null
+                val type = if (args.has("type")) {
+                    val value = args.get("type") as? String ?: error("Expected item type")
+                    requireNotNull(ItemType.entries.firstOrNull { it.name.equals(value, ignoreCase = true) }) {
+                        "Expected schedule, task, or memo"
+                    }
+                } else null
+                val done = if (args.has("done")) args.get("done") as? Boolean ?: error("Expected boolean done") else null
+                itemResults(graph.items.listVisible(eventId, ungrouped, type, done))
             }
             Tool.CREATE -> {
                 args.requireKeys("title")
@@ -114,7 +128,12 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
         }
     }
 
-    private fun JSONObject.availableItems(minimum: Int): List<com.example.qqaihelper.data.Item> {
+    private fun itemResults(items: List<Item>): JSONObject = JSONObject().put("items", JSONArray(items.map {
+        JSONObject().put("id", it.id).put("title", it.title).put("event_id", it.eventId ?: JSONObject.NULL)
+            .put("due", it.due).put("type", it.type.name).put("done", it.done)
+    }))
+
+    private fun JSONObject.availableItems(minimum: Int): List<Item> {
         val values = getJSONArray("ids")
         val ids = (0 until values.length()).map { index ->
             when (val value = values.get(index)) {
