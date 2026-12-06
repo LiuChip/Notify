@@ -110,6 +110,32 @@ class DocxConversionTest(unittest.TestCase):
                 self.assert_rejected(result)
                 self.assertIn('nested tables', result['error'])
 
+    def test_nested_drawings_are_rejected(self):
+        body = ('<w:p><w:r><w:drawing><wp:inline><a:graphic><a:graphicData>'
+                '<w:drawing/><w:drawing/>'
+                '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>')
+        self.write_package(package(body))
+        result = self.convert()
+        self.assert_rejected(result)
+        self.assertIn('nested drawings', result['error'])
+
+    def test_merged_cells_and_omitted_columns_are_rejected(self):
+        for row_properties, cell_properties in (
+            ('', '<w:gridSpan w:val="2"/>'),
+            ('', '<w:hMerge w:val="restart"/>'),
+            ('', '<w:vMerge/>'),
+            ('<w:gridBefore w:val="1"/>', ''),
+            ('<w:gridAfter w:val="1"/>', ''),
+        ):
+            with self.subTest(row_properties=row_properties, cell_properties=cell_properties):
+                body = ('<w:tbl><w:tr><w:trPr>' + row_properties + '</w:trPr>'
+                        '<w:tc><w:tcPr>' + cell_properties + '</w:tcPr>' + paragraph('Value')
+                        + '</w:tc></w:tr></w:tbl>')
+                self.write_package(package(body))
+                result = self.convert()
+                self.assert_rejected(result)
+                self.assertIn('table geometry', result['error'])
+
     def test_inline_image_position_and_controlled_output_name(self):
         image = (
             '<w:r><w:drawing><wp:inline><wp:docPr id="1" name="picture" descr="Proof"/>'

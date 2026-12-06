@@ -122,6 +122,10 @@ class Images:
                           if rel.get("Type") == R + "/image"}
 
     def markdown(self, drawing):
+        drawings = drawing.iter(W + "drawing")
+        next(drawings)  # the root of this subtree
+        if next(drawings, None) is not None:
+            raise ConversionError("DOCX nested drawings are not supported")
         properties = next(drawing.iter(WP + "docPr"), None)
         alt = properties.get("descr", "") if properties is not None else ""
         alt = re.sub(r"\s+", " ", alt).strip() or "Image"
@@ -226,11 +230,20 @@ def table(node, images, limit):
     for row in block_children(node):
         if row.tag != W + "tr":
             continue
+        for name in ("gridBefore", "gridAfter"):
+            omitted = row.find(f"{W}trPr/{W}{name}")
+            if omitted is not None and omitted.get(W + "val") != "0":
+                raise ConversionError("DOCX table geometry with omitted columns is not supported")
         cells = []
         budget.spend(2)  # row delimiters; charge remaining formatting once the width is known
         for cell in block_children(row):
             if cell.tag != W + "tc":
                 continue
+            span = cell.find(f"{W}tcPr/{W}gridSpan")
+            if ((span is not None and span.get(W + "val") != "1")
+                    or cell.find(f"{W}tcPr/{W}hMerge") is not None
+                    or cell.find(f"{W}tcPr/{W}vMerge") is not None):
+                raise ConversionError("DOCX table geometry with merged cells is not supported")
             budget.spend(3)  # column delimiters
             pieces = []
             for p in block_children(cell):
