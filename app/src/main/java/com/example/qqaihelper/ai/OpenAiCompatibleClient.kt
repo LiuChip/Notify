@@ -136,6 +136,7 @@ class OpenAiCompatibleClient(
                 }
                 return OpenAiCompatibleClient(LocalLlmManager.localEndpoint(port), LOCAL_API_KEY, plugin.id)
             }
+            LocalLlmManager.stopServer()
             fun requiredSetting(key: String): String = prefs.getString(key, null)?.trim()
                 ?.takeIf { it.isNotEmpty() }
                 ?: throw LlmException("云端 API 缺少配置：$key")

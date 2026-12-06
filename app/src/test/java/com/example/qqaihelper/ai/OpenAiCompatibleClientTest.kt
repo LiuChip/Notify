@@ -2,6 +2,7 @@ package com.example.qqaihelper.ai
 
 import android.content.Context
 import com.example.qqaihelper.AiOptionsActivity
+import com.example.qqaihelper.localllm.LocalLlmManager
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -18,6 +19,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.TimeUnit
 
 /**
@@ -160,6 +165,34 @@ class OpenAiCompatibleClientTest {
         val recorded = server.takeRequest()
         assertEquals("Bearer sk-pref-key", recorded.getHeader("Authorization"))
         assertEquals("pref-model", JSONObject(recorded.body.readUtf8()).getString("model"))
+    }
+
+    @Test
+    fun cloudFactoryStopsTheLocalListener() {
+        val app = RuntimeEnvironment.getApplication()
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val port = ServerSocket(0, 1, loopback).use { it.localPort }
+        val prefs = app.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().clear()
+            .putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
+            .putString(AiOptionsActivity.KEY_API_URL, endpoint())
+            .putString(AiOptionsActivity.KEY_API_KEY, API_KEY)
+            .putString(AiOptionsActivity.KEY_MODEL_NAME, MODEL)
+            .commit()
+        try {
+            assertTrue(LocalLlmManager.startServer(app, port))
+            Socket(loopback, port).use { assertTrue(it.isConnected) }
+
+            OpenAiCompatibleClient.from(app)
+
+            try {
+                Socket(loopback, port).use { fail("Local listener still accepts connections") }
+            } catch (_: ConnectException) {
+                // The listener was closed.
+            }
+        } finally {
+            LocalLlmManager.stopServer()
+        }
     }
 
     @Test
