@@ -47,6 +47,12 @@ This is a regression checkpoint only. It does not qualify the production Termux 
 
 The same Gradle command exited 0 on the API 35 ARM64 emulator. Lint and debug APK assembly passed; XML reports show 250 JVM and 196 connected Android tests, all with zero failures, errors or skips. The new `filteredNotificationsReachFullAnalysisAndPersistRuleStats` test verified that the batch processor passes only retained notifications to the shared coordinator, that each analysis receives all 36 eligible items and 30 profiles, and that the rule counters persist in SQLite. It uses scripted model replies and does not exercise Android OS notification delivery. The ignored local log is `.tooling/batch4-followup-regression.log`.
 
+## Combined regression at `5d14b3d`
+
+The Gradle command above, with `ANDROID_SERIAL=emulator-5554`, completed successfully in 53 seconds on the ARM64 API 35 emulator. XML reports recorded 257 JVM tests and 197 connected Android tests, with no failures, errors or skips. Android Lint and debug APK assembly also passed. The ignored local log is `.tooling/round99-android-regression.log`.
+
+ADB listed only the emulator. The selected Docker Desktop context could not connect to its daemon because the socket was absent. This run did not build the formal Termux payload, validate physical-device notification delivery, or qualify any additional batch for acceptance.
+
 ## Physical-device acceptance (not yet run)
 
 1. On a physical Android device, install the candidate APK and record its source revision, Android version and device model. Use a test account, synthetic messages and a model endpoint approved for receiving the test data. Grant notification access, enable message listening, and verify the configured listening window is open.
