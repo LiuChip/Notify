@@ -110,7 +110,7 @@ class QQNotificationListener : NotificationListenerService() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         webhookServer?.stop()
         webhookServer = null
-        LocalLlmManager.stopServer()
+        // 本地模型服务由进程内的所有分析入口共享，不随通知监听停止。
         // I3 修复：服务销毁取消在飞分析协程，杜绝孤儿协程迟到写库。
         serviceScope.cancel()
     }

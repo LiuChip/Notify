@@ -198,6 +198,22 @@ class OpenAiCompatibleClientTest {
     }
 
     @Test
+    fun destroyingNotificationListenerKeepsSharedLocalServerRunning() {
+        val app = RuntimeEnvironment.getApplication()
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val port = ServerSocket(0, 1, loopback).use { it.localPort }
+        val listener = org.robolectric.Robolectric
+            .buildService(com.example.qqaihelper.QQNotificationListener::class.java).create()
+        try {
+            assertTrue(LocalLlmManager.startServer(app, port))
+            listener.destroy()
+            Socket(loopback, port).use { assertTrue(it.isConnected) }
+        } finally {
+            LocalLlmManager.stopServer()
+        }
+    }
+
+    @Test
     fun localServerRebindsWhenConfiguredPortChanges() {
         val app = RuntimeEnvironment.getApplication()
         val loopback = InetAddress.getByName("127.0.0.1")
