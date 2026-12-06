@@ -49,15 +49,23 @@ class OrganizerCpythonSpikeTest {
                 if (installed.isFile) Files.createSymbolicLink(modules.resolve("$name.so").toPath(), installed.toPath())
             }
             val title = "\u5468\u4f1a \"review\""
-            val toolCall = JSONObject().put("tool", "create_event")
+            var toolCall = JSONObject().put("tool", "create_event")
                 .put("args", JSONObject().put("title", " $title ")).toString()
             val model = object : LlmClient {
                 private var rounds = 0
                 override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
                     if (rounds++ % 2 == 0) toolCall else """{"final":"preview-ready"}"""
             }
+            val runner = TermuxPythonRunner(executable, home, stdlib, script)
+            val requests = mutableListOf<JSONObject>()
+            val trackingRunner = object : com.example.qqaihelper.agent.PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): com.example.qqaihelper.agent.PythonResult {
+                    requests.add(JSONObject(argv.last()))
+                    return runner.run(argv, timeoutMs)
+                }
+            }
             val flow = OrganizeController(graph, model, OrganizeUndoVault(root.resolve("undo")),
-                PythonCreateEventTool(script, TermuxPythonRunner(executable, home, stdlib, script)))
+                PythonCreateEventTool(script, trackingRunner))
 
             val cancelled = flow.propose("Propose an event to discard")
             assertTrue(cancelled.changes.single().description.contains(title))
@@ -69,6 +77,20 @@ class OrganizerCpythonSpikeTest {
             assertTrue(confirmed.changes.single().description.contains(title))
             assertTrue(graph.events.listWithSummary().isEmpty())
             assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(confirmed).status)
+            val event = graph.events.listWithSummary().single()
+            assertEquals(title, event.title)
+
+            val renamedTitle = "$title updated"
+            toolCall = JSONObject().put("tool", "rename_event").put("args",
+                JSONObject().put("event_id", event.id).put("title", " $renamedTitle ")).toString()
+            val renamed = flow.propose("Propose a rename")
+            assertEquals(3, requests.size)
+            assertEquals(event.id, requests.last().getLong("event_id"))
+            assertTrue(renamed.changes.single().description.contains(renamedTitle))
+            assertEquals(title, graph.events.listWithSummary().single().title)
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(renamed).status)
+            assertEquals(renamedTitle, graph.events.listWithSummary().single().title)
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(renamed.id).status)
             assertEquals(title, graph.events.listWithSummary().single().title)
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(confirmed.id).status)
             assertTrue(graph.events.listWithSummary().isEmpty())

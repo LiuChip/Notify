@@ -44,6 +44,30 @@ class PythonCreateEventToolTest {
         }
     }
 
+    @Test fun validatesRenameAgainstTheExactRequestedIdAndTitle() = runBlocking {
+        val id = Long.MAX_VALUE
+        val valid = """{"ok":true,"operation":{"kind":"rename_event","event_id":$id,"title":"Review"}}"""
+        val accepting = tool { argv, _ ->
+            val request = JSONObject(argv[2])
+            assertEquals(2, request.length())
+            assertEquals(id, request.getLong("event_id"))
+            assertEquals(" Review ", request.getString("title"))
+            result(valid)
+        }
+        assertEquals("Review", accepting.proposeRename(id, " Review "))
+
+        for (output in listOf(valid.replace("$id", "${id - 1}"),
+            valid.replace("$id", "\"$id\""), valid.replace("Review", "Wrong"),
+            valid.replace("rename_event", "create_event"))) {
+            try {
+                tool { _, _ -> result(output) }.proposeRename(id, "Review")
+                fail("Expected the rename to be rejected")
+            } catch (failure: AgentLoopFailure) {
+                assertEquals("Python rename-event proposal failed", failure.message)
+            }
+        }
+    }
+
     private suspend fun assertRejected(tool: PythonCreateEventTool) {
         try {
             tool.proposeTitle("Review")

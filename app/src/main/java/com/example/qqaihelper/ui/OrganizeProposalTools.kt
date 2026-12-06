@@ -99,7 +99,9 @@ internal class OrganizeProposalTools(
                 args.requireKeys("event_id", "title")
                 val event = args.id("event_id")
                 require(graph.events.get(event) != null)
-                store.record(id, ChangeOperation.RenameEvent(event, args.title()))
+                val title = args.title()
+                val proposedTitle = pythonCreateEvent?.proposeRename(event, title) ?: title
+                store.record(id, ChangeOperation.RenameEvent(event, proposedTitle))
                 JSONObject().put("staged", true)
             }
             Tool.ATTACH -> {
