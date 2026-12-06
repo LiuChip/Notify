@@ -125,7 +125,11 @@ cp "$prefix/lib/python3.14/lib-dynload/_sqlite3.cpython-314-aarch64-linux-androi
   "$stage/jniLibs/arm64-v8a/libtask33__sqlite3_spike.so"
 ```
 
-The test loads the extension from the APK's native library directory. It writes a Unicode value to a temporary app-private database, commits and closes the connection, then reopens the database and reads the value back. It does not use the app's schedule database. With both SQLite libraries staged, the combined command below ran nine tests on the ARM64 API 35 emulator with no failures, errors, or skips. The new test failed before staging with an `ImportError` for the missing native extension.
+The probes load the extension from the APK's native library directory. The persistence probe commits a Unicode value in a temporary app-private database and reads it back after reopening the connection. Before staging, it failed with an `ImportError` for the missing native extension.
+
+The shared WAL probe keeps an Android SQLite connection open while a separate CPython process reads the committed Android row and commits its own row. The original Android connection then reads the Python row. The probe checks that Python sees WAL mode. Neither probe uses the app's schedule database, and the WAL probe does not test simultaneous writes or the organizer workflow.
+
+With both SQLite libraries staged, the combined command below ran ten tests on the ARM64 API 35 emulator with no failures, errors, or skips.
 
 ## Combined probe regression at `1021a2d`
 

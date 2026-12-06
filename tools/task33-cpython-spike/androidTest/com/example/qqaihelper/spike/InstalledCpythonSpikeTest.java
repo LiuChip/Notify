@@ -7,6 +7,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.os.Build;
 
 import org.junit.Test;
@@ -61,7 +63,49 @@ public final class InstalledCpythonSpikeTest {
                 + "print('sqlite round trip OK')\n"));
     }
 
+    @Test
+    public void apkInstalledSqliteSharesCommittedWalRowsWithAndroid() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File directory = Files.createTempDirectory(context.getCacheDir().toPath(), "sqlite-wal-spike-").toFile();
+        File database = new File(directory, "shared.db");
+        try (SQLiteDatabase androidDb = SQLiteDatabase.openOrCreateDatabase(database, null)) {
+            assertTrue(androidDb.enableWriteAheadLogging());
+            androidDb.execSQL("CREATE TABLE shared_rows (id INTEGER PRIMARY KEY, label TEXT NOT NULL)");
+            androidDb.execSQL("INSERT INTO shared_rows VALUES (?, ?)", new Object[] {1, "\u65e5\u7a0b"});
+
+            assertEquals("shared WAL round trip OK\n", runPython(
+                    "import importlib.util, sys\n"
+                    + "from os.path import join\n"
+                    + "for name in ('math', '_sqlite3'):\n"
+                    + "    spec = importlib.util.spec_from_file_location(name, "
+                    + "join(sys.argv[3], 'libtask33_' + name + '_spike.so'))\n"
+                    + "    module = importlib.util.module_from_spec(spec)\n"
+                    + "    spec.loader.exec_module(module)\n"
+                    + "    sys.modules[name] = module\n"
+                    + "import sqlite3\n"
+                    + "db = sqlite3.connect(sys.argv[4], timeout=2)\n"
+                    + "assert db.execute('PRAGMA journal_mode').fetchone() == ('wal',)\n"
+                    + "assert db.execute('SELECT label FROM shared_rows WHERE id = 1').fetchone() == ('\\u65e5\\u7a0b',)\n"
+                    + "db.execute('INSERT INTO shared_rows VALUES (?, ?)', (2, sys.argv[1]))\n"
+                    + "db.commit()\n"
+                    + "db.close()\n"
+                    + "print('shared WAL round trip OK')\n", database));
+
+            try (Cursor rows = androidDb.rawQuery("SELECT label FROM shared_rows WHERE id = 2", null)) {
+                assertTrue(rows.moveToFirst());
+                assertEquals("\u4e2d\u6587 two words", rows.getString(0));
+            }
+        } finally {
+            SQLiteDatabase.deleteDatabase(database);
+            Files.deleteIfExists(directory.toPath());
+        }
+    }
+
     private static String runPython(String script) throws Exception {
+        return runPython(script, null);
+    }
+
+    private static String runPython(String script, File sharedDatabase) throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         assertEquals("arm64-v8a", Build.SUPPORTED_ABIS[0]);
         assertTrue(Build.VERSION.SDK_INT >= 35);
@@ -82,7 +126,8 @@ public final class InstalledCpythonSpikeTest {
             ProcessBuilder builder = new ProcessBuilder(executable.getAbsolutePath(), "-S", "-B", "-c",
                     script, "\u4e2d\u6587 two words",
                     new File(nativeDir, "libtask33_zlib_spike.so").getAbsolutePath(),
-                    nativeDir.getAbsolutePath(), database.getAbsolutePath());
+                    nativeDir.getAbsolutePath(),
+                    (sharedDatabase == null ? database : sharedDatabase).getAbsolutePath());
             builder.environment().clear();
             builder.environment().put("PYTHONHOME", home.getAbsolutePath());
             builder.environment().put("PYTHONUTF8", "1");
