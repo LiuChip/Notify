@@ -8,6 +8,9 @@ python3 - "$zipf" "$sum" <<'PY'
 import hashlib, pathlib, re, sys
 
 archive, manifest = map(pathlib.Path, sys.argv[1:])
+# Match BootstrapInstaller.MAX_ARCHIVE_BYTES before hashing the payload.
+if archive.stat().st_size > 128 * 1024 * 1024:
+    raise SystemExit('Bootstrap archive exceeds size limit')
 with manifest.open('rb') as source:
     record = source.read(128)
 match = re.fullmatch(rb'([0-9a-f]{64}) [ *]bootstrap-arm64-v8a\.zip\n?', record)

@@ -110,6 +110,23 @@ class PackagingFixtures(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Too many bootstrap entries', result.stderr)
 
+    def test_verifier_rejects_archive_over_android_limit(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        archive = self.base/'out/bootstrap-arm64-v8a.zip'
+        with archive.open('wb') as output:
+            output.seek(128 * 1024 * 1024)
+            with zipfile.ZipFile(output, 'w') as z:
+                z.writestr('MANIFEST.sha256', 'fixture\n')
+                z.writestr('lib/python3/os.py', '# fixture\n')
+        digest = hashlib.sha256()
+        with archive.open('rb') as source:
+            for block in iter(lambda: source.read(1024 * 1024), b''):
+                digest.update(block)
+        archive.with_suffix('.zip.sha256').write_text(f'{digest.hexdigest()}  {archive.name}\n')
+        result = self.run_verify('  LOAD 0x4000\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Bootstrap archive exceeds size limit', result.stderr)
+
     def test_verifier_rejects_expanded_data_over_android_limit(self):
         self.assertEqual(self.run_pack().returncode, 0)
         archive = self.base/'out/bootstrap-arm64-v8a.zip'
