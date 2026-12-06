@@ -24,7 +24,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 internal class CloudAudioTranscriber(
-    private val endpoint: String,
+    endpoint: String,
     private val apiKey: String,
     private val model: String,
     private val openStream: (Uri) -> InputStream?,
@@ -37,12 +37,18 @@ internal class CloudAudioTranscriber(
         .callTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    private val url = endpoint.toHttpUrlOrNull()?.takeIf {
+        it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.fragment == null &&
+            apiKey.isNotBlank() && apiKey.all { char -> char in '!'..'~' } && model.isNotBlank()
+    }
+
+    val destination: String? = url?.let {
+        val host = if (':' in it.host) "[${it.host}]" else it.host
+        if (it.port == 443) host else "$host:${it.port}"
+    }
+
     override suspend fun transcribe(uri: Uri): String {
-        val url = endpoint.toHttpUrlOrNull()
-        if (url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) {
-            throw IOException("Transcription requires an HTTPS endpoint without embedded credentials")
-        }
-        if (apiKey.isBlank() || model.isBlank()) throw IOException("Transcription API key and model are required")
+        val url = url ?: throw IOException("Invalid transcription endpoint, API key, or model")
         val (audio, format) = withContext(Dispatchers.IO) {
             val input = openStream(uri) ?: throw IOException("Unable to read audio file")
             input.source().buffer().use { source ->

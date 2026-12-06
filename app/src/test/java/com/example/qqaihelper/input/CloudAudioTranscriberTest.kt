@@ -50,4 +50,24 @@ class CloudAudioTranscriberTest {
         val provider = CloudAudioTranscriber(endpoint, "test-key", "speech-model", { "text".byteInputStream() }, client)
         assertTrue(runCatching { provider.transcribe(uri) }.exceptionOrNull() is IOException)
     } }
+
+    @Test fun displaysNormalizedDestinationIncludingNondefaultPort() {
+        val provider = CloudAudioTranscriber(
+            "https://SPEECH.example:8443/v1/audio/transcriptions", "test-key", "speech-model", { null }
+        )
+        assertEquals("speech.example:8443", provider.destination)
+    }
+
+    @Test fun invalidConfigurationIsNotAvailableAndDoesNotReadAudio() { runBlocking {
+        for ((url, key) in listOf(
+            "http://speech.example/transcribe" to "test-key",
+            "https://user@speech.example/transcribe" to "test-key",
+            "$endpoint#ignored" to "test-key",
+            endpoint to "bad\nkey"
+        )) {
+            val provider = CloudAudioTranscriber(url, key, "speech-model", { error("Unexpected audio read") })
+            assertEquals(null, provider.destination)
+            assertTrue(runCatching { provider.transcribe(uri) }.exceptionOrNull() is IOException)
+        }
+    } }
 }
