@@ -23,6 +23,22 @@ import java.util.concurrent.TimeUnit;
 public final class InstalledCpythonSpikeTest {
     @Test
     public void apkInstalledPythonReadsPrivateLibraryAndPreservesUnicodeArg() throws Exception {
+        assertEquals("3.14\n\"\u4e2d\u6587 two words\"\n", runPython(
+                "import json, sys; print('.'.join(map(str, sys.version_info[:2]))); "
+                + "print(json.dumps(sys.argv[1], ensure_ascii=False))"));
+    }
+
+    @Test
+    public void apkInstalledZlibExtensionRoundTripsBytes() throws Exception {
+        assertEquals("zlib round trip OK\n", runPython(
+                "import importlib.util, sys; "
+                + "spec = importlib.util.spec_from_file_location('zlib', sys.argv[2]); "
+                + "zlib = importlib.util.module_from_spec(spec); spec.loader.exec_module(zlib); "
+                + "data = bytes(range(256)); assert zlib.decompress(zlib.compress(data)) == data; "
+                + "print('zlib round trip OK')"));
+    }
+
+    private static String runPython(String script) throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         assertEquals("arm64-v8a", Build.SUPPORTED_ABIS[0]);
         assertTrue(Build.VERSION.SDK_INT >= 35);
@@ -40,8 +56,8 @@ public final class InstalledCpythonSpikeTest {
                 Files.copy(asset, standardLibrary.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
             ProcessBuilder builder = new ProcessBuilder(executable.getAbsolutePath(), "-S", "-B", "-c",
-                    "import json, sys; print('.'.join(map(str, sys.version_info[:2]))); "
-                    + "print(json.dumps(sys.argv[1], ensure_ascii=False))", "\u4e2d\u6587 two words");
+                    script, "\u4e2d\u6587 two words",
+                    new File(nativeDir, "libtask33_zlib_spike.so").getAbsolutePath());
             builder.environment().clear();
             builder.environment().put("PYTHONHOME", home.getAbsolutePath());
             builder.environment().put("PYTHONUTF8", "1");
@@ -52,7 +68,7 @@ public final class InstalledCpythonSpikeTest {
                 assertTrue("Unexpected diagnostic size", output.length() <= 8192);
                 String actual = new String(Files.readAllBytes(output.toPath()), StandardCharsets.UTF_8);
                 assertEquals(actual, 0, child.exitValue());
-                assertEquals("3.14\n\"\u4e2d\u6587 two words\"\n", actual);
+                return actual;
             } finally {
                 if (child.isAlive()) {
                     child.destroyForcibly();
