@@ -84,11 +84,19 @@ class CaptureRuleRepository(
         }
     }
 
-    /** Update only the keyword fields, leaving capture and generic settings untouched. */
-    fun updateKeywords(packageName: String, keywords: List<String>, mode: KeywordMode): Boolean {
+    /** Update both filter stages atomically without changing the capture allowlist. */
+    fun updateFilters(
+        packageName: String,
+        keywords: List<String>,
+        mode: KeywordMode,
+        genericEnabled: Boolean,
+        genericPrompt: String?
+    ): Boolean {
         val values = ContentValues().apply {
-            put("keywords", JSONArray(keywords).toString())
-            put("keyword_mode", mode.name.lowercase())
+            put(COLUMN_KEYWORDS, JSONArray(keywords).toString())
+            put(COLUMN_MODE, if (mode == KeywordMode.AND) "and" else "or")
+            put(COLUMN_GENERIC_ENABLED, if (genericEnabled) 1 else 0)
+            put(COLUMN_GENERIC_PROMPT, genericPrompt)
         }
         return helper.writableDatabase.update(TABLE, values, "$COLUMN_PACKAGE = ?", arrayOf(packageName)) != 0
     }

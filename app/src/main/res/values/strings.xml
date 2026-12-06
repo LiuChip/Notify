@@ -70,7 +70,10 @@
     <string name="dialog_filter_add_keyword">➕ 添加关键词</string>
     <string name="dialog_filter_logic_and">逻辑：必须包含所有关键词 (AND)</string>
     <string name="dialog_filter_logic_or">逻辑：包含任一关键词即可 (OR)</string>
-    <string name="dialog_filter_save_fail">⚠️ 保存失败，至少需要输入一个关键词</string>
+    <string name="dialog_filter_save_fail">无法保存此应用的规则</string>
+    <string name="dialog_filter_generic_enabled">启用泛式过滤</string>
+    <string name="dialog_filter_generic_hint">例如：保留招聘人私信和有时间地点的招聘会，忽略促销广告。</string>
+    <string name="dialog_filter_generic_required">启用泛式过滤时，请输入规则。</string>
     <string name="dialog_filter_saved">✅ [%1$s] 的过滤规则已保存</string>
     <string name="dialog_save">保存</string>
     <string name="dialog_cancel">取消</string>

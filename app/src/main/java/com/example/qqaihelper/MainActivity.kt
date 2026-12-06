@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
+import com.example.qqaihelper.data.KeywordMode
 import com.example.qqaihelper.localllm.LocalLlmManager
 
 /**
@@ -289,7 +290,7 @@ class MainActivity : BaseActivity() {
         val rules = HomeActivity.graphFor(this).captureRules
         val rule = rules.get(packageName) ?: return
         val currentKeywords = rule.keywords
-        val isAndLogic = rule.keywordMode == com.example.qqaihelper.data.KeywordMode.AND
+        val isAndLogic = rule.keywordMode == KeywordMode.AND
 
         val scrollView = ScrollView(this)
         val container = LinearLayout(this).apply {
@@ -342,28 +343,43 @@ class MainActivity : BaseActivity() {
         }
         container.addView(switchLogic)
 
-        AlertDialog.Builder(this)
+        val genericSwitch = Switch(this).apply {
+            setText(R.string.dialog_filter_generic_enabled)
+            isChecked = rule.genericRuleEnabled
+        }
+        val genericPrompt = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setHint(R.string.dialog_filter_generic_hint)
+            setText(rule.genericPrompt.orEmpty())
+            minLines = 3
+            isEnabled = genericSwitch.isChecked
+        }
+        genericSwitch.setOnCheckedChangeListener { _, checked -> genericPrompt.isEnabled = checked }
+        container.addView(genericSwitch)
+        container.addView(genericPrompt)
+
+        val dialog = AlertDialog.Builder(this)
             .setTitle(getString(R.string.dialog_filter_editor_title, appName))
             .setView(scrollView)
-            .setPositiveButton(R.string.dialog_save) { _, _ ->
-                val validKeywords = keywordEditTexts
-                    .map { it.text.toString().trim() }
-                    .filter { it.isNotEmpty() }
-
-                if (validKeywords.isEmpty()) {
-                    tvStatus.text = getString(R.string.dialog_filter_save_fail)
-                    return@setPositiveButton
-                }
-
-                val mode = if (switchLogic.isChecked) com.example.qqaihelper.data.KeywordMode.AND
-                    else com.example.qqaihelper.data.KeywordMode.OR
-                tvStatus.text = if (rules.updateKeywords(packageName, validKeywords, mode)) {
-                    getString(R.string.dialog_filter_saved, appName)
-                } else {
-                    getString(R.string.dialog_filter_save_fail)
-                }
-            }
+            .setPositiveButton(R.string.dialog_save, null)
             .setNegativeButton(R.string.dialog_cancel, null)
             .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val keywords = keywordEditTexts.map { it.text.toString().trim() }.filter { it.isNotEmpty() }
+            val prompt = genericPrompt.text.toString().trim().ifEmpty { null }
+            if (genericSwitch.isChecked && prompt == null) {
+                genericPrompt.error = getString(R.string.dialog_filter_generic_required)
+                genericPrompt.requestFocus()
+                return@setOnClickListener
+            }
+            val mode = if (switchLogic.isChecked) KeywordMode.AND else KeywordMode.OR
+            if (rules.updateFilters(packageName, keywords, mode, genericSwitch.isChecked, prompt)) {
+                tvStatus.text = getString(R.string.dialog_filter_saved, appName)
+                dialog.dismiss()
+            } else {
+                tvStatus.text = getString(R.string.dialog_filter_save_fail)
+                dialog.dismiss()
+            }
+        }
     }
 }

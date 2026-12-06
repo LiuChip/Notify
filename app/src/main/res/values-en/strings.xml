@@ -70,7 +70,10 @@
     <string name="dialog_filter_add_keyword">➕ Add Keyword</string>
     <string name="dialog_filter_logic_and">Logic: Match ALL keywords (AND)</string>
     <string name="dialog_filter_logic_or">Logic: Match ANY keyword (OR)</string>
-    <string name="dialog_filter_save_fail">⚠️ Save failed: at least one keyword required</string>
+    <string name="dialog_filter_save_fail">Could not save the rules for this app</string>
+    <string name="dialog_filter_generic_enabled">Enable AI filtering</string>
+    <string name="dialog_filter_generic_hint">Example: Keep recruiter messages and job fairs with a time and place. Ignore promotions.</string>
+    <string name="dialog_filter_generic_required">Enter a rule to enable AI filtering.</string>
     <string name="dialog_filter_saved">✅ Rules for [%1$s] saved</string>
     <string name="dialog_save">Save</string>
     <string name="dialog_cancel">Cancel</string>

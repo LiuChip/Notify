@@ -177,6 +177,19 @@ class CaptureRuleRepositoryTest {
     }
 
     @Test
+    fun savesGenericOnlyFilterWithoutChangingCaptureStateOrCreatingMissingRule() {
+        val repository = CaptureRuleRepository(context, helper)
+        val existing = CaptureRule("com.example.one", false, listOf("old"), KeywordMode.AND, false, null)
+        repository.save(existing)
+
+        assertTrue(repository.updateFilters(existing.packageName, emptyList(), KeywordMode.OR, true, "Keep interviews"))
+        assertEquals(existing.copy(keywords = emptyList(), keywordMode = KeywordMode.OR,
+            genericRuleEnabled = true, genericPrompt = "Keep interviews"), repository.get(existing.packageName))
+        assertFalse(repository.updateFilters("com.example.missing", emptyList(), KeywordMode.OR, false, null))
+        assertNull(repository.get("com.example.missing"))
+    }
+
+    @Test
     fun crudRoundTripsAllFieldsAndDeletesOnlyRequestedRule() {
         val repository = CaptureRuleRepository(context, helper)
         repository.save(CaptureRule("com.example.one", true, listOf("投票", "会议"), KeywordMode.AND, true, "保留含地点的通知"))
