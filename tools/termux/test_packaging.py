@@ -44,16 +44,26 @@ class PackagingFixtures(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('ZIP missing standard-library data', result.stderr)
 
-    def run_verify(self, segments):
+    def run_verify(self, segments, interpreter='/system/bin/linker64'):
         # Exercise report validation with fixture output, not a forged ELF binary.
         readelf = self.base/'llvm-readelf'
         readelf.write_text('#!/bin/sh\nprintf "%s" "$FIXTURE_ELF_REPORT"\n')
         readelf.chmod(0o755)
+        loader = (f'  INTERP 0x0\n      [Requesting program interpreter: {interpreter}]\n'
+                  if interpreter else '')
         env = dict(os.environ, PATH=f'{self.base}{os.pathsep}{os.environ["PATH"]}',
-                   FIXTURE_ELF_REPORT='Machine: AArch64\nType: DYN\n'+segments)
+                   FIXTURE_ELF_REPORT='Machine: AArch64\nType: DYN\n'+segments+loader)
         verifier = SCRIPT.with_name('verify_bootstrap.sh')
         return subprocess.run(['bash', str(verifier), str(self.base/'out')],
                               env=env, capture_output=True, text=True)
+
+    def test_verifier_requires_android_64_bit_program_interpreter(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        for interpreter in (None, '/system/bin/linker', '/lib/ld-linux-aarch64.so.1'):
+            with self.subTest(interpreter=interpreter):
+                result = self.run_verify('  LOAD 0x4000\n', interpreter)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('ELF missing Android 64-bit program interpreter', result.stderr)
 
     def test_verifier_requires_checksum_for_the_actual_bootstrap_archive(self):
         self.assertEqual(self.run_pack().returncode, 0)

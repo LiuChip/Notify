@@ -28,7 +28,12 @@ python3 - "$root/elf-report.txt" <<'PY'
 import re, sys
 
 with open(sys.argv[1]) as report:
-    loads = [line.split() for line in report if re.match(r'^\s*LOAD\s', line)]
+    lines = report.read().splitlines()
+if (not any(re.match(r'^\s*INTERP\s', line) for line in lines)
+        or not any(line.strip() == '[Requesting program interpreter: /system/bin/linker64]'
+                   for line in lines)):
+    raise SystemExit('ELF missing Android 64-bit program interpreter')
+loads = [line.split() for line in lines if re.match(r'^\s*LOAD\s', line)]
 if not loads:
     raise SystemExit('ELF has no LOAD segments')
 for fields in loads:
