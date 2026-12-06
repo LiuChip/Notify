@@ -32,3 +32,13 @@ At `4aefea6`, the capture-rule and profile Settings tests reset the shared appli
 - Local logs: `.tooling/settings-graph-regression.log` and `.tooling/settings-graph-host-regression.log` (ignored).
 
 These results do not replace the physical-device notification workflow check or the Android Python organizer acceptance. No batch is marked accepted or pushed by this checkpoint.
+
+## Combined regression at `bb20b16`
+
+The Gradle command above completed successfully against the API 35 ARM64 emulator (`emulator-5554`) with Microsoft JDK 17 and the worktree-local SDK and Gradle cache. XML reports recorded 234 JVM tests and 194 connected Android tests, with no failures, errors, or skips. `lintDebug` and `assembleDebug` also succeeded.
+
+- Organizer: all 12 `AgentLoopTest` cases and all 10 `OrganizeProductionIntegrationTest` cases passed. These cover the organizer loop and Android transaction behavior with scripted model responses, including preview isolation, cancellation, confirmation, and rollback.
+- Notifications: the notification batch processor regression passed. This does not replace notification delivery from a real app on a physical device.
+- Tool health: the periodic scheduling test passed. This confirms scheduling, not sample execution by the production Python runtime.
+
+This is a regression checkpoint only. It does not qualify the production Termux runtime, physical-device workflows, or batch acceptance.
