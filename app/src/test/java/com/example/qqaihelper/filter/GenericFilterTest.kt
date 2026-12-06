@@ -1,0 +1,47 @@
+package com.example.qqaihelper.filter
+
+import com.example.qqaihelper.ai.LlmClient
+import com.example.qqaihelper.ai.LlmException
+import com.example.qqaihelper.data.CaptureRule
+import com.example.qqaihelper.data.KeywordMode
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class GenericFilterTest {
+    private val rule = CaptureRule("example.chat", true, emptyList(), KeywordMode.OR, true, "Keep appointments")
+    private val messages = listOf("Sale", "Appointment", "Unanswered")
+
+    @Test fun partialReplyDropsOnlyTheExplicitlyRejectedMessage() = runBlocking {
+        val filter = GenericFilter(client { _, user, timeout ->
+            assertEquals(5_000L, timeout)
+            val body = JSONObject(user)
+            assertEquals("Keep appointments", body.getString("rule"))
+            val entries = body.getJSONArray("messages")
+            assertEquals(messages, messages.indices.map { entries.getJSONObject(it).getString("text") })
+            """{"results":[{"i":1,"keep":true,"reason":"appointment"},{"i":0,"keep":false,"reason":"promotion"}]}"""
+        })
+        assertEquals(listOf(false, true, true), filter.filter(rule, messages).map { it.keep })
+    }
+
+    @Test fun stalledClientKeepsTheWholeBatch() = runBlocking {
+        val filter = GenericFilter(client { _, _, _ -> awaitCancellation() })
+        assertEquals(listOf(true, true, true), filter.filter(rule, messages).map { it.keep })
+    }
+
+    @Test fun transportFailureKeepsTheWholeBatch() = runBlocking {
+        val filter = GenericFilter(client { _, _, _ -> throw LlmException("Connection failed") })
+        assertEquals(listOf(true, true, true), filter.filter(rule, messages).map { it.keep })
+    }
+
+    private fun client(reply: suspend (String, String, Long) -> String): LlmClient = object : LlmClient {
+        override suspend fun complete(system: String, user: String, timeoutMs: Long): String = reply(system, user, timeoutMs)
+    }
+}
