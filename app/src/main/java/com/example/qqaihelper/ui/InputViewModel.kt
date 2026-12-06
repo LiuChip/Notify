@@ -32,18 +32,17 @@ class InputViewModel(
     private val _state = MutableLiveData<AnalysisState>(AnalysisState.Idle)
     val state: LiveData<AnalysisState> = _state
 
-    fun analyzeText(text: String) {
+    fun analyzeText(text: String) = analyze(InputSource.TEXT, text, null)
+
+    fun analyzeConfirmedDocument(text: String, documentUri: String) =
+        analyze(InputSource.DOCUMENT, text, documentUri)
+
+    private fun analyze(source: InputSource, text: String, documentUri: String?) {
         if (text.isBlank() || _state.value is AnalysisState.Loading) return
+        val request = AnalysisRequest(source, text, null, null, documentUri)
         _state.value = AnalysisState.Loading
         viewModelScope.launch {
             try {
-                val request = AnalysisRequest(
-                    source = InputSource.TEXT,
-                    rawContent = text,
-                    sourceApp = null,
-                    sourceSender = null,
-                    documentUri = null
-                )
                 val analysis = coordinator.analyze(request)
                 val result = withContext(Dispatchers.IO) {
                     applier.apply(request, analysis.decision, effectiveItems())

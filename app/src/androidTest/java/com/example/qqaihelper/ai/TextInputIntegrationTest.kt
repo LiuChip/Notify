@@ -213,6 +213,44 @@ class TextInputIntegrationTest {
     }
 
     @Test
+    fun confirmedDocumentAnalysisUsesEditedTextAndSharedContext() {
+        val clock = FixedClock(NOW)
+        val existing = db.insertOrThrow("item", null, android.content.ContentValues().apply {
+            put("type", "memo")
+            put("title", "Existing agenda item")
+            put("due", "2028-01-01T00:00:00.000Z")
+            put("created_at", "2027-01-01T00:00:00.000Z")
+        })
+        profiles.insert("Existing profile fact", 0.9, "test", null, NOW)
+        val confirmedText = "Confirmed and edited meeting notes"
+        val documentUri = "content://test.documents/private.docx"
+        val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                val effective = org.json.JSONArray(user.substringAfter(AnalysisPrompt.EFFECTIVE_SECTION).substringAfter('\n').substringBefore('\n'))
+                assertEquals(existing, effective.getJSONObject(0).getLong("id"))
+                assertTrue(user.contains("Existing profile fact"))
+                assertEquals(confirmedText, user.substringAfter("正文：\n"))
+                assertTrue(!user.contains(documentUri))
+                return """{"action":"create","confidence":0.9,"reason":"meeting","title":"Document meeting","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
+            }
+        }, clock)
+        val viewModel = InputViewModel(coordinator, DecisionApplier(items, events, drafts, helper, clock)) {
+            items.queryEffective(NOW)
+        }
+
+        assertEquals(1L, countRows("item"))
+        assertEquals(0L, countRows("audit_log"))
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            viewModel.analyzeConfirmedDocument(confirmedText, documentUri)
+        }
+        val state = awaitState(viewModel)
+
+        assertTrue("Unexpected analysis state: $state", state is AnalysisState.Success)
+        assertEquals("Document meeting", items.get((state as AnalysisState.Success).itemIds.single())?.title)
+        assertEquals(2L, countRows("item"))
+    }
+
+    @Test
     fun ignoreDecisionCreatesAuditOnly() {
         val viewModel = viewModelFor("""{"action":"ignore","confidence":0.9,"reason":"广告"}""")
 
