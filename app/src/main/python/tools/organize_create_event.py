@@ -42,6 +42,11 @@ def proposal(payload):
         return INVALID
     if "item_id" in request:
         return grouping_operation(request)
+    if request.keys() == {"event_id"}:
+        event_id = request["event_id"]
+        if not valid_id(event_id):
+            return INVALID
+        return {"ok": True, "operation": {"kind": "split_event", "event_id": event_id}}
     if request.keys() == {"title"}:
         operation = {"kind": "create_event"}
     elif request.keys() == {"event_id", "title"}:

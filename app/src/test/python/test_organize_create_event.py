@@ -72,3 +72,14 @@ class OrganizeCreateEventTest(unittest.TestCase):
         for request in cases:
             with self.subTest(request=request):
                 self.assertFalse(self.run_tool(request)["ok"])
+
+    def test_split_returns_an_event_scoped_proposal(self):
+        self.assertEqual(self.run_tool({"event_id": 9}), {
+            "ok": True, "operation": {"kind": "split_event", "event_id": 9},
+        })
+
+    def test_split_rejects_invalid_ids_and_external_transaction(self):
+        for event_id in [True, 0, -1, 9.0, "9", 2**63, None]:
+            with self.subTest(event_id=event_id):
+                self.assertFalse(self.run_tool({"event_id": event_id})["ok"])
+        self.assertFalse(self.run_tool({"event_id": 9, "transaction_id": "other"})["ok"])

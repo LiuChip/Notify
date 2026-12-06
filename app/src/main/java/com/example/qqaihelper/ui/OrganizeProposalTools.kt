@@ -159,6 +159,7 @@ internal class OrganizeProposalTools(
                 args.requireKeys("event_id")
                 val event = args.id("event_id")
                 require(graph.events.get(event)?.mergedFrom != null) { "Event has no merge history" }
+                pythonCreateEvent?.validateSplit(event)
                 store.record(id, ChangeOperation.SplitEvent(event))
                 JSONObject().put("staged", true)
             }

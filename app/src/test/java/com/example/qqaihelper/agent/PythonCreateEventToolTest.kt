@@ -96,6 +96,25 @@ class PythonCreateEventToolTest {
         }
     }
 
+    @Test fun splitRequiresTheExactEventIdAndOperation() = runBlocking {
+        val valid = """{"ok":true,"operation":{"kind":"split_event","event_id":9}}"""
+        tool { argv, _ ->
+            val request = JSONObject(argv.last())
+            assertEquals(1, request.length())
+            assertEquals(9, request.get("event_id"))
+            result(valid)
+        }.validateSplit(9)
+        for (output in listOf(valid.replace(":9", ":10"), valid.replace(":9", ":\"9\""),
+            valid.replace("split_event", "rename_event"))) {
+            try {
+                tool { _, _ -> result(output) }.validateSplit(9)
+                fail("Expected the split to be rejected")
+            } catch (failure: AgentLoopFailure) {
+                assertEquals("Python split-event proposal failed", failure.message)
+            }
+        }
+    }
+
     private suspend fun assertRejected(tool: PythonCreateEventTool) {
         try {
             tool.proposeTitle("Review")

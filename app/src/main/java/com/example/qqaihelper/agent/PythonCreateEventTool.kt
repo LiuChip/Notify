@@ -30,6 +30,12 @@ internal class PythonCreateEventTool(private val script: File, private val runne
         validate(kind, JSONObject(fields), fields)
     }
 
+    suspend fun validateSplit(eventId: Long) {
+        if (eventId <= 0) reject("split_event")
+        val fields = mapOf("event_id" to eventId)
+        validate("split_event", JSONObject(fields), fields)
+    }
+
     private suspend fun validate(kind: String, request: JSONObject, fields: Map<String, Any>) {
         fun reject(): Nothing = reject(kind)
         val result = runner.run(listOf("python3", script.absolutePath, request.toString()), TIMEOUT_MS)
