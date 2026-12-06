@@ -142,6 +142,21 @@ class PackagingFixtures(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Bootstrap expanded data exceeds size limit', result.stderr)
 
+    def test_verifier_rejects_corrupt_library_member_after_prefix(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        archive = self.base/'out/bootstrap-arm64-v8a.zip'
+        marker = b'unique fixture trailer'
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('MANIFEST.sha256', 'fixture\n')
+            z.writestr('lib/python3/data.txt', b'x' * 8192 + marker)
+        corrupted = archive.read_bytes().replace(marker, b'X' * len(marker), 1)
+        archive.write_bytes(corrupted)
+        digest = hashlib.sha256(corrupted).hexdigest()
+        archive.with_suffix('.zip.sha256').write_text(f'{digest}  {archive.name}\n')
+        result = self.run_verify('  LOAD 0x4000\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Corrupt bootstrap ZIP member', result.stderr)
+
     def test_verifier_requires_load_segments(self):
         self.assertEqual(self.run_pack().returncode, 0)
         result = self.run_verify('  NOTE 0x4\n')

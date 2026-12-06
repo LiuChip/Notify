@@ -73,9 +73,16 @@ with zipfile.ZipFile(sys.argv[1]) as z:
                if entry.filename.startswith('lib/python3/') and not entry.is_dir()]
     if not library:
         raise SystemExit('ZIP missing standard-library data')
-    for entry in library:
-        with z.open(entry) as data:
-            if data.read(4) == b'\x7fELF':
-                raise SystemExit('ZIP contains ELF native payload: '+entry.filename)
+    for entry in entries:
+        if entry.is_dir():
+            continue
+        try:
+            with z.open(entry) as data:
+                if data.read(4) == b'\x7fELF':
+                    raise SystemExit('ZIP contains ELF native payload: '+entry.filename)
+                while data.read(1024 * 1024):
+                    pass  # Reading to EOF checks the member CRC.
+        except zipfile.BadZipFile:
+            raise SystemExit('Corrupt bootstrap ZIP member: '+entry.filename)
 PY
 printf 'Verified Task32 payload: SHA-256, AArch64 PIE, 16KiB LOAD alignment, stdlib data.\n'
