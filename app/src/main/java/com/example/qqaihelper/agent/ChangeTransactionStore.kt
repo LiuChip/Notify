@@ -1,0 +1,375 @@
+package com.example.qqaihelper.agent
+
+import android.content.ContentValues
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.example.qqaihelper.data.EventArchiveRefresher
+import com.example.qqaihelper.data.ScheduleTime
+import com.example.qqaihelper.reminder.ReminderRecoveryStore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.UUID
+
+/** Strongly typed in-app schedule changes. No SQL, file, or network payload is accepted. */
+sealed interface ChangeOperation {
+    data class CreateEvent(val title: String, val createdAt: String, val category: String? = null) : ChangeOperation
+    data class CreateItem(val title: String, val eventRef: EventRef?, val due: String, val createdAt: String) : ChangeOperation
+    data class Attach(val itemId: Long, val eventRef: EventRef?) : ChangeOperation
+    data class SoftDelete(val itemId: Long, val deletedAt: String) : ChangeOperation
+    data class RenameEvent(val eventId: Long, val title: String) : ChangeOperation
+    data class MergeItem(val sourceIds: List<Long>, val title: String, val due: String, val createdAt: String) : ChangeOperation
+}
+
+class EventRef internal constructor(val value: String)
+data class Change(val index: Int, val description: String)
+data class ApplyResult(val status: ChangeTransactionStore.Status, val affectedItemIds: Set<Long> = emptySet())
+
+/** Persistent staging/apply bridge. Proposal execution never holds a DB transaction during model work. */
+class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseable {
+    enum class Status { PROPOSED, APPLIED, ROLLED_BACK, STALE }
+    class ApplyAuthorization internal constructor(internal val tid: String, internal val nonce: String, internal val revision: Int, internal val previewJson: String, internal val rowPreconditions: Map<String, String>)
+    data class UndoAuthorization(val transactionId: String, val token: String)
+    private val capability = UUID.randomUUID().toString()
+    private val lock = helper
+    private val shownPreviews = mutableMapOf<String, ApplyAuthorization>()
+    private val authorizations = mutableMapOf<String, ApplyAuthorization>()
+    private val lifecycleId = PROCESS_LIFECYCLE_ID
+
+    /** Closes staging left by a process-dead lifecycle; live lifecycles are unaffected. */
+    fun recoverInterruptedProposals() = synchronized(lock) {
+        val db=helper.writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL("UPDATE change_transaction SET status='rolled_back', rolled_back_at=? WHERE kind='organizer' AND status='proposed' AND (lifecycle_id IS NULL OR lifecycle_id<>?)", arrayOf(utcNow(), lifecycleId))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun begin(): String = synchronized(lock) {
+        val tid = UUID.randomUUID().toString()
+        helper.writableDatabase.execSQL("INSERT INTO change_transaction(id,status,created_at,kind,lifecycle_id) VALUES(?, 'proposed', ?, 'organizer', ?)", arrayOf(tid, utcNow(), lifecycleId))
+        tid
+    }
+
+    fun record(transactionId: String, operation: ChangeOperation): EventRef? = synchronized(lock) {
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            require(statusOf(db, transactionId) == Status.PROPOSED) { "Transaction is not proposed" }
+            shownPreviews.remove(transactionId)
+            authorizations.remove(transactionId)
+            val seq = db.rawQuery("SELECT COALESCE(MAX(seq),0)+1 FROM change_operation WHERE transaction_id=?", arrayOf(transactionId)).use { it.moveToFirst(); it.getInt(0) }
+            db.execSQL("INSERT INTO change_operation(transaction_id,seq,forward_sql,inverse_sql,forward_args,inverse_args) VALUES(?,?, '', '', ?, NULL)", arrayOf(transactionId, seq, encode(operation)))
+            db.setTransactionSuccessful()
+            if (operation is ChangeOperation.CreateEvent) EventRef("$transactionId:$seq") else null
+        } finally { db.endTransaction() }
+    }
+
+    data class Preview(val changes: List<Change>, internal val snapshot: ApplyAuthorization)
+
+    fun preview(tid: String): Preview = synchronized(lock) {
+        val db = helper.readableDatabase
+        require(statusOf(db, tid) == Status.PROPOSED)
+        val snapshot = captureAuthorization(db, tid)
+        shownPreviews[tid] = snapshot
+        val staged = JSONArray(snapshot.previewJson)
+        val ops = (0 until staged.length()).map { decode(staged.getJSONObject(it).toString()) }
+        val stagedEvents = ops.mapIndexedNotNull { index, op ->
+            (op as? ChangeOperation.CreateEvent)?.let { "$tid:${index + 1}" to it.title }
+        }.toMap()
+        Preview(ops.mapIndexed { i, op -> Change(i + 1, describe(op, snapshot.rowPreconditions, stagedEvents)) }, snapshot)
+    }
+
+    fun confirmPreview(tid: String, shownSnapshot: ApplyAuthorization): ApplyAuthorization = synchronized(lock) {
+        val db = helper.readableDatabase
+        require(statusOf(db, tid) == Status.PROPOSED)
+        val displayed = shownPreviews[tid] ?: error("Preview must be displayed before confirmation")
+        require(displayed === shownSnapshot) { "Confirmation does not match displayed preview" }
+        shownPreviews.remove(tid)
+        val authorization = captureAuthorization(db, tid)
+        require(displayed.revision == authorization.revision && displayed.previewJson == authorization.previewJson && displayed.rowPreconditions == authorization.rowPreconditions) { "Proposal changed after preview" }
+        authorizations[tid] = authorization
+        authorization
+    }
+
+    private fun captureAuthorization(db: SQLiteDatabase, tid: String): ApplyAuthorization {
+        val ops=loadOps(db,tid)
+        val snapshot = db.rawQuery("SELECT forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)).use { c -> JSONArray().also { a -> while(c.moveToNext()) a.put(JSONObject(c.getString(0))) }.toString() }
+        val preconditions = linkedMapOf<String, String>()
+        fun save(table:String,id:Long){ preconditions["$table:$id"]=rowJson(db,table,id)?.toString() ?: "<missing>" }
+        ops.forEach { op ->
+            when(op) {
+                is ChangeOperation.Attach -> {
+                    save("item", op.itemId)
+                    rowJson(db, "item", op.itemId)?.let { nullableLong(it, "event_id") }?.let { save("event", it) }
+                    op.eventRef?.value?.toLongOrNull()?.let { save("event", it) }
+                }
+                is ChangeOperation.SoftDelete -> { save("item",op.itemId); rowJson(db,"item",op.itemId)?.let{nullableLong(it,"event_id")?.let{event->save("event",event)}} }
+                is ChangeOperation.RenameEvent -> save("event",op.eventId)
+                is ChangeOperation.MergeItem -> op.sourceIds.forEach { id -> save("item",id); rowJson(db,"item",id)?.let{nullableLong(it,"event_id")?.let{event->save("event",event)}} }
+                is ChangeOperation.CreateItem -> op.eventRef?.value?.toLongOrNull()?.let{save("event",it)}
+                else -> Unit
+            }
+        }
+        return ApplyAuthorization(tid, capability, operationCount(db, tid), snapshot, preconditions)
+    }
+
+    fun apply(tid: String, authorization: ApplyAuthorization, beforeCommit: (UndoAuthorization) -> Unit = {}): ApplyResult = synchronized(lock) {
+        require(authorization.tid == tid && authorization.nonce == capability) { "Apply requires trusted confirmation" }
+        require(authorizations[tid] === authorization) { "Apply requires the latest preview confirmation" }
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            require(statusOf(db, tid) == Status.PROPOSED) { "Transaction is not proposed" }
+            require(authorization.revision == operationCount(db, tid)) { "Preview changed after confirmation" }
+            db.rawQuery("SELECT seq,forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)).use { c ->
+                val current = JSONArray(); while(c.moveToNext()) current.put(JSONObject(c.getString(1)))
+                require(current.toString() == authorization.previewJson) { "Preview changed after confirmation" }
+            }
+            authorization.rowPreconditions.forEach { (key, expected) ->
+                val (table,id)=key.split(":",limit=2); val actual=rowJson(db,table,id.toLong())?.toString() ?: "<missing>"
+                check(actual==expected) { "Target changed after preview" }
+            }
+            val stagedEvents = mutableMapOf<String, Long>()
+            val affectedItems = linkedSetOf<Long>()
+            val touchedEvents = linkedSetOf<Long>()
+            val ops = loadOps(db, tid)
+            val initialItemRows = ops.flatMap { op -> when(op) { is ChangeOperation.Attach -> listOf(op.itemId); is ChangeOperation.SoftDelete -> listOf(op.itemId); is ChangeOperation.MergeItem -> op.sourceIds; else -> emptyList() } }.distinct().associateWith { rowJson(db,"item",it) }
+            val stagedEventRefs = ops.withIndex().filter { it.value is ChangeOperation.CreateEvent }.associate { "$tid:${it.index + 1}" to (it.index + 1) }
+            val touchedEventBefore = mutableMapOf<Long, JSONObject>()
+            val touchedEventChildrenBefore = mutableMapOf<Long, Set<Long>>()
+            ops.forEach { op ->
+                val ids = when (op) {
+                    is ChangeOperation.RenameEvent -> setOf(op.eventId)
+                    is ChangeOperation.CreateItem -> setOfNotNull(op.eventRef?.value?.takeUnless(stagedEventRefs::containsKey)?.toLongOrNull())
+                    is ChangeOperation.Attach -> setOfNotNull(op.eventRef?.value?.takeUnless(stagedEventRefs::containsKey)?.toLongOrNull(), rowJson(db,"item",op.itemId)?.let { nullableLong(it,"event_id") })
+                    is ChangeOperation.SoftDelete -> setOfNotNull(rowJson(db,"item",op.itemId)?.let { nullableLong(it,"event_id") })
+                    is ChangeOperation.MergeItem -> op.sourceIds.mapNotNull { rowJson(db,"item",it)?.let { row -> nullableLong(row,"event_id") } }.toSet()
+                    else -> emptySet()
+                }
+                ids.forEach { id -> rowJson(db,"event",id)?.let {
+                    if (touchedEventBefore.putIfAbsent(id,it) == null) touchedEventChildrenBefore[id] = itemIdsForEvent(db,id)
+                } }
+            }
+            ops.forEachIndexed { i, op ->
+                val inverse = execute(db, op, tid, i + 1, stagedEvents, affectedItems, touchedEvents)
+                db.execSQL("UPDATE change_operation SET inverse_args=? WHERE transaction_id=? AND seq=?", arrayOf(inverse.toString(), tid, i + 1))
+            }
+            val eventChanges = JSONObject()
+            touchedEvents.forEach { eventId ->
+                val before = touchedEventBefore[eventId] ?: rowJson(db,"event",eventId) ?: return@forEach
+                EventArchiveRefresher.refresh(db,eventId,System.currentTimeMillis())
+                val after = rowJson(db,"event",eventId) ?: return@forEach
+                eventChanges.put(eventId.toString(),JSONObject().put("before",before).put("after",after).put("beforeChildren",JSONArray(touchedEventChildrenBefore[eventId].orEmpty().toList())).put("afterChildren",JSONArray(itemIdsForEvent(db,eventId).toList())))
+                affectedItems += taskIdsForEvent(db,eventId)
+            }
+            for ((seq, inv, op) in db.rawQuery("SELECT seq,inverse_args,forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)).use { c -> buildList { while(c.moveToNext()) add(Triple(c.getInt(0),JSONObject(c.getString(1)),decode(c.getString(2)))) } }) {
+                when(op) {
+                    is ChangeOperation.Attach, is ChangeOperation.SoftDelete -> { val itemId=if(op is ChangeOperation.Attach) op.itemId else (op as ChangeOperation.SoftDelete).itemId; inv.put("beforeItem",initialItemRows[itemId]); inv.put("afterItem",rowJson(db,"item",itemId)) }
+                    is ChangeOperation.RenameEvent -> { inv.put("beforeEvent",rowJson(db,"event",op.eventId)?.let { initialEvent -> touchedEventBefore[op.eventId] ?: initialEvent }); inv.put("afterEvent",rowJson(db,"event",op.eventId)) }
+                    is ChangeOperation.MergeItem -> { val arr=JSONArray(); op.sourceIds.distinct().forEach { arr.put(initialItemRows[it]) }; inv.put("beforeItems",arr); inv.put("afterItems",JSONArray().also { a -> op.sourceIds.distinct().forEach { a.put(rowJson(db,"item",it)) } }) }
+                    else -> Unit
+                }
+                db.execSQL("UPDATE change_operation SET inverse_args=? WHERE transaction_id=? AND seq=?",arrayOf(inv.toString(),tid,seq))
+            }
+            if (eventChanges.length() > 0) db.rawQuery("SELECT seq,inverse_args FROM change_operation WHERE transaction_id=? ORDER BY seq LIMIT 1",arrayOf(tid)).use { c ->
+                if(c.moveToFirst()) db.execSQL("UPDATE change_operation SET inverse_args=? WHERE transaction_id=? AND seq=?",arrayOf(JSONObject(c.getString(1)).put("eventUndo",eventChanges).toString(),tid,c.getInt(0)))
+            }
+            for (eventId in touchedEvents) {
+                val snapshot = rowJson(db,"event",eventId) ?: continue
+                db.rawQuery("SELECT seq,inverse_args FROM change_operation WHERE transaction_id=?",arrayOf(tid)).use { c -> while(c.moveToNext()) {
+                    val args=JSONObject(c.getString(1)); val refersToEvent=args.optLong("createdEventId",-1L)==eventId || args.optJSONObject("beforeEvent")?.optLong("id",-1L)==eventId
+                    if(refersToEvent) db.execSQL("UPDATE change_operation SET inverse_args=? WHERE transaction_id=? AND seq=?",arrayOf(args.put("afterEvent",snapshot).put("afterChildren",JSONArray(itemIdsForEvent(db,eventId).toList())).toString(),tid,c.getInt(0)))
+                } }
+            }
+            refreshTouchedReminders(db,affectedItems)
+            check(db.update("change_transaction",ContentValues().apply { put("status","applied"); put("applied_at",utcNow()) },"id=? AND status='proposed'",arrayOf(tid))==1) { "Transaction changed during apply" }
+            val rawToken=UUID.randomUUID().toString()
+            val tokenHash=sha256(rawToken)
+            check(db.update("change_transaction",ContentValues().apply { put("undo_token_hash",tokenHash) },"id=? AND status='applied'",arrayOf(tid))==1)
+            val undoAuthorization = UndoAuthorization(tid,rawToken)
+            beforeCommit(undoAuthorization)
+            db.setTransactionSuccessful()
+            authorizations.remove(tid)
+            ApplyResult(Status.APPLIED,affectedItems).also { pendingUndoAuthorization=undoAuthorization }
+        } finally { db.endTransaction() }
+    }
+
+    private var pendingUndoAuthorization: UndoAuthorization? = null
+    fun consumeUndoAuthorization(): UndoAuthorization? = synchronized(lock) { pendingUndoAuthorization.also { pendingUndoAuthorization = null } }
+    fun resumeUndoAuthorization(tid:String,token:String): UndoAuthorization? = synchronized(lock) {
+        val stored=helper.readableDatabase.rawQuery("SELECT undo_token_hash FROM change_transaction WHERE id=? AND kind='organizer' AND status='applied'",arrayOf(tid)).use{if(it.moveToFirst()) it.getString(0) else null}
+        if(stored!=null && stored==sha256(token)) UndoAuthorization(tid,token) else null
+    }
+
+    fun rollback(tid: String): Status = synchronized(lock) {
+        val db=helper.writableDatabase; db.beginTransaction()
+        try {
+            if(statusOf(db,tid)!=Status.PROPOSED) return@synchronized Status.STALE
+            check(db.update("change_transaction",ContentValues().apply { put("status","rolled_back"); put("rolled_back_at",utcNow()) },"id=? AND status='proposed'",arrayOf(tid))==1)
+            db.setTransactionSuccessful(); authorizations.remove(tid); Status.ROLLED_BACK
+        } finally { db.endTransaction() }
+    }
+
+    fun rollbackApplied(authorization: UndoAuthorization): ApplyResult = synchronized(lock) {
+        val tid=authorization.transactionId; val db=helper.writableDatabase; db.beginTransaction()
+        try {
+            val hash=db.rawQuery("SELECT undo_token_hash FROM change_transaction WHERE id=? AND kind='organizer' AND status='applied'",arrayOf(tid)).use{if(it.moveToFirst())it.getString(0) else null}
+            if(hash==null || hash!=sha256(authorization.token)) return@synchronized ApplyResult(Status.STALE)
+            val rows=db.rawQuery("SELECT seq,inverse_args,forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq DESC",arrayOf(tid)).use{c->buildList{while(c.moveToNext()) add(Triple(c.getInt(0),JSONObject(c.getString(1)),decode(c.getString(2))))}}
+            val affected=linkedSetOf<Long>(); val createdEventIds=rows.filter{it.second.has("createdEventId")}.map{it.second.getLong("createdEventId")}.toSet()
+            val eventUndo=rows.firstNotNullOfOrNull{it.second.optJSONObject("eventUndo")}?:JSONObject()
+            val eventKeys=eventUndo.keys(); while(eventKeys.hasNext()){
+                val id=eventKeys.next().toLong()
+                if(id !in createdEventIds){
+                    val snap=eventUndo.getJSONObject(id.toString())
+                    if(!rowEquals(rowJson(db,"event",id),snap.optJSONObject("after")))return@synchronized ApplyResult(Status.STALE)
+                    val snapshot = eventUndo.getJSONObject(id.toString())
+                    val expectedChildren=snapshot.getJSONArray("afterChildren").let{a->(0 until a.length()).map(a::getLong).toSet()}
+                    if(itemIdsForEvent(db,id)!=expectedChildren)return@synchronized ApplyResult(Status.STALE)
+                }
+            }
+            for((_,inv,op) in rows) if(op is ChangeOperation.CreateEvent){
+                val id=inv.getLong("createdEventId")
+                val expected=inv.optJSONArray("afterChildren")?.let{a->(0 until a.length()).map(a::getLong).toSet()}?:emptySet()
+                if(itemIdsForEvent(db,id)!=expected)return@synchronized ApplyResult(Status.STALE)
+            }
+            val finalItems=mutableMapOf<Long,JSONObject>(); val beforeItems=mutableMapOf<Long,JSONObject>(); val finalEvents=mutableMapOf<Long,JSONObject>(); val beforeEvents=mutableMapOf<Long,JSONObject>()
+            rows.forEach{(_,inv,op)-> when(op){
+                is ChangeOperation.CreateItem -> inv.optJSONObject("afterItem")?.let{finalItems[inv.getLong("createdItemId")]=it}
+                is ChangeOperation.Attach,is ChangeOperation.SoftDelete->{val id=inv.getJSONObject("beforeItem").getLong("id");inv.optJSONObject("afterItem")?.let{finalItems[id]=it};beforeItems[id]=inv.getJSONObject("beforeItem")}
+                is ChangeOperation.MergeItem->{val id=inv.getLong("createdItemId");inv.optJSONObject("afterItem")?.let{finalItems[id]=it};val b=inv.getJSONArray("beforeItems");val a=inv.getJSONArray("afterItems");for(i in 0 until b.length()){val source=b.getJSONObject(i).getLong("id");beforeItems[source]=b.getJSONObject(i);finalItems[source]=a.getJSONObject(i)}}
+                is ChangeOperation.RenameEvent->{val b=inv.getJSONObject("beforeEvent");beforeEvents[b.getLong("id")]=b;inv.optJSONObject("afterEvent")?.let{finalEvents[b.getLong("id")]=it}}
+                is ChangeOperation.CreateEvent->inv.optJSONObject("afterEvent")?.let{finalEvents[inv.getLong("createdEventId")]=it}
+            }}
+            for((id,row) in finalItems) if(!rowEquals(rowJson(db,"item",id),row)) return@synchronized ApplyResult(Status.STALE)
+            for((id,row) in finalEvents) if(!rowEquals(rowJson(db,"event",id),row)) return@synchronized ApplyResult(Status.STALE)
+            for((_,inv,op) in rows) when(op){
+                is ChangeOperation.CreateEvent->{val id=inv.getLong("createdEventId"); if(rowJson(db,"event",id)==null)return@synchronized ApplyResult(Status.STALE); db.delete("event","id=?",arrayOf(id.toString()))}
+                is ChangeOperation.CreateItem->{val id=inv.getLong("createdItemId");db.delete("item","id=?",arrayOf(id.toString()));affected+=id}
+                is ChangeOperation.Attach,is ChangeOperation.SoftDelete->{val b=inv.getJSONObject("beforeItem");replaceRow(db,"item",b);affected+=b.getLong("id")}
+                is ChangeOperation.RenameEvent->{val b=inv.getJSONObject("beforeEvent");replaceRow(db,"event",b)}
+                is ChangeOperation.MergeItem->{val id=inv.getLong("createdItemId");val b=inv.getJSONArray("beforeItems");for(i in 0 until b.length()) replaceRow(db,"item",b.getJSONObject(i));db.delete("item","id=?",arrayOf(id.toString()));affected+=id}
+            }
+            val eventIds=eventUndo.keys(); while(eventIds.hasNext()){val id=eventIds.next().toLong();if(id !in createdEventIds) replaceRow(db,"event",eventUndo.getJSONObject(id.toString()).getJSONObject("before"))}
+            refreshTouchedReminders(db,affected)
+            check(db.update("change_transaction",ContentValues().apply{put("status","rolled_back");put("rolled_back_at",utcNow());putNull("undo_token_hash")},"id=? AND status='applied' AND undo_token_hash=?",arrayOf(tid,hash))==1)
+            db.setTransactionSuccessful();ApplyResult(Status.ROLLED_BACK,affected)
+        } finally { db.endTransaction() }
+    }
+
+    fun status(tid: String): Status = synchronized(lock) { statusOf(helper.readableDatabase, tid) }
+
+    private fun execute(db: SQLiteDatabase, op: ChangeOperation, tid: String, seq: Int, staged: MutableMap<String, Long>, affected: MutableSet<Long>, touchedEvents: MutableSet<Long>): JSONObject {
+        fun item(id: Long) = rowJson(db, "item", id)
+        fun event(id: Long) = rowJson(db, "event", id)
+        val inverse = JSONObject()
+        when (op) {
+            is ChangeOperation.CreateEvent -> {
+                val id = db.insertOrThrow("event", null, ContentValues().apply { put("title", op.title); put("category", op.category); put("status", "active"); put("created_at", op.createdAt) })
+                staged["$tid:$seq"] = id; touchedEvents += id; inverse.put("createdEventId", id).put("afterEvent", rowJson(db, "event", id))
+            }
+            is ChangeOperation.CreateItem -> {
+                val eventId = resolveEvent(op.eventRef, staged)
+                val id = db.insertOrThrow("item", null, ContentValues().apply { put("title", op.title); if (eventId == null) putNull("event_id") else put("event_id", eventId); put("type", "task"); put("due", op.due); put("created_at", op.createdAt); put("ai_created", 1) })
+                affected += id; eventId?.let(touchedEvents::add); inverse.put("createdItemId", id).put("afterItem", rowJson(db, "item", id))
+            }
+            is ChangeOperation.Attach -> {
+                val before = item(op.itemId) ?: error("Missing item")
+                val eventId = resolveEvent(op.eventRef, staged)
+                val values = ContentValues().apply { if (eventId == null) putNull("event_id") else put("event_id", eventId) }
+                check(db.update("item", values, "id=? AND deleted_at IS NULL AND merged_into IS NULL AND (event_id=? OR (event_id IS NULL AND ? IS NULL))", arrayOf(op.itemId.toString(), nullableLong(before, "event_id")?.toString(), nullableLong(before, "event_id")?.toString())) == 1) { "Missing or concurrently changed item" }
+                affected += op.itemId; nullableLong(before, "event_id")?.let(touchedEvents::add); eventId?.let(touchedEvents::add)
+                inverse.put("beforeItem", before).put("afterItem", rowJson(db, "item", op.itemId)).put("afterEventId", eventId ?: JSONObject.NULL)
+            }
+            is ChangeOperation.SoftDelete -> {
+                val before = item(op.itemId) ?: error("Missing item")
+                check(db.update("item", ContentValues().apply { put("deleted_at", op.deletedAt) }, "id=? AND (deleted_at=? OR (deleted_at IS NULL AND ? IS NULL))", arrayOf(op.itemId.toString(), nullableString(before, "deleted_at"), nullableString(before, "deleted_at"))) == 1) { "Missing or concurrently changed item" }
+                affected += op.itemId; nullableLong(before, "event_id")?.let(touchedEvents::add)
+                inverse.put("beforeItem", before).put("afterItem", rowJson(db, "item", op.itemId))
+            }
+            is ChangeOperation.RenameEvent -> {
+                val before = event(op.eventId) ?: error("Missing event")
+                check(db.update("event", ContentValues().apply { put("title", op.title) }, "id=? AND title=?", arrayOf(op.eventId.toString(), before.getString("title"))) == 1) { "Concurrent event edit" }
+                touchedEvents += op.eventId; inverse.put("beforeEvent", before).put("afterEvent", rowJson(db, "event", op.eventId))
+            }
+            is ChangeOperation.MergeItem -> {
+                require(op.sourceIds.isNotEmpty()); val ids = op.sourceIds.distinct(); val snapshots = JSONArray()
+                ids.forEach { id -> snapshots.put(item(id) ?: error("Missing merge source")) }
+                val mergedId = db.insertOrThrow("item", null, ContentValues().apply { put("title", op.title); put("type", "memo"); put("due", op.due); put("created_at", op.createdAt); put("source_items", JSONObject().put("source_ids", JSONArray(ids)).toString()) })
+                ids.forEachIndexed { index, id -> check(db.update("item", ContentValues().apply { put("merged_into", mergedId) }, "id=? AND merged_into IS NULL AND deleted_at IS NULL", arrayOf(id.toString())) == 1) { "Missing or concurrently changed source item" }; affected += id; nullableLong(snapshots.getJSONObject(index), "event_id")?.let(touchedEvents::add) }
+                affected += mergedId; inverse.put("createdItemId", mergedId).put("afterItem", rowJson(db, "item", mergedId)).put("beforeItems", snapshots).put("afterItems", JSONArray().also { a -> ids.forEach { a.put(rowJson(db, "item", it)) } })
+            }
+        }
+        return inverse
+    }
+
+    private fun encode(op: ChangeOperation): String = when (op) {
+        is ChangeOperation.CreateEvent -> JSONObject().put("kind", "CreateEvent").put("title", op.title).put("createdAt", op.createdAt).put("category", op.category).toString()
+        is ChangeOperation.CreateItem -> JSONObject().put("kind", "CreateItem").put("title", op.title).put("eventRef", op.eventRef?.value).put("due", op.due).put("createdAt", op.createdAt).toString()
+        is ChangeOperation.Attach -> JSONObject().put("kind", "Attach").put("itemId", op.itemId).put("eventRef", op.eventRef?.value).toString()
+        is ChangeOperation.SoftDelete -> JSONObject().put("kind", "SoftDelete").put("itemId", op.itemId).put("deletedAt", op.deletedAt).toString()
+        is ChangeOperation.RenameEvent -> JSONObject().put("kind", "RenameEvent").put("eventId", op.eventId).put("title", op.title).toString()
+        is ChangeOperation.MergeItem -> JSONObject().put("kind", "MergeItem").put("sourceIds", JSONArray(op.sourceIds)).put("title", op.title).put("due", op.due).put("createdAt", op.createdAt).toString()
+    }
+
+    private fun decode(s: String): ChangeOperation {
+        val j = JSONObject(s)
+        return when (j.getString("kind")) {
+            "CreateEvent" -> ChangeOperation.CreateEvent(j.getString("title"), j.getString("createdAt"), j.optString("category").takeIf(String::isNotEmpty))
+            "CreateItem" -> ChangeOperation.CreateItem(j.getString("title"), j.optString("eventRef").takeIf(String::isNotEmpty)?.let(::EventRef), j.getString("due"), j.getString("createdAt"))
+            "Attach" -> ChangeOperation.Attach(j.getLong("itemId"), j.optString("eventRef").takeIf(String::isNotEmpty)?.let(::EventRef))
+            "SoftDelete" -> ChangeOperation.SoftDelete(j.getLong("itemId"), j.getString("deletedAt"))
+            "RenameEvent" -> ChangeOperation.RenameEvent(j.getLong("eventId"), j.getString("title"))
+            "MergeItem" -> ChangeOperation.MergeItem(j.getJSONArray("sourceIds").let { a -> (0 until a.length()).map(a::getLong) }, j.getString("title"), j.getString("due"), j.getString("createdAt"))
+            else -> error("Unknown operation")
+        }
+    }
+
+    private fun loadOps(db: SQLiteDatabase, tid: String): List<ChangeOperation> = db.rawQuery("SELECT forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)).use { c -> buildList { while (c.moveToNext()) add(decode(c.getString(0))) } }
+    private fun operationCount(db: SQLiteDatabase, tid: String): Int = db.rawQuery("SELECT COUNT(*) FROM change_operation WHERE transaction_id=?", arrayOf(tid)).use { it.moveToFirst(); it.getInt(0) }
+    private fun statusOf(db: SQLiteDatabase, tid: String): Status = db.rawQuery("SELECT status FROM change_transaction WHERE id=?", arrayOf(tid)).use { c -> require(c.moveToFirst()) { "Unknown transaction" }; when (c.getString(0)) { "proposed" -> Status.PROPOSED; "applied" -> Status.APPLIED; "rolled_back" -> Status.ROLLED_BACK; else -> Status.STALE } }
+    private fun resolveEvent(ref: EventRef?, staged: Map<String, Long>): Long? = ref?.let { staged[it.value] ?: it.value.toLongOrNull() ?: error("Unknown event reference") }
+    private fun describe(
+        op: ChangeOperation,
+        rows: Map<String, String>,
+        stagedEvents: Map<String, String>,
+    ): String {
+        fun title(table: String, id: Long): String = rows["$table:$id"]
+            ?.takeUnless { it == "<missing>" }
+            ?.let { nullableString(JSONObject(it), "title") }
+            ?.let { "\"$it\" (#$id)" } ?: "#$id"
+        fun destination(ref: EventRef): String = stagedEvents[ref.value]?.let { "\"$it\" (new event)" }
+            ?: ref.value.toLongOrNull()?.let { title("event", it) }
+            ?: ref.value
+        return when (op) {
+            is ChangeOperation.CreateEvent -> "Create event: ${op.title}"
+            is ChangeOperation.CreateItem -> "Create item: ${op.title}, due ${op.due}" +
+                (op.eventRef?.let { " in ${destination(it)}" } ?: "")
+            is ChangeOperation.Attach -> op.eventRef?.let {
+                "Move item ${title("item", op.itemId)} to event ${destination(it)}"
+            } ?: "Remove item ${title("item", op.itemId)} from its event"
+            is ChangeOperation.SoftDelete -> "Delete item ${title("item", op.itemId)}"
+            is ChangeOperation.RenameEvent -> "Rename event ${title("event", op.eventId)} to \"${op.title}\""
+            is ChangeOperation.MergeItem -> "Merge items ${op.sourceIds.joinToString { title("item", it) }} into \"${op.title}\", due ${op.due}"
+        }
+    }
+    private fun utcNow(): String = ScheduleTime.iso(System.currentTimeMillis())
+    private fun sha256(value:String):String=MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
+    private fun rowJson(db:SQLiteDatabase,table:String,id:Long):JSONObject?=db.rawQuery("SELECT * FROM $table WHERE id=?",arrayOf(id.toString())).use{if(it.moveToFirst()) cursorJson(it) else null}
+    private fun cursorJson(c:Cursor):JSONObject=JSONObject().also{j->for(i in 0 until c.columnCount) when(c.getType(i)){Cursor.FIELD_TYPE_NULL->j.put(c.getColumnName(i),JSONObject.NULL);Cursor.FIELD_TYPE_INTEGER->j.put(c.getColumnName(i),c.getLong(i));Cursor.FIELD_TYPE_FLOAT->j.put(c.getColumnName(i),c.getDouble(i));else->j.put(c.getColumnName(i),c.getString(i))}}
+    private fun rowEquals(a:JSONObject?,b:JSONObject?):Boolean=a?.toString()==b?.toString()
+    private fun nullableLong(j:JSONObject,key:String):Long?=if(!j.has(key)||j.isNull(key))null else j.getLong(key)
+    private fun nullableString(j:JSONObject,key:String):String?=if(!j.has(key)||j.isNull(key))null else j.getString(key)
+    private fun replaceRow(db:SQLiteDatabase,table:String,row:JSONObject){val values=ContentValues();val keys=row.keys();while(keys.hasNext()){val key=keys.next();val v=row.get(key);when(v){JSONObject.NULL->values.putNull(key);is Number->values.put(key,v.toLong());is Boolean->values.put(key,if(v)1 else 0);else->values.put(key,v.toString())}};check(db.update(table,values,"id=?",arrayOf(row.getLong("id").toString()))==1)}
+    private fun itemIdsForEvent(db:SQLiteDatabase,eventId:Long):Set<Long> = db.rawQuery("SELECT id FROM item WHERE event_id=?",arrayOf(eventId.toString())).use{c->buildSet{while(c.moveToNext())add(c.getLong(0))}}
+    private fun taskIdsForEvent(db:SQLiteDatabase,eventId:Long):Set<Long> = db.rawQuery("SELECT id FROM item WHERE event_id=? AND type='task'",arrayOf(eventId.toString())).use{c->buildSet{while(c.moveToNext())add(c.getLong(0))}}
+    private fun refreshTouchedReminders(db:SQLiteDatabase,ids:Set<Long>){ if(ids.isEmpty())return; ReminderRecoveryStore.recordRestore(db,ids) }
+    override fun close() { helper.close() }
+
+    private companion object {
+        val PROCESS_LIFECYCLE_ID: String = UUID.randomUUID().toString()
+    }
+}

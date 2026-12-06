@@ -15,7 +15,9 @@ class ScheduleDbHelper(
         db.enableWriteAheadLogging()
     }
 
-    override fun onCreate(db: SQLiteDatabase) {
+    override fun onCreate(db: SQLiteDatabase) = createSchema(db, DATABASE_VERSION)
+
+    internal fun createSchema(db: SQLiteDatabase, version: Int) {
         db.execSQL(
             """
             CREATE TABLE event (
@@ -57,11 +59,12 @@ class ScheduleDbHelper(
             )
             """.trimIndent()
         )
-        createSupportTables(db)
+        require(version in 2..DATABASE_VERSION)
+        createSupportTables(db, version)
         createIndexesAndViews(db)
     }
 
-    private fun createSupportTables(db: SQLiteDatabase) {
+    private fun createSupportTables(db: SQLiteDatabase, version: Int) {
         db.execSQL(
             """
             CREATE TABLE draft (
@@ -128,7 +131,7 @@ class ScheduleDbHelper(
               status     TEXT NOT NULL DEFAULT 'proposed',
               created_at TEXT NOT NULL,
               applied_at TEXT,
-              rolled_back_at TEXT
+              rolled_back_at TEXT${if (version >= 3) ",\n              kind TEXT NOT NULL DEFAULT 'legacy',\n              undo_token_hash TEXT,\n              lifecycle_id TEXT" else ""}
             )
             """.trimIndent()
         )
@@ -186,13 +189,16 @@ class ScheduleDbHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion == 1 && newVersion == DATABASE_VERSION) {
+        require(oldVersion in 1..2 && newVersion == DATABASE_VERSION) {
             "Unsupported schedule database upgrade: $oldVersion -> $newVersion"
         }
-        db.execSQL("CREATE TABLE IF NOT EXISTS change_transaction (id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'proposed', created_at TEXT NOT NULL, applied_at TEXT, rolled_back_at TEXT)")
-        if (!changeTransactionColumns(db).contains("rolled_back_at")) {
-            db.execSQL("ALTER TABLE change_transaction ADD COLUMN rolled_back_at TEXT")
-        }
+        db.execSQL("CREATE TABLE IF NOT EXISTS change_transaction (id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'proposed', created_at TEXT NOT NULL, applied_at TEXT, rolled_back_at TEXT, kind TEXT NOT NULL DEFAULT 'legacy', undo_token_hash TEXT, lifecycle_id TEXT)")
+        val transactionColumns = changeTransactionColumns(db)
+        if ("rolled_back_at" !in transactionColumns) db.execSQL("ALTER TABLE change_transaction ADD COLUMN rolled_back_at TEXT")
+        if ("kind" !in transactionColumns) db.execSQL("ALTER TABLE change_transaction ADD COLUMN kind TEXT NOT NULL DEFAULT 'legacy'")
+        if ("undo_token_hash" !in transactionColumns) db.execSQL("ALTER TABLE change_transaction ADD COLUMN undo_token_hash TEXT")
+        if ("lifecycle_id" !in transactionColumns) db.execSQL("ALTER TABLE change_transaction ADD COLUMN lifecycle_id TEXT")
+        db.execSQL("UPDATE change_transaction SET kind='legacy' WHERE kind IS NULL OR kind=''")
         db.execSQL("CREATE TABLE IF NOT EXISTS capture_rule (package_name TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, keywords_json TEXT NOT NULL DEFAULT '[]', keyword_mode TEXT NOT NULL DEFAULT 'any', generic_enabled INTEGER NOT NULL DEFAULT 0, generic_prompt TEXT)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_audit_transaction ON audit_log(transaction_id, id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_item_created ON item(created_at, id)")
@@ -244,6 +250,6 @@ class ScheduleDbHelper(
 
     companion object {
         const val DATABASE_NAME = "schedule.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
     }
 }

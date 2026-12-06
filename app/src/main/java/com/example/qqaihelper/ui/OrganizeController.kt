@@ -1,0 +1,146 @@
+package com.example.qqaihelper.ui
+
+import com.example.qqaihelper.agent.AgentLoop
+import com.example.qqaihelper.agent.ApplyResult
+import com.example.qqaihelper.agent.Change
+import com.example.qqaihelper.agent.ChangeTransactionStore
+import com.example.qqaihelper.agent.DefaultAgentPermission
+import com.example.qqaihelper.agent.ProposalLifecycle
+import com.example.qqaihelper.agent.RunPhase
+import com.example.qqaihelper.agent.RunStateStore
+import com.example.qqaihelper.ai.LlmClient
+import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.reminder.ReminderRecoveryWorker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** UI-only workflow. A model tool can stage changes but cannot receive a review or authorize apply. */
+internal class OrganizeController(
+    private val graph: AppGraph,
+    model: LlmClient,
+    private val vault: OrganizeUndoVault
+) {
+    private val store = graph.changeTransactions
+    private val permission = DefaultAgentPermission()
+    private val runState = RunStateStore()
+    private val operationLock = Mutex()
+    private val tools = OrganizeProposalTools(graph, permission)
+    private val loop = AgentLoop(model, tools.catalog, runState, object : ProposalLifecycle {
+        override fun begin(): String = store.begin().also(tools::begin)
+        override suspend fun discard(transactionId: String) {
+            try { store.rollback(transactionId) } finally { tools.finish(transactionId) }
+        }
+    }, tools::dispatch)
+
+    class Review internal constructor(
+        val id: String,
+        internal val snapshot: ChangeTransactionStore.Preview,
+        internal val runId: Long
+    ) {
+        val changes: List<Change> get() = snapshot.changes
+    }
+
+    suspend fun propose(
+        request: String,
+        onRead: (Int) -> Unit = {},
+        onRound: (Int) -> Unit = {}
+    ): Review {
+        var id: String? = null
+        var runId: Long? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                operationLock.withLock {
+                    graph.ensureColdStart()
+                    check(runState.state.value.status != com.example.qqaihelper.agent.RunStatus.PREVIEW)
+                    onRead(graph.items.queryEffective(graph.clock.now()).size)
+                    val proposal = loop.propose(request) { onRound(it.round) }
+                    id = proposal
+                    tools.finish(proposal)
+                    val generation = runState.state.value.runId
+                    runId = generation
+                    Review(proposal, store.preview(proposal), generation)
+                }
+            }
+        } catch (failure: Throwable) {
+            id?.let { proposal ->
+                withContext(NonCancellable + Dispatchers.IO) {
+                    operationLock.withLock {
+                        store.rollback(proposal)
+                        runId?.let(runState::rollback)
+                    }
+                }
+            }
+            throw failure
+        }
+    }
+
+    suspend fun cancel(review: Review): ChangeTransactionStore.Status =
+        withContext(NonCancellable + Dispatchers.IO) {
+            operationLock.withLock {
+                permission.require("rollback_transaction", RunPhase.ROLLBACK)
+                store.rollback(review.id).also { runState.rollback(review.runId) }
+            }
+        }
+
+    suspend fun apply(review: Review): ApplyResult = withContext(Dispatchers.IO) {
+        operationLock.withLock {
+            permission.require("commit_transaction", RunPhase.APPLY)
+            check(review.changes.isNotEmpty())
+            check(runState.apply(review.runId)) { "This organizer preview is no longer current" }
+            val result = try {
+                vault.prepare()
+                val authorization = store.confirmPreview(review.id, review.snapshot.snapshot)
+                store.apply(review.id, authorization, vault::save).also { store.consumeUndoAuthorization() }
+            } catch (failure: Exception) {
+                store.rollback(review.id)
+                runState.fail(review.runId, "Could not apply calendar proposal")
+                throw failure
+            }
+            runState.applied(review.runId)
+            scheduleReminderRecovery()
+            result
+        }
+    }
+
+    suspend fun latestUndo(): String? = withContext(Dispatchers.IO) {
+        operationLock.withLock {
+            graph.ensureColdStart()
+            vault.newestFirst().firstOrNull { undoAuthorization(it) != null }
+        }
+    }
+
+    suspend fun undo(id: String): ApplyResult = withContext(Dispatchers.IO) {
+        operationLock.withLock {
+            graph.ensureColdStart()
+            permission.require("rollback_transaction", RunPhase.ROLLBACK)
+            val authorization = undoAuthorization(id)
+                ?: return@withLock ApplyResult(ChangeTransactionStore.Status.STALE)
+            store.rollbackApplied(authorization).also {
+                if (it.status == ChangeTransactionStore.Status.ROLLED_BACK) {
+                    vault.remove(id)
+                    scheduleReminderRecovery()
+                }
+            }
+        }
+    }
+
+    private fun undoAuthorization(id: String): ChangeTransactionStore.UndoAuthorization? {
+        val token = try { vault.load(id) } catch (_: java.security.GeneralSecurityException) { null }
+            ?: return null
+        return store.resumeUndoAuthorization(id, token).also { if (it == null) vault.remove(id) }
+    }
+
+    private fun scheduleReminderRecovery() {
+        try {
+            ReminderRecoveryWorker.enqueueIfPending(graph.appContextValue, graph.helper)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The transaction already queued the durable reminder work; cold start can retry.
+        }
+    }
+}

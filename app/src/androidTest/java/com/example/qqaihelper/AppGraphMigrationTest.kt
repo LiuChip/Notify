@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.example.qqaihelper.agent.ChangeTransactionStore
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.Clock
 import com.example.qqaihelper.data.MaintenanceScheduler
@@ -32,6 +33,26 @@ import org.junit.runner.RunWith
 class AppGraphMigrationTest {
 
     private lateinit var context: Context
+
+    @Test
+    fun coldStartRollsBackPriorProcessProposalsButKeepsLiveOnes() = runBlocking {
+        val graph = AppGraph(context, fixedClock())
+        try {
+            val firstStore = ChangeTransactionStore(graph.helper)
+            val interrupted = firstStore.begin()
+            val live = firstStore.begin()
+            // Simulate an owner process dying without invoking cleanup in this test process.
+            graph.helper.writableDatabase.execSQL(
+                "UPDATE change_transaction SET lifecycle_id=? WHERE id=?",
+                arrayOf("test-prior-process", interrupted)
+            )
+            graph.ensureColdStart()
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, firstStore.status(interrupted))
+            assertEquals(ChangeTransactionStore.Status.PROPOSED, firstStore.status(live))
+        } finally {
+            graph.close()
+        }
+    }
 
     @Before
     fun setUp() {

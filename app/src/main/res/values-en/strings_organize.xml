@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="schedule_organize">Organize schedule</string>
+    <string name="organize_title">Organize schedule</string>
+    <string name="organize_prompt_hint">For example, group items for the same trip</string>
+    <string name="organize_undo">Undo last organization</string>
+    <string name="organize_propose">Generate suggestions</string>
+    <string name="organize_propose_another">Generate again</string>
+    <string name="organize_confirm">Apply changes</string>
+    <string name="organize_empty">No suggested changes to apply.</string>
+    <string name="organize_no_progress">No progress was made. Your schedule was not changed.</string>
+    <string name="organize_timeout">Organization timed out. Your schedule was not changed.</string>
+    <string name="organize_failed">Could not organize the schedule.</string>
+    <string name="organize_applied">Changes applied.</string>
+    <string name="organize_undone">Changes undone.</string>
+    <string name="organize_stale">Your schedule has changed. These changes can no longer be used.</string>
+    <string name="organize_enter_prompt">Describe how to organize your schedule.</string>
+    <string name="organize_progress">Organizing %1$d active items · Round %2$d</string>
+    <string name="organize_review_prompt">Review these changes before applying them.</string>
+    <string name="organize_working">Working…</string>
+</resources>

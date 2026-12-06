@@ -2,12 +2,16 @@ package com.example.qqaihelper.data
 
 import android.content.Context
 import com.example.qqaihelper.AppLogger
+import com.example.qqaihelper.agent.ChangeTransactionStore
 import com.example.qqaihelper.ai.AnalysisCoordinator
 import com.example.qqaihelper.ai.DecisionApplier
 import com.example.qqaihelper.ai.DeferredLlmClient
 import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.reminder.ReminderRecoveryWorker
 import com.example.qqaihelper.reminder.ReminderScheduler
+import com.example.qqaihelper.ui.OrganizeController
+import com.example.qqaihelper.ui.OrganizeUndoVault
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +49,13 @@ class AppGraph(
     val events: EventRepository = EventRepository(helper)
     private val profiles: ProfileRepository = ProfileRepository(helper)
     private val drafts: DraftRepository = DraftRepository(helper)
+    internal val changeTransactions = ChangeTransactionStore(helper)
+    internal val organizer by lazy {
+        OrganizeController(
+            this, DeferredLlmClient { OpenAiCompatibleClient.from(appContext) },
+            OrganizeUndoVault(File(appContext.noBackupFilesDir, "organizer-undo"))
+        )
+    }
 
     /** 延迟到第一次分析才读取 AI 配置，冷启动和无配置测试不触网。 */
     val analysisCoordinator: AnalysisCoordinator by lazy {
@@ -81,7 +92,9 @@ class AppGraph(
                 return@withLock LegacyMemoMigrator.MigrationResult(0, emptyList())
             }
             val migration = withContext(Dispatchers.IO) {
-                LegacyMemoMigrator(appContext, helper, clock).migrateIfNeeded()
+                LegacyMemoMigrator(appContext, helper, clock).migrateIfNeeded().also {
+                    changeTransactions.recoverInterruptedProposals()
+                }
             }
             if (migration.count > 0) {
                 AppLogger.d("冷启动迁移旧备忘 ${migration.count} 条")

@@ -179,6 +179,32 @@ class ScheduleDbHelperTest {
     }
 
     @Test
+    fun version2UpgradePreservesTransactionsAndAddsOrganizerMetadata() {
+        val name = "upgrade-v2-test.db"
+        context.deleteDatabase(name)
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { previous ->
+                helper.createSchema(previous, 2)
+                previous.execSQL("INSERT INTO change_transaction(id,status,created_at) VALUES ('v2-tx','applied','2027-01-15T06:08:00.000Z')")
+                previous.version = 2
+            }
+            ScheduleDbHelper(context, name).use { current ->
+                val upgraded = current.writableDatabase
+                assertEquals(ScheduleDbHelper.DATABASE_VERSION, upgraded.version)
+                upgraded.rawQuery("SELECT status,kind,undo_token_hash,lifecycle_id FROM change_transaction WHERE id='v2-tx'", null).use { row ->
+                    assertTrue(row.moveToFirst())
+                    assertEquals("applied", row.getString(0))
+                    assertEquals("legacy", row.getString(1))
+                    assertTrue(row.isNull(2))
+                    assertTrue(row.isNull(3))
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun version1UpgradeAddsUndoIndexWithoutDeletingRows() {
         val previous = context.openOrCreateDatabase("upgrade-test.db", 0, null)
         previous.execSQL("CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id TEXT)")
@@ -189,13 +215,13 @@ class ScheduleDbHelperTest {
         previous.execSQL("INSERT INTO audit_log(transaction_id) VALUES ('keep-me')")
         previous.version = 1
         previous.close()
-        val upgraded = object : SQLiteOpenHelper(context, "upgrade-test.db", null, 2) {
+        val upgraded = object : SQLiteOpenHelper(context, "upgrade-test.db", null, ScheduleDbHelper.DATABASE_VERSION) {
             private val delegate = ScheduleDbHelper(context)
             override fun onCreate(db: SQLiteDatabase) = Unit
             override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
                 delegate.onUpgrade(db, oldVersion, newVersion)
         }.writableDatabase
-        assertEquals(2, upgraded.version)
+        assertEquals(ScheduleDbHelper.DATABASE_VERSION, upgraded.version)
         assertEquals(1L, DatabaseUtils.longForQuery(upgraded, "SELECT COUNT(*) FROM audit_log WHERE transaction_id='keep-me'", null))
         val names = upgraded.rawQuery("SELECT name FROM sqlite_master WHERE type='index'", null).use {
             buildList { while (it.moveToNext()) add(it.getString(0)) }

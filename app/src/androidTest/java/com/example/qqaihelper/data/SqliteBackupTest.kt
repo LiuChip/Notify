@@ -89,6 +89,31 @@ class SqliteBackupTest {
     }
 
     @Test
+    fun restoresVersionTwoBackupWithLegacyTransactionDefaults() {
+        val file = java.io.File.createTempFile("backup-v2-", ".db", context.cacheDir)
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
+                helper.createSchema(old, 2)
+                old.version = 2
+                old.execSQL("INSERT INTO event(id,title,created_at) VALUES(42,'Version two event','2027-01-01T00:00:00Z')")
+                old.execSQL("INSERT INTO change_transaction(id,status,created_at) VALUES('legacy-tx','applied','2027-01-01T00:00:00Z')")
+            }
+            val backup = SqliteBackup(context, helper)
+            val bytes = file.readBytes()
+            val prefs = "{}".toByteArray()
+            expectFailure {
+                backup.restore(ByteArrayInputStream(zipOf("manifest.json" to manifest(), "schedule.db" to bytes, "prefs.json" to prefs)))
+            }
+            backup.restore(ByteArrayInputStream(zipOf("manifest.json" to manifest(2), "schedule.db" to bytes, "prefs.json" to prefs)))
+            assertEquals("Version two event", DatabaseUtils.stringForQuery(db, "SELECT title FROM event WHERE id=42", null))
+            assertEquals("legacy", DatabaseUtils.stringForQuery(db, "SELECT kind FROM change_transaction WHERE id='legacy-tx'", null))
+            assertEquals(1L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM change_transaction WHERE id='legacy-tx' AND undo_token_hash IS NULL AND lifecycle_id IS NULL", null))
+        } finally {
+            SQLiteDatabase.deleteDatabase(file)
+        }
+    }
+
+    @Test
     fun restoresRepeatedlyWithoutDuplicatingRowsOrChangingIds() {
         val eventId = insertEvent("One")
         insertItem(eventId, "One item")
@@ -272,10 +297,10 @@ class SqliteBackupTest {
         put("created_at", "2027-01-01T00:00:00Z")
     })
 
-    private fun manifest(): ByteArray = JSONObject()
+    private fun manifest(databaseVersion: Int = ScheduleDbHelper.DATABASE_VERSION): ByteArray = JSONObject()
         .put("format", "messageaihelper-sqlite-backup")
         .put("formatVersion", 1)
-        .put("databaseVersion", ScheduleDbHelper.DATABASE_VERSION)
+        .put("databaseVersion", databaseVersion)
         .toString().toByteArray()
 
     private fun zipOf(vararg entries: Pair<String, ByteArray>): ByteArray = ByteArrayOutputStream().also { bytes ->

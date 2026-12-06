@@ -57,6 +57,11 @@ class ScheduleFragment : Fragment() {
         view.findViewById<MaterialButton>(R.id.scheduleCreateEvent).setOnClickListener {
             startActivity(EventEditActivity.newIntent(requireContext()))
         }
+        view.findViewById<MaterialButton>(R.id.scheduleOrganize).apply {
+            isEnabled = true
+            setText(R.string.schedule_organize)
+            setOnClickListener { OrganizeDialogFragment.show(childFragmentManager) }
+        }
         val resultsAdapter = ScheduleItemAdapter(viewModel::setDone, openItem)
         val list = view.findViewById<RecyclerView>(R.id.scheduleList).apply {
             layoutManager = LinearLayoutManager(requireContext())

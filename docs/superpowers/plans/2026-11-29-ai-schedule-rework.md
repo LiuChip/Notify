@@ -224,7 +224,7 @@
 
 **Files:** Create `P/agent/AgentContracts.kt`、`P/agent/ToolCatalog.kt`、`P/agent/AgentPermission.kt`、`P/agent/RunStateStore.kt`、`U/agent/ToolCatalogTest.kt`、`U/agent/RunStateStoreTest.kt`。
 
-- [ ] **RED：** 工具目录测试注册 DESIGN.md:1489-1511 的 14 个名字（不含 link_items），断言只输出 name/args/一句话描述，不泄漏源码；权限测试 PROPOSE 下 create_event 可写 staging、commit/rollback 拒绝，APPLY 才允许 commit；运行状态测试 IDLE/PROPOSING/PREVIEW/APPLYING/ROLLED_BACK/FAILED 合法迁移。
+- [ ] **RED：** 工具目录测试注册 DESIGN.md:1489-1511 的 15 个名字（7 个事件工具、4 个条目工具、3 个事务工具、1 个有效集查询；不含 link_items），断言只输出 name/args/一句话描述，不泄漏源码；权限测试 PROPOSE 下 create_event 仅可写 staging，模型不得提交或回滚正式数据，只有可信用户操作才可授权 APPLY/ROLLBACK；运行状态测试 IDLE/PROPOSING/PREVIEW/APPLYING/APPLIED/ROLLED_BACK/FAILED 合法迁移和过期回调隔离。
 - [ ] **GREEN：** 实现附属 AgentTool/AgentPermission/RunPhase/RunProgress，`ToolCatalog.require(name)`、`namesForPrompt()`、`dispatch`；`RunStateStore` 用 StateFlow 和单调 runId，取消只影响当前 run，UI 只订阅状态不自行改库。
 - [ ] **VERIFY：** 跑两个测试；构造未知 tool、重复 runId、跨阶段调用均失败。
 - [ ] **REVIEW：** 若此时取得 Eta，逐类对照 AgentLoop/目录/权限/状态并记录具体路径；否则记录“Eta 源不可见，仅按四边界验证”，不声称逐行移植。
@@ -235,7 +235,7 @@
 **Files:** Create `P/agent/ChangeTransactionStore.kt`、`I/agent/ChangeTransactionStoreTest.kt`。
 
 - [ ] **RED：** 测试 begin 得到 transaction_id；create/attach/merge/delete 各写 forward/inverse operation；preview diff 对正式 DB 不可见；cancel/timeout rollback 后原始行逐字段相同；commit 一次后 UI 可见；重复 commit/rollback 幂等拒绝。
-- [ ] **GREEN：** 实现 `ChangeTransactionStore.begin():String`、`record(transactionId:String,operation:ChangeOperation)`、`preview(tid):List<Change>`、`commit(tid)`、`rollback(tid)`。用独立 staging 表/连接快照与串行写锁，不在长 LLM 调用中持有 Android SQLite 写事务；operation 保存参数化 SQL/args，不拼接任意模型 SQL。
+- [ ] **GREEN：** 实现 `ChangeTransactionStore.begin():String`、`record(transactionId:String,operation:ChangeOperation)`、`preview(tid):List<Change>`、`commit(tid)`、`rollback(tid)`。持久化类型化 staging 操作及前后行快照。模型调用期间不持有 SQLite 写事务。应用和回滚分别在短事务中验证并发变化，再执行固定的参数化写入。应用需要绑定当前提案的可信用户确认。
 - [ ] **VERIFY：** 中断进程后恢复只有 PROPOSE 的 tid 为 rolled_back；100 次 attach 后 rollback 校验行数和内容。
 - [ ] **REVIEW：** 对照 DESIGN.md:669-726、1525-1541；检查 UI 快照隔离、锁释放、逆操作顺序和数据库升级。
 - [ ] **COMMIT：** 提交 `feat: stage reversible agent schedule changes`。
@@ -348,14 +348,14 @@
 
 ## 批 5：Termux、工具目录、docx 与体检（任务 32–37）
 
-### 任务 32：可复现的自定义 Termux bootstrap 构建与校验
+### 任务 32：可复现的 Termux Python 原生载荷与数据资产
 
-**Files:** Create `tools/termux/build_bootstrap.sh`、`tools/termux/verify_bootstrap.sh`、`tools/termux/BUILD.md`、`app/src/main/assets/termux/bootstrap-<abi>.zip.sha256`、`tools/termux/licenses/`；Modify `app/build.gradle.kts` 只打包 ABI 对应资产。
+**Files:** Create `tools/termux/build_bootstrap.sh`、`tools/termux/verify_bootstrap.sh`、`tools/termux/BUILD.md`、`app/src/main/assets/termux/bootstrap-arm64-v8a.zip.sha256`、`tools/termux/licenses/`；Modify `app/build.gradle.kts` 配置 ARM64 APK 原生载荷及配套数据资产。
 
-- [ ] **RED：** `tools/termux/verify_bootstrap.sh`（本任务同时创建）先因资产缺失失败；校验每 ABI zip SHA-256、含 bin/python、路径前缀适配 `com.example.qqaihelper`、无 Root 脚本、许可证存在。构建文档必须固定 termux-packages commit、NDK/SDK/Python 版本和可复现命令。
-- [ ] **GREEN：** `build_bootstrap.sh <arm64-v8a|x86_64>` 调 termux-packages `build-bootstraps.sh` 的自定义包名流程，产物进对应 assets；不在计划编写阶段实际下载/打包。`BUILD.md` 记录约 50MB 实际安装占用以真机测量为准，不能把估算写成测试值。
-- [ ] **VERIFY：** 在有构建依赖的环境运行脚本和 sha256 检查；CI/无网环境缺资产必须明确失败而非下载不明二进制。
-- [ ] **REVIEW：** 检查 GPL/第三方许可、供应链 hash、ABI 拆分、W^X：执行解释器而不是 exec .py。
+- [ ] **RED：** 验证器缺失载荷时失败。校验配套数据 ZIP 和原生载荷的 SHA-256、ELF ABI 及段对齐、许可证和来源清单。锁定 termux-packages commit、容器镜像摘要、NDK/SDK、Python 版本及本地补丁。
+- [ ] **GREEN：** 以固定版本的 Termux 构建配方产出 ARM64 解释器、原生依赖及标准库数据。解释器和原生依赖由 APK 安装，`filesDir/termux` 只安装标准库数据、脚本和纯 Python 依赖。保留 `targetSdk`，符合 DESIGN.md:2189–2208。
+- [ ] **VERIFY：** 对比两次干净构建的产物散列。验证 APK 中的原生载荷及数据 ZIP，记录 APK 增量、已安装体积和首次安装耗时。完整运行时构建缺资产时给出明确错误。
+- [ ] **REVIEW：** 检查 GPL/第三方许可、散列、ARM64 打包、Android 10+ 执行限制及 16 KiB 页支持。
 - [ ] **COMMIT：** 提交 `build: add reproducible termux bootstrap packaging`。
 
 ### 任务 33：BootstrapInstaller 与有界 Python 进程
@@ -363,8 +363,8 @@
 **Files:** Create `P/python/BootstrapInstaller.kt`、`P/python/PythonProcessRunner.kt`、`P/agent/TermuxPythonRunner.kt`（替换 unavailable）、`I/python/BootstrapInstallerTest.kt`、`I/python/PythonProcessRunnerTest.kt`。
 
 - [ ] **RED：** 安装测试首次解压、hash 不符不解压、进程中断清临时目录、重开幂等；runner 测试 argv 中文/空格、单并发、64KiB 输出上限、90 秒超时 kill 进程树、后台优先级、结束不常驻。
-- [ ] **GREEN：** BootstrapInstaller 安装到 `filesDir/termux` 临时目录后原子 rename，只给应用自身权限；PythonProcessRunner 用 ProcessBuilder(argv) 启动 `$PREFIX/bin/python script args`，设 PREFIX/LD_LIBRARY_PATH，无 shell；TermuxPythonRunner 实现批 3 PythonRunner。
-- [ ] **VERIFY：** 真机 arm64 运行 `python -c 'import sys;print(sys.version)'` 和脚本 hello，记录耗时/RSS；杀进程后文件不损坏。
+- [ ] **GREEN：** BootstrapInstaller 将数据安装到 `filesDir/termux`，使用临时目录和原子重命名。先验证通过 `applicationInfo.nativeLibraryDir` 中由 APK 安装的 ARM64 PIE 启动解释器，使用固定 argv。若该打包方式无法通过验证，改用独立应用进程中的 JNI 解释器，保留取消与硬超时语义。TermuxPythonRunner 实现批 3 PythonRunner。
+- [ ] **VERIFY：** 在保持现有 targetSdk 的 ARM64 API 35+ 模拟器上验证固定 argv、私有脚本读取与原生库加载路径，断网测试纯 Python 依赖安装。另在 ARM64 真机复验，记录耗时、RSS、安装体积和中断恢复结果。
 - [ ] **REVIEW：** 检查 W^X、路径注入、zip-slip、stdout 限额、并发锁和超时；不启动 Termux App 或 GUI。
 - [ ] **COMMIT：** 提交 `feat: run bounded python tools from private termux runtime`。
 
@@ -373,8 +373,8 @@
 **Files:** Create `P/python/PackageInstaller.kt`、`P/tools/ToolRepository.kt`、`P/tools/ToolCatalogProvider.kt`、`I/python/PackageInstallerTest.kt`、`I/tools/ToolRepositoryTest.kt`。
 
 - [ ] **RED：** 包安装测试只有用户点击才运行固定 allowlist 的 11 库，版本锁定/hash、失败可重试、任意 pip 字符串拒绝；ToolRepository 测试 builtin/pending/normal/stale、扩展名+描述 prompt 视图、LRU、成功失败计数、源码路径在私有 tools 目录。
-- [ ] **GREEN：** PackageInstaller 使用 argv `python -m pip install --no-deps <wheel>` 或 bootstrap pkg 的固定包清单，预置 wheel 随资产并校验；ToolRepository 实现附属 tool 表 CRUD，`catalogDescriptions()` 只给扩展名+一句话；状态转换 pending→normal→stale，不物理删 stale。
-- [ ] **VERIFY：** 真机安装 DESIGN.md:1960-1975 列出的 Pillow/lxml/chardet/python-pptx/pypdf/python-docx/openpyxl/python-dateutil/xlrd/pdfplumber/certifi，逐个 import，实测总占用写证据。
+- [ ] **GREEN：** 仅由用户显式触发安装。原生库及其传递原生依赖随 APK 打包，不从可写目录加载。纯 Python 依赖使用本地锁定版本和 SHA-256 的完整 wheel 集离线安装，不访问索引、不从源码构建、不接受任意 pip/pkg 参数。ToolRepository 实现附属 tool 表 CRUD，`catalogDescriptions()` 只给扩展名+一句话；状态转换 pending→normal→stale，不物理删 stale。
+- [ ] **VERIFY：** 在干净的 ARM64 安装环境断网测试：纯 Python 包在操作前不可导入，操作后可导入；拒绝散列错误、不兼容 ABI 和缺失依赖。逐一验证 DESIGN.md:1960-1975 的 11 个库及传递依赖，用真实 DOCX 和图片样本验证 lxml/Pillow 工作，并确认原生映射来自 APK 安装路径。记录实际占用。需要在运行时添加任意原生依赖的能力不算通过，单独保留为设计差异。
 - [ ] **REVIEW：** 对照 DESIGN.md:1958-1992、2189-2257；检查包管理不开放任意 shell、依赖许可证和存储不足。
 - [ ] **COMMIT：** 提交 `feat: install document libraries and persist tool catalog`。
 

@@ -1,0 +1,108 @@
+package com.example.qqaihelper.agent
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.example.qqaihelper.ai.LlmClient
+import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.ui.OrganizeController
+import com.example.qqaihelper.ui.OrganizeUndoVault
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class OrganizeProductionIntegrationTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val vaultDir = File(context.noBackupFilesDir, "organizer-test-${UUID.randomUUID()}")
+    private val vault get() = OrganizeUndoVault(vaultDir)
+
+    @Before fun setup() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        // Prevent local legacy imports in the disposable instrumentation database.
+        ScheduleDbHelper(context).use { it.writableDatabase }
+    }
+
+    @After fun cleanup() {
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        vaultDir.deleteRecursively()
+    }
+
+    @Test fun previewLeavesScheduleUnchangedAndCancelRollsBack() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val flow = organizer(graph)
+            val review = flow.propose("Create a review event")
+            assertTrue(review.changes.single().description.contains("Quarterly review"))
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(review))
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, graph.changeTransactions.status(review.id))
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertNull(flow.latestUndo())
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test fun cancellingPreviewAllowsAnotherProposalInSameController() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val flow = organizer(graph, runs = 2)
+            val first = flow.propose("Create a review event")
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(first))
+            val second = flow.propose("Create another review event")
+            assertTrue(first.id != second.id)
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(second))
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test fun confirmedDiffIsUndoableFromANewGraph() = runBlocking {
+        val first = AppGraph(context)
+        val id = try {
+            val flow = organizer(first)
+            val review = flow.propose("Create a review event")
+            assertTrue(first.events.listWithSummary().isEmpty())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
+            assertEquals("Quarterly review", first.events.listWithSummary().single().title)
+            val token = vault.load(review.id) ?: error("Expected a recoverable credential")
+            assertFalse(vaultDir.listFiles().orEmpty().any { it.readBytes().toString(Charsets.ISO_8859_1).contains(token) })
+            review.id
+        } finally {
+            first.close()
+        }
+        val second = AppGraph(context)
+        try {
+            val flow = organizer(second)
+            assertEquals(id, flow.latestUndo())
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(id).status)
+            assertTrue(second.events.listWithSummary().isEmpty())
+            assertNull(flow.latestUndo())
+        } finally {
+            second.close()
+        }
+    }
+
+    private fun organizer(graph: AppGraph, runs: Int = 1): OrganizeController =
+        OrganizeController(graph, object : LlmClient {
+            private val replies = ArrayDeque(List(runs) {
+                listOf(
+                    """{"tool":"create_event","args":{"title":"Quarterly review"}}""",
+                    """{"final":"preview-ready"}"""
+                )
+            }.flatten())
+            override suspend fun complete(system: String, user: String, timeoutMs: Long) = replies.removeFirst()
+        }, vault)
+}

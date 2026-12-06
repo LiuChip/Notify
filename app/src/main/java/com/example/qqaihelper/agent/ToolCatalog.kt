@@ -21,6 +21,15 @@ class ToolCatalog(tools: Collection<AgentTool>, private val permission: AgentPer
         ToolDescription(item.name, item.arguments, item.description)
     }
 
+    fun modelToolsForPrompt(): List<ToolDescription> = namesForPrompt().filter { tool ->
+        try {
+            permission.require(tool.name, RunPhase.PROPOSE)
+            true
+        } catch (_: AgentPermissionDenied) {
+            false
+        }
+    }
+
     /** Model route has no phase or transaction-id parameter and is always PROPOSE. */
     suspend fun dispatch(name: String, args: JSONObject): JSONObject = dispatchInternal(name, args, RunPhase.PROPOSE)
 

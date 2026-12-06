@@ -1,0 +1,302 @@
+package com.example.qqaihelper.agent
+
+import android.content.ContentValues
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.qqaihelper.data.ScheduleDbHelper
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ChangeTransactionStoreTest {
+    private lateinit var context: Context
+    private lateinit var helper: ScheduleDbHelper
+    private lateinit var store: ChangeTransactionStore
+
+    @Before fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        context.deleteDatabase("transaction-test.db")
+        helper = ScheduleDbHelper(context, "transaction-test.db")
+        store = ChangeTransactionStore(helper)
+    }
+
+    @After fun tearDown() { helper.close(); context.deleteDatabase("transaction-test.db") }
+
+    private fun applyAndCapture(tid: String, authorization: ChangeTransactionStore.ApplyAuthorization): ChangeTransactionStore.UndoAuthorization {
+        assertEquals(ChangeTransactionStore.Status.APPLIED, store.apply(tid, authorization).status)
+        return store.consumeUndoAuthorization()!!
+    }
+    private fun rollback(tid: String, token: ChangeTransactionStore.UndoAuthorization) = store.rollbackApplied(token)
+
+    private fun confirmed(tid: String): ChangeTransactionStore.ApplyAuthorization {
+        val preview = store.preview(tid)
+        return store.confirmPreview(tid, preview.snapshot)
+    }
+
+    @Test fun proposalIsInvisibleUntilConfirmedAndRollbackRestoresRows() {
+        val db = helper.writableDatabase
+        val before = db.rawQuery("SELECT COUNT(*) FROM event", null).use { it.moveToFirst(); it.getInt(0) }
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.CreateEvent("Candidate", createdAt = "2026-01-01T00:00:00.000Z"))
+        assertEquals(before, db.rawQuery("SELECT COUNT(*) FROM event", null).use { it.moveToFirst(); it.getInt(0) })
+        assertEquals(1, store.preview(tid).changes.size)
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, store.rollback(tid))
+        assertEquals(before, db.rawQuery("SELECT COUNT(*) FROM event", null).use { it.moveToFirst(); it.getInt(0) })
+    }
+
+    @Test fun confirmedApplyIsAtomicAndRollbackIsOptimistic() {
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.CreateEvent("Applied", createdAt = "2026-01-01T00:00:00.000Z"))
+        val authorization = confirmed(tid)
+        val undoToken = applyAndCapture(tid, authorization)
+        val id = helper.readableDatabase.rawQuery("SELECT id FROM event WHERE title=?", arrayOf("Applied")).use { it.moveToFirst(); it.getLong(0) }
+        helper.writableDatabase.execSQL("UPDATE event SET title='Manual edit' WHERE id=?", arrayOf(id))
+        assertEquals(ChangeTransactionStore.Status.STALE, rollback(tid, undoToken).status)
+        assertEquals("Manual edit", helper.readableDatabase.rawQuery("SELECT title FROM event WHERE id=?", arrayOf(id.toString())).use { it.moveToFirst(); it.getString(0) })
+    }
+
+    @Test fun stagingAfterConfirmationInvalidatesOldAuthorization() {
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.CreateEvent("First", createdAt = "2026-01-01T00:00:00.000Z"))
+        val authorization = confirmed(tid)
+        store.record(tid, ChangeOperation.CreateEvent("Second", createdAt = "2026-01-01T00:00:00.000Z"))
+        try {
+            store.apply(tid, authorization)
+            fail("Expected stale preview authorization to be refused")
+        } catch (_: IllegalArgumentException) { }
+        assertEquals(0, helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM event", null).use { it.moveToFirst(); it.getInt(0) })
+    }
+
+    @Test fun cancellingOneHundredStagedMovesPreservesAllScheduleRows() {
+        val db = helper.writableDatabase
+        val eventId = db.compileStatement("INSERT INTO event(title,created_at) VALUES('Destination','2026-01-01T00:00:00.000Z')").use { it.executeInsert() }
+        val ids = db.compileStatement("INSERT INTO item(title,type,due,created_at) VALUES(?,'memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')").use { insert ->
+            List(100) { index ->
+                insert.bindString(1, "Item $index")
+                insert.executeInsert()
+            }
+        }
+        fun rows(table: String) = db.rawQuery("SELECT * FROM $table ORDER BY id", null).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(List(cursor.columnCount) { cursor.getString(it) }) }
+        }
+        val eventsBefore = rows("event")
+        val itemsBefore = rows("item")
+        val tid = store.begin()
+        ids.forEach { store.record(tid, ChangeOperation.Attach(it, EventRef(eventId.toString()))) }
+        assertEquals(100, store.preview(tid).changes.size)
+        assertEquals(itemsBefore, rows("item"))
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, store.rollback(tid))
+        assertEquals(eventsBefore, rows("event"))
+        assertEquals(itemsBefore, rows("item"))
+    }
+
+    @Test fun previewDisplaysDestinationAndNewEventTitle() {
+        val db = helper.writableDatabase
+        val eventId = db.compileStatement("INSERT INTO event(title,created_at) VALUES('Travel','2026-01-01T00:00:00.000Z')").executeInsert()
+        val itemId = db.compileStatement("INSERT INTO item(title,type,due,created_at) VALUES('Ticket','memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')").executeInsert()
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.Attach(itemId, EventRef(eventId.toString())))
+        store.record(tid, ChangeOperation.RenameEvent(eventId, "Summer trip"))
+        val changes = store.preview(tid).changes
+        assertTrue(changes[0].description.contains("Ticket"))
+        assertTrue(changes[0].description.contains("Travel"))
+        assertTrue(changes[1].description.contains("Travel"))
+        assertTrue(changes[1].description.contains("Summer trip"))
+    }
+
+    @Test fun typedItemOperationsCanUseStagedEventIds() {
+        val tid = store.begin()
+        val event = store.record(tid, ChangeOperation.CreateEvent("E", createdAt = "2026-01-01T00:00:00.000Z"))
+        store.record(tid, ChangeOperation.CreateItem(title = "I", eventRef = event, due = "2027-01-01T00:00:00.000Z", createdAt = "2026-01-01T00:00:00.000Z"))
+        val preview = store.preview(tid)
+        assertEquals(2, preview.changes.size)
+        assertFalse(preview.changes.any { it.description.contains("SQL", ignoreCase = true) })
+    }
+
+    @Test fun appliedAttachCanBeRolledBackAndRejectsConcurrentEdit() {
+        val db = helper.writableDatabase
+        val eventId = db.compileStatement("INSERT INTO event(title,status,created_at) VALUES('E','active','2026-01-01T00:00:00.000Z')").executeInsert()
+        val itemId = db.compileStatement("INSERT INTO item(title,type,due,created_at) VALUES('I','memo','2027-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')").executeInsert()
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.Attach(itemId, EventRef(eventId.toString())))
+        val undoToken = applyAndCapture(tid, confirmed(tid))
+        db.execSQL("UPDATE item SET title='Manual' WHERE id=?", arrayOf(itemId))
+        assertEquals(ChangeTransactionStore.Status.STALE, rollback(tid, undoToken).status)
+        assertEquals("Manual", db.rawQuery("SELECT title FROM item WHERE id=?", arrayOf(itemId.toString())).use { it.moveToFirst(); it.getString(0) })
+    }
+
+    @Test fun appliedCreateCanBeRolledBackAndIsIdempotent() {
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.CreateEvent("Undo", createdAt = "2026-01-01T00:00:00.000Z"))
+        val authorization = confirmed(tid)
+        assertEquals(ChangeTransactionStore.Status.APPLIED, store.apply(tid, authorization).status)
+        val undo = store.consumeUndoAuthorization()!!
+        val resumed = ChangeTransactionStore(helper).resumeUndoAuthorization(undo.transactionId,undo.token)!!
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, store.rollbackApplied(resumed).status)
+        assertEquals(ChangeTransactionStore.Status.STALE, store.rollbackApplied(resumed).status)
+        assertEquals(0, helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM event WHERE title='Undo'", null).use { it.moveToFirst(); it.getInt(0) })
+    }
+
+    @Test fun attachToStagedEventCanBeReversed() {
+        val db = helper.writableDatabase
+        val itemId = db.compileStatement("INSERT INTO item(title,type,due,created_at) VALUES('I','memo','2027-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')").executeInsert()
+        val tid = store.begin()
+        val staged = store.record(tid, ChangeOperation.CreateEvent("Staged", createdAt = "2026-01-01T00:00:00.000Z"))!!
+        store.record(tid, ChangeOperation.Attach(itemId, staged))
+        val undoToken = applyAndCapture(tid, confirmed(tid))
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, rollback(tid, undoToken).status)
+        assertNull(db.rawQuery("SELECT event_id FROM item WHERE id=?", arrayOf(itemId.toString())).use { it.moveToFirst(); if (it.isNull(0)) null else it.getLong(0) })
+    }
+
+    @Test fun undoRestoresEventStatusAndNullCategoryAfterLastChildDelete() {
+        val db=helper.writableDatabase
+        val eventId=db.insertOrThrow("event",null,ContentValues().apply { put("title","Trip"); putNull("category"); put("status","active"); put("created_at","2026-01-01T00:00:00.000Z") })
+        val itemId=db.insertOrThrow("item",null,ContentValues().apply { put("event_id",eventId); put("type","task"); put("title","Pack"); put("due","2027-01-01T00:00:00.000Z"); put("created_at","2026-01-01T00:00:00.000Z") })
+        val tid=store.begin()
+        store.record(tid,ChangeOperation.SoftDelete(itemId,"2026-01-02T00:00:00.000Z"))
+        val token=confirmed(tid)
+        assertEquals(ChangeTransactionStore.Status.APPLIED,store.apply(tid,token).status)
+        assertEquals("archived",db.rawQuery("SELECT status FROM event WHERE id=?",arrayOf(eventId.toString())).use{it.moveToFirst();it.getString(0)})
+        val undoToken = store.consumeUndoAuthorization()!!
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK,store.rollbackApplied(undoToken).status)
+        db.rawQuery("SELECT status,category FROM event WHERE id=?",arrayOf(eventId.toString())).use { assertTrue(it.moveToFirst()); assertEquals("active",it.getString(0)); assertTrue(it.isNull(1)) }
+        assertTrue(db.rawQuery("SELECT deleted_at FROM item WHERE id=?",arrayOf(itemId.toString())).use{it.moveToFirst();it.isNull(0)})
+    }
+
+    @Test fun eventSnapshotDetectsConcurrentArchiveMetadataEdits() {
+        val db = helper.writableDatabase
+        val eventId = db.compileStatement("INSERT INTO event(title,status,created_at) VALUES('E','active','2026-01-01T00:00:00.000Z')").executeInsert()
+        val itemId = db.compileStatement("INSERT INTO item(title,type,due,created_at,event_id) VALUES('I','memo','2027-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z',?)").apply { bindLong(1,eventId) }.executeInsert()
+        val tid=store.begin(); store.record(tid,ChangeOperation.Attach(itemId,null))
+        val undoToken = applyAndCapture(tid,confirmed(tid))
+        db.execSQL("UPDATE event SET status='archived' WHERE id=?",arrayOf(eventId))
+        assertEquals(ChangeTransactionStore.Status.STALE,rollback(tid,undoToken).status)
+        assertEquals("archived",db.rawQuery("SELECT status FROM event WHERE id=?",arrayOf(eventId.toString())).use{it.moveToFirst();it.getString(0)})
+    }
+
+    @Test fun mergeAndDeleteHaveReversibleSnapshots() {
+        val db=helper.writableDatabase
+        val a=db.compileStatement("INSERT INTO item(title,type,due,created_at) VALUES('A','memo','2027-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')").executeInsert()
+        val b=db.compileStatement("INSERT INTO item(title,type,due,created_at) VALUES('B','memo','2027-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')").executeInsert()
+        val tid=store.begin(); store.record(tid,ChangeOperation.SoftDelete(a,"2026-02-01T00:00:00.000Z")); store.record(tid,ChangeOperation.MergeItem(listOf(b),"Combined","2027-01-02T00:00:00.000Z","2026-02-01T00:00:00.000Z"))
+        val undoToken=applyAndCapture(tid,confirmed(tid))
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK,rollback(tid,undoToken).status)
+        assertNull(db.rawQuery("SELECT deleted_at FROM item WHERE id=?",arrayOf(a.toString())).use{it.moveToFirst();if(it.isNull(0))null else it.getString(0)})
+        assertNull(db.rawQuery("SELECT merged_into FROM item WHERE id=?",arrayOf(b.toString())).use{it.moveToFirst();if(it.isNull(0))null else it.getLong(0)})
+    }
+
+    @Test fun composedOperationsOnOneItemRollbackToOriginalSnapshot() {
+        val db=helper.writableDatabase
+        val eventId=db.compileStatement("INSERT INTO event(title,status,created_at) VALUES('E','active','2026-01-01T00:00:00.000Z')").executeInsert()
+        val itemId=db.compileStatement("INSERT INTO item(title,type,due,created_at) VALUES('I','memo','2027-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')").executeInsert()
+        val tid=store.begin()
+        store.record(tid,ChangeOperation.Attach(itemId,EventRef(eventId.toString())))
+        store.record(tid,ChangeOperation.SoftDelete(itemId,"2026-02-01T00:00:00.000Z"))
+        val undoToken=applyAndCapture(tid,confirmed(tid))
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK,rollback(tid,undoToken).status)
+        val row=db.rawQuery("SELECT event_id,deleted_at FROM item WHERE id=?",arrayOf(itemId.toString())).use{it.moveToFirst(); it.getString(0)+":"+(if(it.isNull(1))"null" else it.getString(1))}
+        assertEquals("null:null",row)
+    }
+
+    @Test fun repeatedConfirmationInvalidatesEarlierAuthorization() {
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.CreateEvent("A", createdAt = "2026-01-01T00:00:00.000Z"))
+        val old = confirmed(tid)
+        val latest = confirmed(tid)
+        try { store.apply(tid, old); fail("older confirmation token must be rejected") } catch (_: IllegalArgumentException) { }
+        assertEquals(ChangeTransactionStore.Status.APPLIED, store.apply(tid, latest).status)
+        store.consumeUndoAuthorization()
+    }
+
+    @Test fun applyRejectsChangedOperationPayloadEvenWhenCountIsUnchanged() {
+        val tid=store.begin(); store.record(tid,ChangeOperation.CreateEvent("Previewed",createdAt="2026-01-01T00:00:00.000Z"))
+        val auth=confirmed(tid)
+        helper.writableDatabase.execSQL("UPDATE change_operation SET forward_args=? WHERE transaction_id=? AND seq=1",arrayOf("{\"kind\":\"CreateEvent\",\"title\":\"Tampered\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"category\":null}",tid))
+        try { store.apply(tid,auth); fail("expected changed exact preview to be rejected") } catch(_:IllegalArgumentException) { }
+        assertEquals(0,helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM event",null).use{it.moveToFirst();it.getInt(0)})
+    }
+
+    @Test fun confirmationRequiresDisplayedPreviewAndRejectsStaleUiAndChangedProposal() {
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.CreateEvent("A", createdAt = "2026-01-01T00:00:00.000Z"))
+        val firstPreview = store.preview(tid)
+        store.record(tid, ChangeOperation.CreateEvent("B", createdAt = "2026-01-01T00:00:00.000Z"))
+        try { store.confirmPreview(tid, firstPreview.snapshot); fail("stale UI cannot confirm changed proposal") } catch (_: IllegalStateException) { }
+        val secondPreview = store.preview(tid)
+        val authorization = store.confirmPreview(tid, secondPreview.snapshot)
+        assertEquals(ChangeTransactionStore.Status.APPLIED, store.apply(tid, authorization).status)
+        assertEquals(2, helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM event", null).use { it.moveToFirst(); it.getInt(0) })
+        store.consumeUndoAuthorization()
+    }
+
+    @Test fun applyRejectsRowsChangedSincePreview() {
+        val db=helper.writableDatabase
+        val itemId=db.compileStatement("INSERT INTO item(title,type,due,created_at) VALUES('before','memo','2027-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')").executeInsert()
+        val tid=store.begin(); store.record(tid,ChangeOperation.SoftDelete(itemId,"2026-02-01T00:00:00.000Z")); val auth=confirmed(tid)
+        db.execSQL("UPDATE item SET title='manual' WHERE id=?",arrayOf(itemId))
+        try { store.apply(tid,auth); fail("expected stale baseline to be rejected") } catch(_:IllegalStateException) { }
+        assertNull(db.rawQuery("SELECT deleted_at FROM item WHERE id=?",arrayOf(itemId.toString())).use{it.moveToFirst();if(it.isNull(0)) null else it.getString(0)})
+    }
+
+    @Test fun attachRejectsDestinationChangedAfterConfirmation() {
+        val db = helper.writableDatabase
+        val eventId = db.compileStatement("INSERT INTO event(title,created_at) VALUES('Destination','2026-01-01T00:00:00.000Z')").executeInsert()
+        val itemId = db.compileStatement("INSERT INTO item(title,type,due,created_at) VALUES('Item','memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')").executeInsert()
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.Attach(itemId, EventRef(eventId.toString())))
+        val auth = confirmed(tid)
+        db.execSQL("UPDATE event SET title='Renamed' WHERE id=?", arrayOf(eventId))
+        try {
+            store.apply(tid, auth)
+            fail("Expected the changed destination to invalidate confirmation")
+        } catch (_: IllegalStateException) { }
+        db.rawQuery("SELECT event_id FROM item WHERE id=?", arrayOf(itemId.toString())).use {
+            assertTrue(it.moveToFirst())
+            assertTrue(it.isNull(0))
+        }
+    }
+
+    @Test fun creatingAnotherStoreDoesNotRecoverLiveProposal() {
+        val tid=store.begin(); store.record(tid,ChangeOperation.CreateEvent("Live",createdAt="2026-01-01T00:00:00.000Z"))
+        val second=ChangeTransactionStore(helper)
+        assertEquals(ChangeTransactionStore.Status.PROPOSED,second.status(tid))
+    }
+
+    @Test fun unknownAppliedTransactionCannotBeRolledBack() {
+        val tid=store.begin(); store.record(tid,ChangeOperation.CreateEvent("Foreign",createdAt="2026-01-01T00:00:00.000Z")); val auth=confirmed(tid); store.apply(tid,auth)
+        store.consumeUndoAuthorization()
+        val other=ChangeTransactionStore(helper)
+        assertEquals(ChangeTransactionStore.Status.STALE,other.rollbackApplied(ChangeTransactionStore.UndoAuthorization(tid,"not-the-token")).status)
+        assertEquals("applied", helper.readableDatabase.rawQuery("SELECT status FROM change_transaction WHERE id=?", arrayOf(tid)).use { it.moveToFirst(); it.getString(0) })
+        assertEquals(1,helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM event WHERE title='Foreign'",null).use{it.moveToFirst();it.getInt(0)})
+    }
+
+    @Test fun anotherLiveStoreDoesNotRecoverProposalButNewLifecycleDoes() {
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.CreateEvent("Interrupted", createdAt = "2026-01-01T00:00:00.000Z"))
+        val liveStore = ChangeTransactionStore(helper)
+        liveStore.recoverInterruptedProposals()
+        assertEquals(ChangeTransactionStore.Status.PROPOSED, liveStore.status(tid))
+        store.close()
+        store = ChangeTransactionStore(helper)
+        store.recoverInterruptedProposals()
+        assertEquals(ChangeTransactionStore.Status.PROPOSED, store.status(tid))
+
+        val unmarked = store.begin()
+        helper.writableDatabase.execSQL("UPDATE change_transaction SET lifecycle_id=NULL WHERE id=?", arrayOf(unmarked))
+
+        // Simulate a row left behind by an earlier app process.
+        helper.writableDatabase.execSQL(
+            "UPDATE change_transaction SET lifecycle_id=? WHERE id=?",
+            arrayOf("previous-process", tid),
+        )
+        store.recoverInterruptedProposals()
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, store.status(tid))
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, store.status(unmarked))
+        liveStore.close()
+    }
+}

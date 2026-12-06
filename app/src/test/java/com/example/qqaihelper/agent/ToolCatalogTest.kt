@@ -4,7 +4,12 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ToolCatalogTest {
     @Test fun canonicalCatalogContainsFifteenNames() {
         assertEquals(15, ToolCatalog.CANONICAL_NAMES.size)
@@ -29,17 +34,42 @@ class ToolCatalogTest {
     }
 
     @Test fun modelDispatchCannotSelectTrustedPhaseOrTransaction() = runBlocking {
-        val target = StubTool("commit_transaction")
-        val catalog = ToolCatalog(listOf(target), DenyCommitPermission)
+        val commit = StubTool("commit_transaction")
+        val rollback = StubTool("rollback_transaction")
+        val create = StubTool("create_event")
+        val catalog = ToolCatalog(listOf(commit, rollback, create), DefaultAgentPermission())
+        val args = JSONObject("{}")
+        assertEquals(listOf("create_event"), catalog.modelToolsForPrompt().map { it.name })
+
+        for (tool in listOf(commit, rollback)) {
+            try {
+                catalog.dispatch(tool.name, args)
+                fail("model dispatch must deny ${tool.name}")
+            } catch (_: AgentPermissionDenied) { }
+            assertEquals(0, tool.calls)
+        }
+        catalog.dispatch(create.name, args)
+        assertEquals(1, create.calls)
+        catalog.dispatchTrusted(commit.name, args, RunPhase.APPLY)
+        catalog.dispatchTrusted(rollback.name, args, RunPhase.ROLLBACK)
+        assertEquals(1, commit.calls)
+        assertEquals(1, rollback.calls)
         try {
-            catalog.dispatch("commit_transaction", JSONObject("{}"))
-            fail("model dispatch must deny commit")
+            catalog.dispatchTrusted(commit.name, args, RunPhase.ROLLBACK)
+            fail("rollback phase must deny commit")
         } catch (_: AgentPermissionDenied) { }
-        assertEquals(0, target.calls)
-        try {
-            catalog.dispatch("unknown", JSONObject("{}"))
-            fail("unknown tools must fail")
-        } catch (_: NoSuchElementException) { }
+        assertEquals(1, commit.calls)
+    }
+
+    @Test fun rejectsUnknownAndDuplicateToolRegistrations() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ToolCatalog(listOf(StubTool("unknown")), DefaultAgentPermission())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ToolCatalog(List(2) { StubTool("list_events") }, DefaultAgentPermission())
+        }
+        val catalog = ToolCatalog(emptyList(), DefaultAgentPermission())
+        assertThrows(NoSuchElementException::class.java) { catalog.require("unknown") }
     }
 
     private class StubTool(override val name: String) : AgentTool {
@@ -51,10 +81,5 @@ class ToolCatalogTest {
 
     private object AllowNoneForPropose : AgentPermission {
         override fun require(tool: String, phase: RunPhase) = Unit
-    }
-    private object DenyCommitPermission : AgentPermission {
-        override fun require(tool: String, phase: RunPhase) {
-            if (tool == "commit_transaction" || phase != RunPhase.PROPOSE) throw AgentPermissionDenied(tool, phase)
-        }
     }
 }
