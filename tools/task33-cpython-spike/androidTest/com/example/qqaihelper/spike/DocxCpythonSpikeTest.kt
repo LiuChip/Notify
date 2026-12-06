@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.qqaihelper.agent.PythonResult
 import com.example.qqaihelper.agent.PythonRunner
 import com.example.qqaihelper.agent.TermuxPythonRunner
+import com.example.qqaihelper.tools.BuiltInDocxScript
 import com.example.qqaihelper.tools.DocxDocumentAdapter
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -40,10 +41,7 @@ class DocxCpythonSpikeTest {
                 assertTrue("Missing APK extension: $name", installed.isFile)
                 Files.createSymbolicLink(modules.resolve("$name.so").toPath(), installed.toPath())
             }
-            val script = workspace.resolve("docx_to_markdown.py")
-            instrumentation.context.assets.open(script.name).use { input ->
-                script.outputStream().use { input.copyTo(it) }
-            }
+            val script = BuiltInDocxScript(workspace.resolve("tools"), context.assets).install()
             val previews = workspace.resolve("previews")
             val runtime = TermuxPythonRunner(nativeDir.resolve("libtask33_python_spike.so"), home, stdlib, script)
             val runner = object : PythonRunner {
