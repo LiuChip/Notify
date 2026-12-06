@@ -14,6 +14,30 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DocxPreviewDialogTest {
+    @Test fun displaysEmbeddedImageThumbnail() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val directory = Files.createTempDirectory(activity.cacheDir.toPath(), "dialog-image-").toFile()
+                val image = directory.resolve("image-1.png")
+                image.outputStream().use { stream ->
+                    val bitmap = android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+                    bitmap.recycle()
+                }
+                val session = DocumentPreviewSession("content://test/docx", DocxPreview("Image", listOf(image), directory))
+                val dialog = showDocxPreviewDialog(activity, session) { error("Unexpected submission") }
+                try {
+                    val strip = dialog.findViewById<android.widget.LinearLayout>(com.example.qqaihelper.R.id.docxPreviewImages)!!
+                    assertEquals(1, strip.childCount)
+                    assertTrue((strip.getChildAt(0) as android.widget.ImageView).drawable != null)
+                } finally {
+                    dialog.dismiss()
+                    directory.deleteRecursively()
+                }
+            }
+        }
+    }
+
     @Test fun cancellationCleansPreviewWithoutSubmitting() {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             var directory: java.io.File? = null

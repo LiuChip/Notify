@@ -11,6 +11,7 @@ internal class DocumentPreviewSession(
 ) : Closeable {
     private var closed = false
     val markdown get() = preview.markdown
+    val images get() = preview.images
 
     fun confirm(editedText: String): ConfirmedDocument? {
         if (closed || editedText.isBlank()) return null
