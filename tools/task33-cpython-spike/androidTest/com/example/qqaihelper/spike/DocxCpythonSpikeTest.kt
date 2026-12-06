@@ -70,9 +70,29 @@ class DocxCpythonSpikeTest {
     }
 
     @Test fun previewsPdfWithPackagedDependency() = runBlocking {
+        assertDocumentPreview(DocumentFormat.PDF, "task33-two-pages.pdf", "task33-pypdf.zip", setOf("pypdf"),
+            "## Page 1\n\nFirst \\*meeting\\*\n\n## Page 2\n\nSecond reminder")
+    }
+
+    @Test fun previewsXlsxWithPackagedDependencies() = runBlocking {
+        assertDocumentPreview(DocumentFormat.XLSX, "task33-schedule.xlsx", "task33-xlsx-packages.zip",
+            setOf("openpyxl", "et_xmlfile", "defusedxml"),
+            "## Plan \\| Week\n\n| Due | Task | Owner |\n| --- | --- | --- |\n" +
+                "| 2027-01-08 | Review \\| notes |  |\n\n## Follow up\n\n| Send report |\n| --- |",
+            listOf("_csv", "_decimal", "array"))
+    }
+
+    private suspend fun assertDocumentPreview(
+        format: DocumentFormat,
+        fixture: String,
+        packageArchive: String,
+        allowedPackages: Set<String>,
+        expectedMarkdown: String,
+        extraExtensions: List<String> = emptyList()
+    ) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
-        val workspace = Files.createTempDirectory(context.filesDir.toPath(), "pdf-spike-").toFile()
+        val workspace = Files.createTempDirectory(context.filesDir.toPath(), "document-spike-").toFile()
         try {
             val home = workspace.resolve("home")
             val stdlib = home.resolve("lib/python314.zip")
@@ -81,11 +101,11 @@ class DocxCpythonSpikeTest {
             context.assets.open("task33-python314.zip").use { input ->
                 stdlib.outputStream().use { input.copyTo(it) }
             }
-            ZipInputStream(context.assets.open("task33-pypdf.zip")).use { zip ->
+            ZipInputStream(context.assets.open(packageArchive)).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     val target = dependencies.resolve(entry.name).normalize()
-                    check(!entry.isDirectory && target.startsWith(dependencies.resolve("pypdf")))
+                    check(!entry.isDirectory && allowedPackages.any { target.startsWith(dependencies.resolve(it)) })
                     Files.createDirectories(target.parent)
                     Files.copy(zip, target)
                 }
@@ -94,12 +114,11 @@ class DocxCpythonSpikeTest {
             check(modules.mkdirs())
             val extensions = listOf("zlib", "binascii", "_struct", "math", "_bisect", "_random",
                 "unicodedata", "_md5", "_sha1", "_sha2", "_sha3", "_blake2", "_posixsubprocess", "select", "pyexpat")
-            for (name in extensions) {
+            for (name in extensions + extraExtensions) {
                 val installed = nativeDir.resolve("libtask33_${name}_spike.so")
                 assertTrue("Missing APK extension: $name", installed.isFile)
                 Files.createSymbolicLink(modules.resolve("$name.so").toPath(), installed.toPath())
             }
-            val format = DocumentFormat.PDF
             val script = BuiltInDocxScript(workspace.resolve("tools"), context.assets).install(format)
             val runtime = TermuxPythonRunner(nativeDir.resolve("libtask33_python_spike.so"), home, stdlib, script)
             val runner = object : PythonRunner {
@@ -113,16 +132,15 @@ class DocxCpythonSpikeTest {
             }
             val previews = workspace.resolve("previews")
             DocxDocumentAdapter(previews, script, runner, format).parse {
-                context.assets.open("task33-two-pages.pdf")
+                context.assets.open(fixture)
             }.use { preview ->
-                assertEquals("## Page 1\n\nFirst \\*meeting\\*\n\n## Page 2\n\nSecond reminder", preview.markdown)
+                assertEquals(expectedMarkdown, preview.markdown)
                 assertTrue(preview.images.isEmpty())
             }
             assertTrue(checkNotNull(previews.list()).isEmpty())
         } finally {
             workspace.deleteRecursively()
         }
-        Unit
     }
 
     private val png = Base64.decode(

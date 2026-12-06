@@ -71,7 +71,46 @@ with zipfile.ZipFile(assets / 'task33-pypdf.zip', 'w') as archive:
         archive.write(source, source.relative_to(package.parent).as_posix())
 PY
 bash ./gradlew :app:connectedDebugAndroidTest -Ptask33CpythonSpike=true \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.spike.DocxCpythonSpikeTest
+  '-Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.spike.DocxCpythonSpikeTest#previewsPdfWithPackagedDependency'
 ```
 
 The PDF probe loads `pypdf` from private `site-packages` beside the standard-library ZIP and runs the APK's converter. It checks page order, Markdown escaping, an empty image list, and preview cleanup. Run only `DocxCpythonSpikeTest#previewsDeflatedDocxUsingInstalledInterpreter` when staging just the DOCX dependencies.
+
+## XLSX adapter probe
+
+After staging PDF, use a host Python environment with `openpyxl==3.1.5`, `et_xmlfile==2.0.0`, and `defusedxml==0.7.1` to stage the spreadsheet fixture and dependencies:
+
+```sh
+for name in _csv _decimal array; do
+  cp "$prefix/lib/python3.14/lib-dynload/$name.cpython-314-aarch64-linux-android.so" \
+    "$stage/jniLibs/arm64-v8a/libtask33_${name}_spike.so" || exit 1
+done
+python - "$stage/assets" <<'PY'
+from datetime import date
+from importlib.metadata import version
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+import defusedxml, et_xmlfile, openpyxl
+
+assert [version(name) for name in ('openpyxl', 'et_xmlfile', 'defusedxml')] == ['3.1.5', '2.0.0', '0.7.1']
+assets = Path(sys.argv[1])
+book = openpyxl.Workbook()
+sheet = book.active
+sheet.title = 'Plan | Week'
+sheet.append(['Due', 'Task', 'Owner'])
+sheet.append([date(2027, 1, 8), 'Review | notes', None])
+sheet.merge_cells('B2:C2')
+book.create_sheet('Follow up').append(['Send report'])
+book.save(assets / 'task33-schedule.xlsx')
+with ZipFile(assets / 'task33-xlsx-packages.zip', 'w') as archive:
+    for module in (openpyxl, et_xmlfile, defusedxml):
+        package = Path(module.__file__).parent
+        for source in sorted(package.rglob('*.py')):
+            archive.write(source, source.relative_to(package.parent).as_posix())
+PY
+bash ./gradlew :app:connectedDebugAndroidTest -Ptask33CpythonSpike=true \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.spike.DocxCpythonSpikeTest
+```
+
+The class runs all three document probes. XLSX checks worksheet order, the date, the merged-cell anchor, Markdown escaping, and preview cleanup. These tests do not validate the production Termux runtime or physical devices.
