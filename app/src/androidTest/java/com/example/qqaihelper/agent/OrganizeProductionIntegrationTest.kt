@@ -268,6 +268,40 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun splitEventRestoresMembershipAndCanBeUndone() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val db = graph.helper.writableDatabase
+            val now = graph.clock.now()
+            val sourceIds = listOf("Interview", "Application").map { title ->
+                db.compileStatement("INSERT INTO event(title,created_at) VALUES(?,'2026-01-01T00:00:00.000Z')").use {
+                    it.bindString(1, title)
+                    it.executeInsert()
+                }
+            }
+            sourceIds.forEach { id ->
+                db.execSQL("INSERT INTO item(event_id,title,type,due,created_at) VALUES(?,'Follow up','memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')", arrayOf(id))
+            }
+            fun membership() = graph.items.queryEffective(now).associate { it.id to it.eventId }
+            val original = membership()
+            val merger = organizer(graph, toolCall = """{"tool":"merge_events","args":{"ids":[${sourceIds.joinToString(",")}],"title":"Job search"}}""")
+            assertEquals(ChangeTransactionStore.Status.APPLIED, merger.apply(merger.propose("Merge events")).status)
+            val merged = graph.events.listWithSummary().single { it.status == "active" }
+            val mergedMembership = membership()
+            val splitter = organizer(graph, toolCall = """{"tool":"split_event","args":{"event_id":${merged.id}}}""")
+            val review = splitter.propose("Restore the original events")
+            assertEquals(mergedMembership, membership())
+            assertTrue(review.changes.single().description.contains("Interview"))
+            assertEquals(ChangeTransactionStore.Status.APPLIED, splitter.apply(review).status)
+            assertEquals(original, membership())
+            assertEquals("archived", graph.events.get(merged.id)?.status)
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, splitter.undo(review.id).status)
+            assertEquals(mergedMembership, membership())
+        } finally {
+            graph.close()
+        }
+    }
+
     private fun organizer(
         graph: AppGraph,
         runs: Int = 1,

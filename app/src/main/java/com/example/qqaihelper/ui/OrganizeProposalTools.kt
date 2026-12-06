@@ -29,7 +29,8 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
         DETACH("detach_item", "{item_id:integer}", "Propose removing an item from its event, without deleting it"),
         DELETE("delete_items", "{ids:integer[]}", "Propose soft-deleting one or more items; the user must confirm"),
         MERGE_ITEMS("merge_items", "{ids:integer[],title:string}", "Propose combining at least two memos while retaining the original rows"),
-        MERGE_EVENTS("merge_events", "{ids:integer[],title:string}", "Propose combining events and moving their items; submit as the only change in this proposal")
+        MERGE_EVENTS("merge_events", "{ids:integer[],title:string}", "Propose combining events and moving their items; submit as the only change in this proposal"),
+        SPLIT_EVENT("split_event", "{event_id:integer}", "Propose restoring the original groups of a merged event; submit as the only change in this proposal")
     }
 
     // AgentLoop serializes proposal lifetimes; only its trusted lifecycle callback sets this ID.
@@ -139,6 +140,13 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
                 val ids = args.distinctIds(minimum = 2)
                 require(ids.all { graph.events.get(it) != null }) { "Unavailable event ID" }
                 store.record(id, ChangeOperation.MergeEvent(ids, args.title(), ScheduleTime.iso(graph.clock.now())))
+                JSONObject().put("staged", true)
+            }
+            Tool.SPLIT_EVENT -> {
+                args.requireKeys("event_id")
+                val event = args.id("event_id")
+                require(graph.events.get(event)?.mergedFrom != null) { "Event has no merge history" }
+                store.record(id, ChangeOperation.SplitEvent(event))
                 JSONObject().put("staged", true)
             }
         }

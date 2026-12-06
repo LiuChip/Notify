@@ -21,7 +21,11 @@ sealed interface ChangeOperation {
     data class RenameEvent(val eventId: Long, val title: String) : ChangeOperation
     data class MergeItem(val sourceIds: List<Long>, val title: String, val due: String, val createdAt: String) : ChangeOperation
     data class MergeEvent(val sourceIds: List<Long>, val title: String, val createdAt: String) : ChangeOperation
+    data class SplitEvent(val eventId: Long) : ChangeOperation
 }
+
+private fun ChangeOperation.requiresStandaloneProposal(): Boolean =
+    this is ChangeOperation.MergeEvent || this is ChangeOperation.SplitEvent
 
 class EventRef internal constructor(val value: String)
 data class Change(val index: Int, val description: String)
@@ -60,9 +64,9 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         try {
             require(statusOf(db, transactionId) == Status.PROPOSED) { "Transaction is not proposed" }
             val existing = loadOps(db, transactionId)
-            require(existing.none { it is ChangeOperation.MergeEvent } &&
-                (operation !is ChangeOperation.MergeEvent || existing.isEmpty())) {
-                "Event merge must be the only operation in a proposal"
+            require(existing.none { it.requiresStandaloneProposal() } &&
+                (!operation.requiresStandaloneProposal() || existing.isEmpty())) {
+                "An event merge or split must be the only operation in a proposal"
             }
             if (operation is ChangeOperation.MergeEvent) {
                 require(operation.sourceIds.size >= 2 && operation.sourceIds.distinct() == operation.sourceIds)
@@ -124,6 +128,20 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                     preconditions["children:$id"] = JSONArray(children).toString()
                     children.forEach { save("item", it) }
                 }
+                is ChangeOperation.SplitEvent -> {
+                    save("event", op.eventId)
+                    val (sources, destinations) = splitMembership(checkNotNull(rowJson(db, "event", op.eventId)))
+                    (sources + op.eventId).forEach { id ->
+                        save("event", id)
+                        val children = itemIdsForEvent(db, id).sorted()
+                        preconditions["children:$id"] = JSONArray(children).toString()
+                        children.forEach { save("item", it) }
+                    }
+                    require(itemIdsForEvent(db, op.eventId) == destinations.keys) { "Merged event membership has changed" }
+                    require(sources.all { rowJson(db, "event", it) != null && itemIdsForEvent(db, it).isEmpty() }) {
+                        "Original events are missing or have acquired new items"
+                    }
+                }
                 is ChangeOperation.CreateItem -> op.eventRef?.value?.toLongOrNull()?.let{save("event",it)}
                 else -> Unit
             }
@@ -161,6 +179,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 val ids = when (op) {
                     is ChangeOperation.RenameEvent -> setOf(op.eventId)
                     is ChangeOperation.MergeEvent -> op.sourceIds.toSet()
+                    is ChangeOperation.SplitEvent -> splitMembership(checkNotNull(rowJson(db, "event", op.eventId))).first + op.eventId
                     is ChangeOperation.CreateItem -> setOfNotNull(op.eventRef?.value?.takeUnless(stagedEventRefs::containsKey)?.toLongOrNull())
                     is ChangeOperation.Attach -> setOfNotNull(op.eventRef?.value?.takeUnless(stagedEventRefs::containsKey)?.toLongOrNull(), rowJson(db,"item",op.itemId)?.let { nullableLong(it,"event_id") })
                     is ChangeOperation.SoftDelete -> setOfNotNull(rowJson(db,"item",op.itemId)?.let { nullableLong(it,"event_id") })
@@ -261,6 +280,13 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 is ChangeOperation.MergeItem->{val id=inv.getLong("createdItemId");inv.optJSONObject("afterItem")?.let{finalItems[id]=it};val b=inv.getJSONArray("beforeItems");val a=inv.getJSONArray("afterItems");for(i in 0 until b.length()){val source=b.getJSONObject(i).getLong("id");beforeItems[source]=b.getJSONObject(i);finalItems[source]=a.getJSONObject(i)}}
                 is ChangeOperation.RenameEvent->{val b=inv.getJSONObject("beforeEvent");beforeEvents[b.getLong("id")]=b;inv.optJSONObject("afterEvent")?.let{finalEvents[b.getLong("id")]=it}}
                 is ChangeOperation.CreateEvent->inv.optJSONObject("afterEvent")?.let{finalEvents[inv.getLong("createdEventId")]=it}
+                is ChangeOperation.SplitEvent -> {
+                    val items = inv.getJSONArray("afterItems")
+                    for (i in 0 until items.length()) {
+                        val row = items.getJSONObject(i)
+                        finalItems[row.getLong("id")] = row
+                    }
+                }
                 is ChangeOperation.MergeEvent -> {
                     finalEvents[inv.getLong("createdEventId")] = inv.getJSONObject("afterEvent")
                     val items = inv.getJSONArray("afterItems")
@@ -278,14 +304,16 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 is ChangeOperation.Attach,is ChangeOperation.SoftDelete->{val b=inv.getJSONObject("beforeItem");replaceRow(db,"item",b);affected+=b.getLong("id")}
                 is ChangeOperation.RenameEvent->{val b=inv.getJSONObject("beforeEvent");replaceRow(db,"event",b)}
                 is ChangeOperation.MergeItem->{val id=inv.getLong("createdItemId");val b=inv.getJSONArray("beforeItems");for(i in 0 until b.length()) replaceRow(db,"item",b.getJSONObject(i));db.delete("item","id=?",arrayOf(id.toString()));affected+=id}
-                is ChangeOperation.MergeEvent -> {
+                is ChangeOperation.MergeEvent, is ChangeOperation.SplitEvent -> {
                     val items = inv.getJSONArray("beforeItems")
                     for (i in 0 until items.length()) {
                         val row = items.getJSONObject(i)
                         replaceRow(db, "item", row)
                         affected += row.getLong("id")
                     }
-                    check(db.delete("event", "id=?", arrayOf(inv.getLong("createdEventId").toString())) == 1)
+                    if (op is ChangeOperation.MergeEvent) {
+                        check(db.delete("event", "id=?", arrayOf(inv.getLong("createdEventId").toString())) == 1)
+                    }
                 }
             }
             val eventIds=eventUndo.keys(); while(eventIds.hasNext()){val id=eventIds.next().toLong();if(id !in createdEventIds) replaceRow(db,"event",eventUndo.getJSONObject(id.toString()).getJSONObject("before"))}
@@ -364,8 +392,45 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 inverse.put("createdEventId", merged).put("beforeItems", JSONArray(beforeItems))
                     .put("afterItems", JSONArray(itemIds.map { checkNotNull(item(it)) }))
             }
+            is ChangeOperation.SplitEvent -> {
+                val (sources, destinations) = splitMembership(checkNotNull(event(op.eventId)))
+                val beforeItems = destinations.keys.map { checkNotNull(item(it)) }
+                destinations.forEach { (itemId, sourceId) ->
+                    check(db.update("item", ContentValues().apply { put("event_id", sourceId) },
+                        "id=? AND event_id=?", arrayOf(itemId.toString(), op.eventId.toString())) == 1)
+                }
+                check(db.update("event", ContentValues().apply { put("status", "archived") },
+                    "id=?", arrayOf(op.eventId.toString())) == 1)
+                touchedEvents += sources
+                touchedEvents += op.eventId
+                affected += destinations.keys
+                inverse.put("beforeItems", JSONArray(beforeItems))
+                    .put("afterItems", JSONArray(destinations.keys.map { checkNotNull(item(it)) }))
+            }
         }
         return inverse
+    }
+
+    private fun splitMembership(event: JSONObject): Pair<Set<Long>, Map<Long, Long>> {
+        val provenance = JSONArray(requireNotNull(nullableString(event, "merged_from")) { "Event has no merge history" })
+        val eventId = event.getLong("id")
+        val sources = linkedSetOf<Long>()
+        val destinations = linkedMapOf<Long, Long>()
+        for (i in 0 until provenance.length()) {
+            val source = provenance.getJSONObject(i)
+            val id = source.getLong("id")
+            require(id > 0 && id != eventId && sources.add(id)) { "Invalid merge history" }
+            val items = source.getJSONArray("items")
+            for (j in 0 until items.length()) {
+                val item = items.getJSONObject(j)
+                val itemId = item.getLong("id")
+                require(itemId > 0 && item.getLong("event_id") == id && destinations.put(itemId, id) == null) {
+                    "Invalid item membership in merge history"
+                }
+            }
+        }
+        require(sources.size >= 2) { "Invalid merge history" }
+        return sources to destinations
     }
 
     private fun encode(op: ChangeOperation): String = when (op) {
@@ -376,6 +441,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         is ChangeOperation.RenameEvent -> JSONObject().put("kind", "RenameEvent").put("eventId", op.eventId).put("title", op.title).toString()
         is ChangeOperation.MergeItem -> JSONObject().put("kind", "MergeItem").put("sourceIds", JSONArray(op.sourceIds)).put("title", op.title).put("due", op.due).put("createdAt", op.createdAt).toString()
         is ChangeOperation.MergeEvent -> JSONObject().put("kind", "MergeEvent").put("sourceIds", JSONArray(op.sourceIds)).put("title", op.title).put("createdAt", op.createdAt).toString()
+        is ChangeOperation.SplitEvent -> JSONObject().put("kind", "SplitEvent").put("eventId", op.eventId).toString()
     }
 
     private fun decode(s: String): ChangeOperation {
@@ -388,6 +454,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             "RenameEvent" -> ChangeOperation.RenameEvent(j.getLong("eventId"), j.getString("title"))
             "MergeItem" -> ChangeOperation.MergeItem(j.getJSONArray("sourceIds").let { a -> (0 until a.length()).map(a::getLong) }, j.getString("title"), j.getString("due"), j.getString("createdAt"))
             "MergeEvent" -> ChangeOperation.MergeEvent(j.getJSONArray("sourceIds").let { a -> (0 until a.length()).map(a::getLong) }, j.getString("title"), j.getString("createdAt"))
+            "SplitEvent" -> ChangeOperation.SplitEvent(j.getLong("eventId"))
             else -> error("Unknown operation")
         }
     }
@@ -419,6 +486,10 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             is ChangeOperation.RenameEvent -> "Rename event ${title("event", op.eventId)} to \"${op.title}\""
             is ChangeOperation.MergeItem -> "Merge items ${op.sourceIds.joinToString { title("item", it) }} into \"${op.title}\", due ${op.due}"
             is ChangeOperation.MergeEvent -> "Merge events ${op.sourceIds.joinToString { title("event", it) }} and move their items into \"${op.title}\""
+            is ChangeOperation.SplitEvent -> {
+                val (sources, _) = splitMembership(JSONObject(checkNotNull(rows["event:${op.eventId}"])))
+                "Split event ${title("event", op.eventId)} and return items to ${sources.joinToString { title("event", it) }}"
+            }
         }
     }
     private fun utcNow(): String = ScheduleTime.iso(System.currentTimeMillis())
