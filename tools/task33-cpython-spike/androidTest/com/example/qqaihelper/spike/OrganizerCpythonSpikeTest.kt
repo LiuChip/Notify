@@ -92,6 +92,36 @@ class OrganizerCpythonSpikeTest {
             assertEquals(renamedTitle, graph.events.listWithSummary().single().title)
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(renamed.id).status)
             assertEquals(title, graph.events.listWithSummary().single().title)
+
+            val itemId = graph.helper.writableDatabase.compileStatement(
+                "INSERT INTO item(title,type,due,created_at) VALUES('Follow up','memo'," +
+                    "'2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')"
+            ).use { it.executeInsert() }
+            fun itemEvent() = checkNotNull(graph.items.get(itemId)).eventId
+            toolCall = JSONObject().put("tool", "attach_item").put("args",
+                JSONObject().put("item_id", itemId).put("event_id", event.id)).toString()
+            val attached = flow.propose("Propose attaching the memo")
+            assertEquals(4, requests.size)
+            assertEquals(itemId, requests.last().getLong("item_id"))
+            assertEquals(event.id, requests.last().getLong("event_id"))
+            assertEquals(null, itemEvent())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(attached).status)
+            assertEquals(event.id, itemEvent())
+
+            toolCall = JSONObject().put("tool", "detach_item").put("args",
+                JSONObject().put("item_id", itemId)).toString()
+            val detached = flow.propose("Propose detaching the memo")
+            assertEquals(5, requests.size)
+            assertEquals(1, requests.last().length())
+            assertEquals(itemId, requests.last().getLong("item_id"))
+            assertEquals(event.id, itemEvent())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(detached).status)
+            assertEquals(null, itemEvent())
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(detached.id).status)
+            assertEquals(event.id, itemEvent())
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(attached.id).status)
+            assertEquals(null, itemEvent())
+
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(confirmed.id).status)
             assertTrue(graph.events.listWithSummary().isEmpty())
         } finally {
