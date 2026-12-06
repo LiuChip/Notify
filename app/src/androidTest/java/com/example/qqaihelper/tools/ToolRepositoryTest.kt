@@ -97,6 +97,34 @@ class ToolRepositoryTest {
     }
 
     @Test
+    fun createFailureLeavesNoDatabaseRowOrStagingFile() {
+        helper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_script_path BEFORE UPDATE OF script_path ON tool " +
+                "BEGIN SELECT RAISE(ABORT, 'script path rejected'); END",
+        )
+
+        assertThrows(RuntimeException::class.java) {
+            tools.create("failed", listOf("txt"), "Read text", "pass", false)
+        }
+        assertTrue(tools.listByLru().isEmpty())
+        assertTrue(!scripts.exists() || scripts.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun lateUsageTimestampDoesNotMoveLruClockBackwards() {
+        val tool = tools.create("parser", listOf("txt"), "Read text", "pass", true)
+
+        tools.recordUse(tool.id, succeeded = true, at = "2026-12-06T11:00:00Z")
+        tools.recordUse(tool.id, succeeded = false, at = "2026-12-06T10:00:00Z")
+
+        val updated = tools.get(tool.id)!!
+        assertEquals("2026-12-06T11:00:00Z", updated.lastUsed)
+        assertEquals(2, updated.useCount)
+        assertEquals(1, updated.successCount)
+        assertEquals(1, updated.failureCount)
+    }
+
+    @Test
     fun usageRecordingTracksLruAndSuccessAndFailureCounts() {
         val older = tools.create("older", listOf("txt"), "Older", "pass", true)
         val newer = tools.create("newer", listOf("md"), "Newer", "pass", true)

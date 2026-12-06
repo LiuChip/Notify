@@ -50,10 +50,14 @@ class ToolRepository(
             put("status", if (builtin) STATUS_NORMAL else STATUS_PENDING)
             put("builtin", if (builtin) 1 else 0)
         }
-        val id = db.insertOrThrow("tool", null, values)
-        val file = File(directory, "$id.py")
-        val staging = File(directory, "$id.py.tmp")
+        var file: File? = null
+        var staging: File? = null
+        var created: Tool? = null
+        db.beginTransaction()
         try {
+            val id = db.insertOrThrow("tool", null, values)
+            file = File(directory, "$id.py")
+            staging = File(directory, "$id.py.tmp")
             staging.writeText(source, Charsets.UTF_8)
             check(staging.renameTo(file)) { "Could not atomically store tool source" }
             val canonical = file.canonicalFile
@@ -65,13 +69,16 @@ class ToolRepository(
                 "id=?",
                 arrayOf(id.toString()),
             ) == 1)
-            return get(id) ?: error("Inserted tool could not be loaded")
+            created = get(id) ?: error("Inserted tool could not be loaded")
+            db.setTransactionSuccessful()
         } catch (error: Throwable) {
-            file.delete()
-            staging.delete()
-            db.delete("tool", "id=?", arrayOf(id.toString()))
+            db.endTransaction()
+            file?.delete()
+            staging?.delete()
             throw error
         }
+        db.endTransaction()
+        return checkNotNull(created)
     }
 
     fun get(id: Long): Tool? = helper.readableDatabase.query(
@@ -100,28 +107,43 @@ class ToolRepository(
 
     fun setStatus(id: Long, status: String) {
         require(status in STATUSES) { "Unknown tool status: $status" }
-        val tool = get(id) ?: throw NoSuchElementException("Unknown tool: $id")
-        val allowed = when (tool.status) {
-            STATUS_PENDING -> setOf(STATUS_PENDING, STATUS_NORMAL)
-            STATUS_NORMAL -> setOf(STATUS_NORMAL, STATUS_STALE)
-            STATUS_STALE -> setOf(STATUS_STALE, STATUS_NORMAL)
-            else -> emptySet()
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            val tool = get(id) ?: throw NoSuchElementException("Unknown tool: $id")
+            val allowed = when (tool.status) {
+                STATUS_PENDING -> setOf(STATUS_PENDING, STATUS_NORMAL)
+                STATUS_NORMAL -> setOf(STATUS_NORMAL, STATUS_STALE)
+                STATUS_STALE -> setOf(STATUS_STALE, STATUS_NORMAL)
+                else -> emptySet()
+            }
+            require(status in allowed) { "Invalid tool status transition: ${tool.status} -> $status" }
+            check(db.update(
+                "tool",
+                ContentValues().apply { put("status", status) },
+                "id=? AND status=?",
+                arrayOf(id.toString(), tool.status),
+            ) == 1) { "Tool status changed concurrently" }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-        require(status in allowed) { "Invalid tool status transition: ${tool.status} -> $status" }
-        check(helper.writableDatabase.update(
-            "tool", ContentValues().apply { put("status", status) }, "id=?", arrayOf(id.toString()),
-        ) == 1)
     }
 
     fun recordUse(id: Long, succeeded: Boolean, at: String) {
-        require(at.isNotBlank())
+        require(at.matches(ISO_UTC_PATTERN) && runCatching { java.time.Instant.parse(at) }.isSuccess) {
+            "Usage timestamp must be normalized ISO UTC"
+        }
         val countColumn = if (succeeded) "success_count" else "failure_count"
-        val changed = helper.writableDatabase.compileStatement(
-            "UPDATE tool SET last_used=?, use_count=use_count+1, $countColumn=$countColumn+1 WHERE id=?",
-        ).run {
-            bindString(1, at)
-            bindLong(2, id)
-            executeUpdateDelete()
+        val statement = helper.writableDatabase.compileStatement(
+            "UPDATE tool SET last_used=CASE WHEN last_used IS NULL OR julianday(last_used) < julianday(?) " +
+                "THEN ? ELSE last_used END, use_count=use_count+1, $countColumn=$countColumn+1 WHERE id=?",
+        )
+        val changed = statement.use {
+            it.bindString(1, at)
+            it.bindString(2, at)
+            it.bindLong(3, id)
+            it.executeUpdateDelete()
         }
         if (changed != 1) throw NoSuchElementException("Unknown tool: $id")
     }
@@ -156,6 +178,7 @@ class ToolRepository(
         const val STATUS_STALE = "stale"
         private val STATUSES = setOf(STATUS_PENDING, STATUS_NORMAL, STATUS_STALE)
         private val EXTENSION_PATTERN = Regex("[a-z0-9][a-z0-9+_-]{0,31}")
+        private val ISO_UTC_PATTERN = Regex("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z")
         private val TOOL_COLUMNS = arrayOf(
             "id", "name", "extensions_json", "description", "script_path", "status", "last_used",
             "use_count", "success_count", "failure_count", "builtin",
