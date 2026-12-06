@@ -8,6 +8,9 @@
     <string name="docx_pick">选择 DOCX</string>
     <string name="docx_runtime_unavailable">当前版本没有可用的 DOCX 转换运行时</string>
     <string name="docx_open_failed">无法打开或预览此 DOCX</string>
+    <string name="audio_upload_title">上传音频以转写？</string>
+    <string name="audio_upload_message">所选音频将发送到 %1$s。你可以在提交日程分析前检查和编辑转写文字。</string>
+    <string name="audio_upload_confirm">上传并转写</string>
 
     <!-- ================ 四栏导航（任务 8） ================ -->
     <string name="tab_schedule">日程</string>
