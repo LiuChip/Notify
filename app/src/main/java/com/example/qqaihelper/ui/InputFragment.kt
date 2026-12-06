@@ -25,6 +25,7 @@ import com.example.qqaihelper.input.AudioAnalysis
 import com.example.qqaihelper.input.AudioInputController
 import com.example.qqaihelper.input.AudioInputState
 import com.example.qqaihelper.input.CloudAudioTranscriber
+import com.example.qqaihelper.tools.DocumentFormat
 import com.example.qqaihelper.tools.DocumentPreviewSession
 import com.example.qqaihelper.tools.DocxDocumentAdapter
 import com.example.qqaihelper.tools.DocxPreviewException
@@ -90,7 +91,7 @@ class InputFragment : Fragment() {
         button.setOnClickListener { viewModel.analyzeText(input.text?.toString().orEmpty()) }
         pickDocx.setOnClickListener {
             try {
-                documentPicker.launch(arrayOf(DOCX_MIME))
+                documentPicker.launch(DocumentFormat.pickerMimeTypes())
             } catch (_: ActivityNotFoundException) {
                 result.setText(R.string.docx_open_failed)
             }
@@ -178,11 +179,19 @@ class InputFragment : Fragment() {
         result.text = ""
         documentJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val script = withContext(Dispatchers.IO) {
-                    BuiltInDocxScript(File(context.noBackupFilesDir, "builtin-tools"), context.assets).install()
+                val (format, script) = withContext(Dispatchers.IO) {
+                    val format = uri.takeIf { it.scheme == "content" }
+                        ?.let { context.contentResolver.getType(it) }
+                        ?.let(DocumentFormat::forMimeType)
+                        ?: return@withContext null
+                    val installer = BuiltInDocxScript(File(context.noBackupFilesDir, "builtin-tools"), context.assets)
+                    format to installer.install(format)
+                } ?: run {
+                    result.setText(R.string.docx_open_failed)
+                    return@launch
                 }
                 val preview = DocxDocumentAdapter(
-                    File(context.cacheDir, "document-previews"), script, TermuxPythonRunner()
+                    File(context.cacheDir, "document-previews"), script, TermuxPythonRunner(), format
                 ).parse(context.contentResolver, uri)
                 val session = DocumentPreviewSession(uri.toString(), preview)
                 try {
@@ -200,6 +209,8 @@ class InputFragment : Fragment() {
                     R.string.docx_open_failed
                 })
             } catch (_: IOException) {
+                result.setText(R.string.docx_open_failed)
+            } catch (_: SecurityException) {
                 result.setText(R.string.docx_open_failed)
             } finally {
                 documentJob = null
@@ -231,9 +242,5 @@ class InputFragment : Fragment() {
         documentDialog?.dismiss()
         documentDialog = null
         super.onDestroyView()
-    }
-
-    private companion object {
-        const val DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     }
 }

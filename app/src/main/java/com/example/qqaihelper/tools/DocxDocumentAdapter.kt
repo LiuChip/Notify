@@ -35,10 +35,17 @@ class DocxPreview internal constructor(
     override fun close() = removePreviewWorkspace(workspace)
 }
 
-enum class DocumentFormat(internal val extension: String, internal val scriptName: String) {
-    DOCX("docx", "docx_to_markdown.py"),
-    PDF("pdf", "pdf_to_markdown.py"),
-    XLSX("xlsx", "excel_to_markdown.py")
+enum class DocumentFormat(internal val extension: String, internal val scriptName: String, private val mimeType: String) {
+    DOCX("docx", "docx_to_markdown.py", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    PDF("pdf", "pdf_to_markdown.py", "application/pdf"),
+    XLSX("xlsx", "excel_to_markdown.py", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+
+    companion object {
+        fun pickerMimeTypes(): Array<String> = entries.map { it.mimeType }.toTypedArray()
+
+        fun forMimeType(mimeType: String?): DocumentFormat? =
+            entries.firstOrNull { it.mimeType.equals(mimeType, ignoreCase = true) }
+    }
 }
 
 /** Produces a local preview; the caller owns it and closes it after use. */

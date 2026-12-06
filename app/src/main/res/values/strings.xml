@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">messageAIHelper</string>
-    <string name="docx_preview_title">DOCX 预览</string>
+    <string name="docx_preview_title">文档预览</string>
     <string name="docx_preview_text">文档文字</string>
     <string name="docx_preview_image">文档图片 %1$d</string>
     <string name="docx_preview_confirm">确认并分析</string>
-    <string name="docx_pick">选择 DOCX</string>
-    <string name="docx_runtime_unavailable">当前版本没有可用的 DOCX 转换运行时</string>
-    <string name="docx_open_failed">无法打开或预览此 DOCX</string>
+    <string name="docx_pick">选择文档</string>
+    <string name="docx_runtime_unavailable">当前版本没有可用的文档转换运行时</string>
+    <string name="docx_open_failed">无法打开或预览此文档</string>
     <string name="audio_upload_title">上传音频以转写？</string>
     <string name="audio_upload_message">所选音频将发送到 %1$s。你可以在提交日程分析前检查和编辑转写文字。</string>
     <string name="audio_upload_confirm">上传并转写</string>

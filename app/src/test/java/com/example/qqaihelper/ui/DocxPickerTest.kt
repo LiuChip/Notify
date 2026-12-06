@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class DocxPickerTest {
     @Test
-    fun inputTabOpensSystemPickerForDocxOnly() {
+    fun inputTabOpensSystemPickerForSupportedDocuments() {
         Robolectric.buildActivity(HomeActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
@@ -28,8 +28,14 @@ class DocxPickerTest {
             val intent = requireNotNull(shadowOf(activity).nextStartedActivityForResult).intent
             assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
             assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE))
-            assertEquals(listOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-                intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList())
+            assertEquals(
+                setOf(
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "application/pdf",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                ),
+                intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toSet()
+            )
         }
     }
 }
