@@ -28,4 +28,19 @@ bash ./gradlew :app:connectedDebugAndroidTest -Ptask33CpythonSpike=true \
 - ARM64 API 35 emulator: a compressed archive initially failed at startup with `ModuleNotFoundError: No module named 'zlib'`. Keep stored ZIP entries: the probe loads the extension explicitly after interpreter startup.
 - With the stored archive but without the packaged extension, the Unicode test passed and the extension test failed at `dlopen` because the installed file was missing.
 - With the extension included, both tests passed. The app launched the interpreter without a shell, received the expected Python version and exact Unicode argument, and loaded `zlib` from the installed native library directory for a lossless compression round trip.
-- Other native extensions, installation integrity, cancellation and resource limits, Organizer integration, and physical-device validation are outside this probe.
+- This smoke test does not validate a production Termux payload, Organizer integration, or physical devices.
+
+## DOCX adapter probe
+
+Use the same staging steps above, then package the additional modules required by the DOCX converter:
+
+```sh
+for name in binascii _struct pyexpat math; do
+  cp "$prefix/lib/python3.14/lib-dynload/$name.cpython-314-aarch64-linux-android.so" \
+    "$stage/jniLibs/arm64-v8a/libtask33_${name}_spike.so" || exit 1
+done
+bash ./gradlew :app:connectedDebugAndroidTest -Ptask33CpythonSpike=true \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.spike.DocxCpythonSpikeTest
+```
+
+The instrumentation APK takes the converter directly from the application source tree. The test uses symlinks to the installed native libraries to resolve CPython's module names without extracting ELF files into writable storage. On the ARM64 API 35 emulator, the converter initially failed with `ModuleNotFoundError: No module named 'math'`. With `math` in place, the real converter read a deflated DOCX, returned the expected Chinese paragraph, and the adapter removed the preview workspace on close (1 test, 0 failures). This covers the Android adapter and converter, not the input screen, image rendering, or the production runtime.

@@ -1,0 +1,89 @@
+package com.example.qqaihelper.spike
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.qqaihelper.agent.PythonResult
+import com.example.qqaihelper.agent.PythonRunner
+import com.example.qqaihelper.agent.TermuxPythonRunner
+import com.example.qqaihelper.tools.DocxDocumentAdapter
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class DocxCpythonSpikeTest {
+    @Test fun previewsDeflatedDocxUsingInstalledInterpreter() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+        val workspace = Files.createTempDirectory(context.cacheDir.toPath(), "docx-spike-").toFile()
+        try {
+            val home = workspace.resolve("home")
+            val stdlib = home.resolve("lib/python314.zip")
+            check(stdlib.parentFile!!.mkdirs())
+            context.assets.open("task33-python314.zip").use { input ->
+                stdlib.outputStream().use { input.copyTo(it) }
+            }
+            // Give CPython its normal module names without copying ELF files into writable storage.
+            val modules = home.resolve("lib/python3.14/lib-dynload")
+            check(modules.mkdirs())
+            for (name in listOf("zlib", "binascii", "_struct", "pyexpat", "math")) {
+                val installed = nativeDir.resolve("libtask33_${name}_spike.so")
+                assertTrue("Missing APK extension: $name", installed.isFile)
+                Files.createSymbolicLink(modules.resolve("$name.so").toPath(), installed.toPath())
+            }
+            val script = workspace.resolve("docx_to_markdown.py")
+            instrumentation.context.assets.open(script.name).use { input ->
+                script.outputStream().use { input.copyTo(it) }
+            }
+            val previews = workspace.resolve("previews")
+            val runtime = TermuxPythonRunner(nativeDir.resolve("libtask33_python_spike.so"), home, stdlib, script)
+            val runner = object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult =
+                    runtime.run(argv, timeoutMs).also { result ->
+                        // This assertion prints only the output of the synthetic fixture's converter.
+                        if (result is PythonResult.Completed) assertEquals(result.stderr, 0, result.exitCode)
+                    }
+            }
+            DocxDocumentAdapter(previews, script, runner).parse { deflatedDocx().inputStream() }.use { preview ->
+                assertEquals("\u65e5\u7a0b", preview.markdown)
+                assertTrue(preview.images.isEmpty())
+            }
+            assertTrue(checkNotNull(previews.list()).isEmpty())
+        } finally {
+            workspace.deleteRecursively()
+        }
+        Unit
+    }
+
+    private fun deflatedDocx(): ByteArray {
+        val relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            val parts = mapOf(
+                "[Content_Types].xml" to """<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                    <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                    <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+                    </Types>""",
+                "_rels/.rels" to """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                    <Relationship Id="main" Type="$relationships/officeDocument" Target="word/document.xml"/>
+                    </Relationships>""",
+                "word/document.xml" to """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                    <w:body><w:p><w:r><w:t>${"\u65e5\u7a0b"}</w:t></w:r></w:p></w:body></w:document>"""
+            )
+            for ((name, xml) in parts) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(xml.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }
+        return bytes.toByteArray()
+    }
+}

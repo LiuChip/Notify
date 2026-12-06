@@ -29,6 +29,7 @@ android {
         val payload = rootProject.file(".tooling/task33-cpython-spike")
         sourceSets.getByName("debug").jniLibs.srcDir(payload.resolve("jniLibs"))
         sourceSets.getByName("debug").assets.srcDir(payload.resolve("assets"))
+        sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("app/src/main/python/tools"))
         sourceSets.getByName("androidTest").java.srcDir(rootProject.file("tools/task33-cpython-spike/androidTest"))
         sourceSets.getByName("androidTest").kotlin.srcDir(rootProject.file("tools/task33-cpython-spike/androidTest"))
     }
