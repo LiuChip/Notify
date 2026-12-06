@@ -96,3 +96,17 @@ class OrganizeCreateEventTest(unittest.TestCase):
             with self.subTest(ids=ids):
                 self.assertFalse(self.run_tool({"ids": ids})["ok"])
         self.assertFalse(self.run_tool({"ids": [7], "transaction_id": "other"})["ok"])
+
+    def test_merge_preserves_kind_and_order_and_normalizes_title(self):
+        for kind in ["merge_events", "merge_items"]:
+            with self.subTest(kind=kind):
+                self.assertEqual(self.run_tool({"kind": kind, "ids": [9, 2], "title": " Review "}), {
+                    "ok": True, "operation": {"kind": kind, "ids": [9, 2], "title": "Review"},
+                })
+
+    def test_merge_rejects_invalid_targets_and_requests(self):
+        valid = {"kind": "merge_events", "ids": [9, 2], "title": "Review"}
+        for fields in [{"ids": [9]}, {"ids": [9, 9]}, {"ids": [9, True]}, {"ids": [9, 2.0]},
+                       {"kind": "delete_items"}, {"kind": []}, {"title": "a\nb"}, {"transaction_id": "other"}]:
+            with self.subTest(fields=fields):
+                self.assertFalse(self.run_tool({**valid, **fields})["ok"])

@@ -133,6 +133,31 @@ class PythonCreateEventToolTest {
         }
     }
 
+    @Test fun mergeRequiresExactKindTitleAndOrderedIds() = runBlocking {
+        val ids = listOf(9L, 2L)
+        for (kind in listOf("merge_events", "merge_items")) {
+            val valid = """{"ok":true,"operation":{"kind":"$kind","ids":[9,2],"title":"Review"}}"""
+            tool { argv, _ ->
+                val request = JSONObject(argv.last())
+                assertEquals(3, request.length())
+                assertEquals(kind, request.getString("kind"))
+                assertEquals("[9,2]", request.getJSONArray("ids").toString())
+                assertEquals("Review", request.getString("title"))
+                result(valid)
+            }.validateMerge(kind, ids, "Review")
+            val other = if (kind == "merge_events") "merge_items" else "merge_events"
+            for (output in listOf(valid.replace(kind, other), valid.replace("Review", "Changed"),
+                valid.replace("[9,2]", "[2,9]"), valid.replace("[9,2]", "[9,2.0]"))) {
+                try {
+                    tool { _, _ -> result(output) }.validateMerge(kind, ids, "Review")
+                    fail("Expected altered merge proposal to be rejected")
+                } catch (failure: AgentLoopFailure) {
+                    assertEquals("Python ${kind.replace('_', '-')} proposal failed", failure.message)
+                }
+            }
+        }
+    }
+
     private suspend fun assertRejected(tool: PythonCreateEventTool) {
         try {
             tool.proposeTitle("Review")

@@ -145,15 +145,20 @@ internal class OrganizeProposalTools(
                 require(items.all { it.type == com.example.qqaihelper.data.ItemType.MEMO }) {
                     "Only memos can be merged without losing task or schedule semantics"
                 }
+                val itemIds = items.map { it.id }
+                val title = args.title()
+                pythonCreateEvent?.validateMerge("merge_items", itemIds, title)
                 val createdAt = ScheduleTime.iso(graph.clock.now())
-                store.record(id, ChangeOperation.MergeItem(items.map { it.id }, args.title(), items.first().due, createdAt))
+                store.record(id, ChangeOperation.MergeItem(itemIds, title, items.first().due, createdAt))
                 JSONObject().put("staged", true)
             }
             Tool.MERGE_EVENTS -> {
                 args.requireKeys("ids", "title")
                 val ids = args.distinctIds(minimum = 2)
                 require(ids.all { graph.events.get(it) != null }) { "Unavailable event ID" }
-                store.record(id, ChangeOperation.MergeEvent(ids, args.title(), ScheduleTime.iso(graph.clock.now())))
+                val title = args.title()
+                pythonCreateEvent?.validateMerge("merge_events", ids, title)
+                store.record(id, ChangeOperation.MergeEvent(ids, title, ScheduleTime.iso(graph.clock.now())))
                 JSONObject().put("staged", true)
             }
             Tool.SPLIT_EVENT -> {

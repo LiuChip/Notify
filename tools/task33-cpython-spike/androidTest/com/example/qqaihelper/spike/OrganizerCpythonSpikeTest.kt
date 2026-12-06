@@ -170,14 +170,21 @@ class OrganizerCpythonSpikeTest {
             fun membership() = graph.items.queryEffective(now).associate { it.id to it.eventId }
             val originalMembership = membership()
             toolCall = """{"tool":"merge_events","args":{"ids":[${sourceEvents.joinToString(",")}],"title":"Job search"}}"""
-            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(flow.propose("Merge events")).status)
+            val merge = flow.propose("Merge events")
+            assertEquals(8, requests.size)
+            val mergeRequest = requests.last()
+            assertEquals("merge_events", mergeRequest.getString("kind"))
+            val mergeIds = mergeRequest.getJSONArray("ids")
+            assertEquals(sourceEvents, (0 until mergeIds.length()).map { mergeIds.getLong(it) })
+            assertEquals(originalMembership, membership())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(merge).status)
             val merged = graph.events.listWithSummary().single { it.status == "active" }
             val mergedMembership = membership()
             assertEquals(originalMembership.keys.associateWith { merged.id }, mergedMembership)
 
             toolCall = """{"tool":"split_event","args":{"event_id":${merged.id}}}"""
             val split = flow.propose("Restore the original events")
-            assertEquals(8, requests.size)
+            assertEquals(9, requests.size)
             assertEquals(1, requests.last().length())
             assertEquals(merged.id, requests.last().getLong("event_id"))
             assertTrue(split.changes.single().description.contains("Interview"))
@@ -199,7 +206,7 @@ class OrganizerCpythonSpikeTest {
             assertEquals(mergedMembership, membership())
 
             val delete = flow.propose("Delete both memos")
-            assertEquals(10, requests.size)
+            assertEquals(11, requests.size)
             for (request in requests.takeLast(2)) {
                 assertEquals(1, request.length())
                 val ids = request.getJSONArray("ids")
@@ -212,6 +219,25 @@ class OrganizerCpythonSpikeTest {
             assertTrue(deleteIds.all { checkNotNull(graph.items.get(it)).deletedAt != null })
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(delete.id).status)
             assertTrue(deleteIds.all { checkNotNull(graph.items.get(it)).deletedAt == null })
+            assertEquals(mergedMembership, membership())
+
+            toolCall = """{"tool":"merge_items","args":{"ids":[${deleteIds.joinToString(",")}],"title":"Combined memos"}}"""
+            val mergeMemos = flow.propose("Combine both memos")
+            assertEquals(12, requests.size)
+            val memoRequest = requests.last()
+            assertEquals("merge_items", memoRequest.getString("kind"))
+            assertEquals("Combined memos", memoRequest.getString("title"))
+            val memoIds = memoRequest.getJSONArray("ids")
+            val orderedIds = deleteIds.sorted()
+            assertEquals(orderedIds, (0 until memoIds.length()).map { memoIds.getLong(it) })
+            assertEquals(mergedMembership, membership())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(mergeMemos).status)
+            val combined = graph.items.queryEffective(now).single()
+            assertEquals("Combined memos", combined.title)
+            val sourceIds = JSONObject(checkNotNull(combined.sourceItems)).getJSONArray("source_ids")
+            assertEquals(orderedIds, (0 until sourceIds.length()).map { sourceIds.getLong(it) })
+            assertEquals(listOf("Follow up", "Second memo"), orderedIds.map { graph.items.get(it)?.title })
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(mergeMemos.id).status)
             assertEquals(mergedMembership, membership())
         } finally {
             graph.close()

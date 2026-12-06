@@ -8,7 +8,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
 
-/** Converts one fixed Python tool reply into a title; staging remains app-owned. */
+/** Validates replies from the fixed Python organizer script; staging remains app-owned. */
 internal class PythonCreateEventTool(private val script: File, private val runner: PythonRunner) {
     suspend fun proposeTitle(title: String): String = propose(title, null)
 
@@ -41,6 +41,15 @@ internal class PythonCreateEventTool(private val script: File, private val runne
         if (ids.isEmpty() || ids.any { it <= 0 } || ids.toSet().size != ids.size) reject("delete_items")
         val fields = mapOf("ids" to ids)
         validate("delete_items", JSONObject(fields), fields)
+    }
+
+    suspend fun validateMerge(kind: String, ids: List<Long>, title: String) {
+        require(kind == "merge_events" || kind == "merge_items")
+        if (ids.size < 2 || ids.any { it <= 0 } || ids.toSet().size != ids.size ||
+            title.isBlank() || title.length > 200 || title != title.trim() || title.any(Char::isISOControl)
+        ) reject(kind)
+        val fields = mapOf("ids" to ids, "title" to title)
+        validate(kind, JSONObject(fields).put("kind", kind), fields)
     }
 
     private suspend fun validate(kind: String, request: JSONObject, fields: Map<String, Any>) {
