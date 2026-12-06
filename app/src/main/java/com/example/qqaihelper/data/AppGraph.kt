@@ -9,6 +9,7 @@ import com.example.qqaihelper.ai.DeferredLlmClient
 import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.reminder.ReminderRecoveryWorker
 import com.example.qqaihelper.reminder.ReminderScheduler
+import com.example.qqaihelper.tools.ToolHealthScheduler
 import com.example.qqaihelper.ui.OrganizeController
 import com.example.qqaihelper.ui.OrganizeUndoVault
 import java.io.File
@@ -121,6 +122,11 @@ class AppGraph(
             } catch (error: Exception) {
                 // 调度失败不阻断启动：WorkManager 会随下次冷启动重试。
                 AppLogger.e("每日维护调度失败: ${error.message}")
+            }
+            try {
+                ToolHealthScheduler.schedule(appContext)
+            } catch (error: Exception) {
+                AppLogger.e("Tool health scheduling failed: ${error.javaClass.simpleName}")
             }
             try {
                 withContext(Dispatchers.IO) { ReminderRecoveryWorker.enqueueIfPending(appContext, helper) }
