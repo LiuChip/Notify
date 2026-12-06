@@ -8,6 +8,20 @@ on:
   workflow_dispatch:
 
 jobs:
+  bootstrap-packaging:
+    name: Test Python bootstrap packaging
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check shell syntax and run packaging fixtures
+        run: |
+          bash -n tools/termux/build_bootstrap.sh
+          bash -n tools/termux/verify_bootstrap.sh
+          python3 -B -m unittest discover -s tools/termux -p test_packaging.py
+
   build:
     name: Build Debug APK
     runs-on: ubuntu-latest
