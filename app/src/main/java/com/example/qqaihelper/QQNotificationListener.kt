@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.InputSource
+import com.example.qqaihelper.filter.NotificationDeduplicator
 import com.example.qqaihelper.localllm.LocalLlmManager
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.CancellationException
@@ -36,7 +38,7 @@ class QQNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val PREFS_NAME = "app_settings"
-        private const val DEBOUNCE_WINDOW_MS = 10_000L
+        private const val WEBHOOK_DEDUPLICATION_KEY = "webhook"
         private const val AI_MAX_RETRIES = 3
         private const val AI_RETRY_DELAY_MS = 5_000L
     }
@@ -45,8 +47,7 @@ class QQNotificationListener : NotificationListenerService() {
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    private var lastMessage = ""
-    private var lastMessageTime = 0L
+    private val deduplicator = NotificationDeduplicator()
     private var webhookServer: WebhookServer? = null
     // I3 修复：SupervisorJob 防单子异常毒化整个 scope；onDestroy 显式 cancel。
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -120,7 +121,7 @@ class QQNotificationListener : NotificationListenerService() {
 
         try {
             webhookServer = WebhookServer(port, token) { msg ->
-                processIncomingMessage("外部插件", "外部消息", msg)
+                processIncomingMessage(WEBHOOK_DEDUPLICATION_KEY, "外部插件", "外部消息", msg)
             }
             webhookServer?.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             AppLogger.d("✅ Webhook 服务器已启动，监听端口: $port")
@@ -147,15 +148,12 @@ class QQNotificationListener : NotificationListenerService() {
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "无内容"
         val sourceApp = resolveSourceApp(packageName)
 
-        AppLogger.d("========== 捕获到消息 ==========")
-        AppLogger.d("来源: $sourceApp | 标题: $title | 正文: $text")
-
-        processIncomingMessage(sourceApp, title, text)
+        processIncomingMessage(packageName, sourceApp, title, text)
     }
 
     // ==================== 消息处理主流程 ====================
 
-    private fun processIncomingMessage(sourceApp: String, title: String, text: String) {
+    private fun processIncomingMessage(sourceKey: String, sourceApp: String, title: String, text: String) {
         val fullMessage = "$title\n$text"
 
         if (!shouldProcessMessage(sourceApp, fullMessage)) {
@@ -163,14 +161,10 @@ class QQNotificationListener : NotificationListenerService() {
             return
         }
 
-        val currentTime = System.currentTimeMillis()
-        if (fullMessage == lastMessage && (currentTime - lastMessageTime) <= DEBOUNCE_WINDOW_MS) {
+        if (!deduplicator.accept(sourceKey, title, text, SystemClock.elapsedRealtime())) {
             AppLogger.d("重复通知，跳过 AI 请求")
             return
         }
-
-        lastMessage = fullMessage
-        lastMessageTime = currentTime
 
         val count = prefs.getInt("processed_message_count", 0) + 1
         prefs.edit().putInt("processed_message_count", count).apply()
@@ -213,7 +207,7 @@ class QQNotificationListener : NotificationListenerService() {
                     // 取消不是失败：服务销毁时静默退出，不占重试计数。
                     throw e
                 } catch (e: Exception) {
-                    AppLogger.e("第 $attempt 次统一分析失败: ${e.javaClass.simpleName}: ${e.message}")
+                    AppLogger.e("第 $attempt 次统一分析失败: ${e.javaClass.simpleName}")
                     if (attempt < AI_MAX_RETRIES) delay(AI_RETRY_DELAY_MS)
                 }
             }
