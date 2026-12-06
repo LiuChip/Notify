@@ -125,6 +125,23 @@ class CaptureRuleRepositoryTest {
     }
 
     @Test
+    fun replacingEnabledAppsPreservesExistingRuleDetailsAndLeavesLegacyPrefsAlone() {
+        prefs.edit().putString("monitored_packages", "com.example.old").commit()
+        val repository = CaptureRuleRepository(context, helper)
+        val existing = CaptureRule("com.example.old", true, listOf("meeting"), KeywordMode.AND, true, "Keep meetings")
+        repository.save(existing)
+
+        repository.replaceEnabledPackages(setOf("com.example.new"))
+        assertEquals(existing.copy(enabled = false), repository.get(existing.packageName))
+        assertEquals(CaptureRule("com.example.new", true, emptyList(), KeywordMode.OR, false, null), repository.get("com.example.new"))
+        assertEquals("com.example.old", prefs.getString("monitored_packages", null))
+
+        repository.replaceEnabledPackages(setOf(existing.packageName))
+        assertEquals(existing, repository.get(existing.packageName))
+        assertFalse(repository.get("com.example.new")!!.enabled)
+    }
+
+    @Test
     fun blankLegacyKeywordFieldMigratesToEmptyListNotAccidentalEmptyStringWildcard() {
         prefs.edit()
             .putString("monitored_packages", "com.example.empty")

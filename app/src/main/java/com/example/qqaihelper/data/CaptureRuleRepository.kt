@@ -84,6 +84,26 @@ class CaptureRuleRepository(
         }
     }
 
+    /** Update the capture allowlist without replacing the rules or their statistics. */
+    fun replaceEnabledPackages(packageNames: Set<String>) {
+        require(packageNames.none { it.isBlank() }) { "Package name must not be blank" }
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            db.update(TABLE, ContentValues().apply { put("enabled", 0) }, "enabled = 1", null)
+            for (packageName in packageNames) {
+                val enabled = ContentValues().apply { put("enabled", 1) }
+                if (db.update(TABLE, enabled, "$COLUMN_PACKAGE = ?", arrayOf(packageName)) == 0) {
+                    val rule = CaptureRule(packageName, true, emptyList(), KeywordMode.OR, false, null)
+                    db.insertOrThrow(TABLE, null, rule.toContentValues())
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** Delete a rule and its dependent statistics via the table's declared foreign key. */
     fun delete(packageName: String) {
         helper.writableDatabase.delete(TABLE, "$COLUMN_PACKAGE = ?", arrayOf(packageName))
