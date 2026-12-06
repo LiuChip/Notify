@@ -4,7 +4,7 @@ This directory defines a reproducible, offline packaging boundary for Android AR
 
 ## Layout contract
 
-`build_bootstrap.sh NDK STAGE [OUT]` expects:
+`build_bootstrap.sh NDK STAGE [OUT]` expects (OUT is resolved to an absolute path):
 
 ```
 STAGE/bin/python3       # AArch64 PIE executable, installed as APK native payload

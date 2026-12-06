@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-# Reproducible packaging entrypoint. This script intentionally does not fetch source.
-# Build CPython/Termux in a reviewed, pinned checkout, then point TERMUX_STAGE at it.
 usage() { echo "Usage: $0 /absolute/android-sdk/ndk/28.2.13676358 /absolute/stage [out-dir]" >&2; exit 2; }
 [[ $# == 2 || $# == 3 ]] || usage
 ndk=${1%/}; stage=${2%/}; out=${3:-.tooling/termux}
@@ -11,11 +8,34 @@ ndk=${1%/}; stage=${2%/}; out=${3:-.tooling/termux}
 awk '$1=="Pkg.Revision" && $2=="=" && $3=="28.2.13676358" {ok=1} END{exit !ok}' "$ndk/source.properties" || { echo "Expected NDK 28.2.13676358" >&2; exit 2; }
 [[ -f "$stage/bin/python3" ]] || { echo "Missing staged bin/python3 (build reviewed CPython first)" >&2; exit 2; }
 [[ -f "$stage/MANIFEST.sha256" ]] || { echo "Missing staged MANIFEST.sha256" >&2; exit 2; }
-mkdir -p "$out" "$out/jniLibs/arm64-v8a"
-# Native files are installed by APK; data-only files are extracted to filesDir/termux.
+root=$(pwd -P); out=$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$out")
+mkdir -p "$out/jniLibs/arm64-v8a"
 cp -a "$stage/bin/python3" "$out/jniLibs/arm64-v8a/libpython3.so"
 chmod 0755 "$out/jniLibs/arm64-v8a/libpython3.so"
-( cd "$stage" && zip -X -q -r "$OLDPWD/$out/bootstrap-arm64-v8a.zip" . -x 'bin/python3' )
-sha256sum "$out/bootstrap-arm64-v8a.zip" | awk '{print $1 "  bootstrap-arm64-v8a.zip"}' > "$out/bootstrap-arm64-v8a.zip.sha256"
-cp "$out/bootstrap-arm64-v8a.zip.sha256" app/src/main/assets/termux/bootstrap-arm64-v8a.zip.sha256 2>/dev/null || true
+# Data-only allowlist: never archive arbitrary stage files or native binaries.
+python3 - "$stage" "$out/bootstrap-arm64-v8a.zip" <<'PY'
+import os, sys, zipfile
+stage, dest = sys.argv[1:]
+allowed=[]
+for top in ('lib/python3', 'lib/python3/site-packages'):
+    base=os.path.join(stage, top)
+    if os.path.isdir(base):
+        for root, dirs, files in os.walk(base):
+            dirs.sort(); files.sort()
+            for f in files:
+                p=os.path.join(root,f)
+                if os.path.islink(p) or not os.path.isfile(p): raise SystemExit(f'unsupported staged entry: {p}')
+                allowed.append(os.path.relpath(p, stage))
+allowed.append('MANIFEST.sha256')
+missing=[p for p in allowed if not os.path.isfile(os.path.join(stage,p))]
+if missing: raise SystemExit('missing staged entry: '+', '.join(missing))
+epoch=int(os.environ.get('SOURCE_DATE_EPOCH','0'))
+with zipfile.ZipFile(dest,'w',compression=zipfile.ZIP_DEFLATED) as z:
+    for rel in sorted(set(allowed)):
+        info=zipfile.ZipInfo(rel, (1980,1,1,0,0,0) if epoch == 0 else __import__('time').gmtime(epoch)[:6])
+        info.compress_type=zipfile.ZIP_DEFLATED
+        with open(os.path.join(stage,rel),'rb') as f: z.writestr(info,f.read())
+PY
+( cd "$out" && sha256sum bootstrap-arm64-v8a.zip ) > "$out/bootstrap-arm64-v8a.zip.sha256"
+cp "$stage/MANIFEST.sha256" "$out/MANIFEST.sha256"
 printf 'Generated %s and %s\n' "$out/bootstrap-arm64-v8a.zip" "$out/jniLibs/arm64-v8a/libpython3.so"
