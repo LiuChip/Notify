@@ -1,5 +1,7 @@
 package com.example.qqaihelper.tools
 
+import android.content.ContentResolver
+import android.net.Uri
 import android.util.JsonReader
 import android.util.JsonToken
 import com.example.qqaihelper.agent.PythonResult
@@ -39,6 +41,17 @@ class DocxDocumentAdapter(
     private val script: File,
     private val runner: PythonRunner
 ) {
+    suspend fun parse(resolver: ContentResolver, uri: Uri): DocxPreview {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) fail(Reason.IO_FAILURE)
+        return parse {
+            try {
+                resolver.openInputStream(uri) ?: fail(Reason.IO_FAILURE)
+            } catch (_: SecurityException) {
+                fail(Reason.IO_FAILURE)
+            }
+        }
+    }
+
     suspend fun parse(openInput: () -> InputStream): DocxPreview {
         var workspace: File? = null
         try {
