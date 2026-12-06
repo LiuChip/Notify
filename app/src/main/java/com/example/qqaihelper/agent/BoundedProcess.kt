@@ -13,7 +13,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Runs a fixed, app-owned child. Process-tree isolation belongs to the runtime launcher. */
@@ -26,11 +28,12 @@ internal class BoundedProcess {
             coroutineScope {
                 currentCoroutineContext().ensureActive()
                 val child = start()
+                val stopping = AtomicBoolean()
                 try {
                     child.outputStream.close()
                     val bytesRead = AtomicInteger()
-                    val stdout = async { child.inputStream.readBounded(bytesRead) }
-                    val stderr = async { child.errorStream.readBounded(bytesRead) }
+                    val stdout = async { child.inputStream.readDuringRun(bytesRead, stopping) }
+                    val stderr = async { child.errorStream.readDuringRun(bytesRead, stopping) }
                     withTimeoutOrNull(timeoutMs.coerceAtMost(MAX_TIMEOUT_MS)) {
                         while (child.isAlive && bytesRead.get() <= MAX_OUTPUT_BYTES) delay(10)
                         if (bytesRead.get() > MAX_OUTPUT_BYTES) {
@@ -43,6 +46,7 @@ internal class BoundedProcess {
                         }
                     } ?: PythonResult.TimedOut
                 } finally {
+                    stopping.set(true)
                     withContext(NonCancellable) {
                         if (child.isAlive) {
                             child.destroyForcibly()
@@ -53,6 +57,15 @@ internal class BoundedProcess {
             }
         }
     }
+
+    private fun InputStream.readDuringRun(bytesRead: AtomicInteger, stopping: AtomicBoolean): String? =
+        try {
+            readBounded(bytesRead)
+        } catch (error: InterruptedIOException) {
+            // Android closes the pipe during forced termination, interrupting a blocked read.
+            if (!stopping.get()) throw error
+            null
+        }
 
     private fun InputStream.readBounded(bytesRead: AtomicInteger): String? = use { input ->
         val output = ByteArrayOutputStream()
