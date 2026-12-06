@@ -41,6 +41,41 @@ class ProfileSettingsIntegrationTest {
         }
     }
 
+    @Test
+    fun expiredFactPromptsReviewWithoutInjectingStaleData() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val graph = HomeActivity.graphFor(context)
+        val now = graph.clock.now()
+        val id = graph.profiles.insert("Expired profile test ${UUID.randomUUID()}", 0.9, "Test", now - 1, now - 2)
+        try {
+            ActivityScenario.launch(ProfileActivity::class.java).use {
+                val review = onView(androidx.test.espresso.matcher.ViewMatchers.withTagValue(
+                    org.hamcrest.CoreMatchers.equalTo<Any>("review-expired-profile-$id")
+                ))
+                awaitCondition {
+                    try {
+                        review.check(androidx.test.espresso.assertion.ViewAssertions.matches(
+                            androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom(Button::class.java)
+                        ))
+                        true
+                    } catch (_: androidx.test.espresso.NoMatchingViewException) {
+                        false
+                    }
+                }
+                review.perform(scrollTo(), click())
+                onView(withText(R.string.profile_edit)).inRoot(
+                    androidx.test.espresso.matcher.RootMatchers.isDialog()
+                ).check(androidx.test.espresso.assertion.ViewAssertions.matches(
+                    androidx.test.espresso.matcher.ViewMatchers.isDisplayed()
+                ))
+                assertFalse(graph.profiles.queryTop(30, now).any { it.id == id })
+                assertTrue(graph.profiles.listForManagement(now).any { it.id == id && it.confidence == 0.3 })
+            }
+        } finally {
+            graph.profiles.delete(id)
+        }
+    }
+
     private fun awaitView(label: Int): androidx.test.espresso.ViewInteraction {
         val view = onView(withText(label))
         awaitCondition {

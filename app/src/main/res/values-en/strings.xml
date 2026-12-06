@@ -39,6 +39,7 @@
     <string name="profile_empty">No profile facts yet</string>
     <string name="profile_pending">Pending confirmation</string>
     <string name="profile_expired">Expired</string>
+    <string name="profile_expired_review">Review expired fact</string>
     <string name="profile_inactive">Inactive</string>
     <string name="profile_active">Active</string>
     <string name="profile_details">%1$s · Confidence %2$s\nSource: %3$s\n%4$s</string>

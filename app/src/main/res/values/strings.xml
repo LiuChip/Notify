@@ -39,6 +39,7 @@
     <string name="profile_empty">还没有画像事实</string>
     <string name="profile_pending">待确认</string>
     <string name="profile_expired">已过期</string>
+    <string name="profile_expired_review">复核过期事实</string>
     <string name="profile_inactive">未启用</string>
     <string name="profile_active">已启用</string>
     <string name="profile_details">%1$s · 置信度 %2$s\n来源：%3$s\n%4$s</string>

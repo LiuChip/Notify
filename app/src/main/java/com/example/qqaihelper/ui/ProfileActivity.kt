@@ -85,7 +85,10 @@ class ProfileActivity : BaseActivity() {
         if (entry.status == "pending") rows.addView(button(R.string.profile_confirm) {
             update { graph.profiles.confirm(entry.id, graph.clock.now()) }
         })
-        rows.addView(button(R.string.profile_edit) { edit(entry) })
+        val editLabel = if (entry.isExpired) R.string.profile_expired_review else R.string.profile_edit
+        rows.addView(button(editLabel) { edit(entry) }.apply {
+            if (entry.isExpired) tag = "review-expired-profile-${entry.id}"
+        })
         rows.addView(button(R.string.profile_delete) {
             MaterialAlertDialogBuilder(this).setTitle(R.string.profile_delete)
                 .setMessage(entry.fact).setNegativeButton(android.R.string.cancel, null)
