@@ -8,4 +8,6 @@ interface PythonRunner {
 sealed interface PythonResult {
     data class Completed(val exitCode: Int, val stdout: String, val stderr: String) : PythonResult
     data object Unavailable : PythonResult
+    data object TimedOut : PythonResult
+    data object OutputLimitExceeded : PythonResult
 }

@@ -1,0 +1,73 @@
+package com.example.qqaihelper.agent
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Runs a fixed, app-owned child. Process-tree isolation belongs to the runtime launcher. */
+internal class BoundedProcess {
+    private val slot = Mutex()
+
+    suspend fun run(timeoutMs: Long, start: () -> Process): PythonResult = slot.withLock {
+        require(timeoutMs > 0)
+        withContext(Dispatchers.IO) {
+            coroutineScope {
+                currentCoroutineContext().ensureActive()
+                val child = start()
+                try {
+                    child.outputStream.close()
+                    val bytesRead = AtomicInteger()
+                    val stdout = async { child.inputStream.readBounded(bytesRead) }
+                    val stderr = async { child.errorStream.readBounded(bytesRead) }
+                    withTimeoutOrNull(timeoutMs.coerceAtMost(MAX_TIMEOUT_MS)) {
+                        while (child.isAlive && bytesRead.get() <= MAX_OUTPUT_BYTES) delay(10)
+                        if (bytesRead.get() > MAX_OUTPUT_BYTES) {
+                            PythonResult.OutputLimitExceeded
+                        } else {
+                            val out = stdout.await()
+                            val err = stderr.await()
+                            if (out == null || err == null) PythonResult.OutputLimitExceeded
+                            else PythonResult.Completed(child.exitValue(), out, err)
+                        }
+                    } ?: PythonResult.TimedOut
+                } finally {
+                    withContext(NonCancellable) {
+                        if (child.isAlive) {
+                            child.destroyForcibly()
+                            check(child.waitFor(5, TimeUnit.SECONDS)) { "Child process did not terminate" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun InputStream.readBounded(bytesRead: AtomicInteger): String? = use { input ->
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(4096)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (bytesRead.addAndGet(count) > MAX_OUTPUT_BYTES) return null
+            output.write(buffer, 0, count)
+        }
+        output.toString(Charsets.UTF_8.name())
+    }
+
+    private companion object {
+        const val MAX_OUTPUT_BYTES = 64 * 1024
+        const val MAX_TIMEOUT_MS = 90_000L
+    }
+}
