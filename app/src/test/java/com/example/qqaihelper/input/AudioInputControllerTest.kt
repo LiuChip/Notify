@@ -3,12 +3,14 @@ package com.example.qqaihelper.input
 import android.net.Uri
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -239,6 +241,64 @@ class AudioInputControllerTest {
         job.join()
 
         assertEquals(AudioInputState.Idle, controller.state.value)
+    } }
+
+    @Test fun inlineCancellationOfAnalyzingSkipsPreparation() { runBlocking {
+        val uri = uri("inline-analysis")
+        var preparations = 0
+        val controller = AudioInputController(RecordingTranscriber("原文"), {
+            preparations++
+            PreparedAudioAnalysis {}
+        }, Dispatchers.Unconfined)
+        controller.requestTranscription(uri)?.join()
+        val observer = launch(Dispatchers.Unconfined) {
+            controller.state.collect { if (it is AudioInputState.Analyzing) controller.cancel() }
+        }
+        try {
+            val analysis = checkNotNull(controller.confirmPreview())
+            analysis.join()
+            assertEquals(0, preparations)
+            assertTrue(analysis.isCancelled)
+            assertEquals(AudioInputState.Preview(uri, "原文"), controller.state.value)
+        } finally {
+            observer.cancel()
+        }
+    } }
+
+    @Test fun inlineReplacementKeepsOwnershipOfReplacementJob() { runBlocking {
+        val oldUri = uri("old-inline")
+        val newUri = uri("new-inline")
+        val dispatcher = QueuedDispatcher()
+        val transcriptions = mutableListOf<Uri>()
+        val controller = AudioInputController(object : AudioTranscriber {
+            override suspend fun transcribe(uri: Uri): String {
+                transcriptions += uri
+                return "原文"
+            }
+        }, { PreparedAudioAnalysis {} }, dispatcher)
+        var replacement: Job? = null
+        val observer = launch(Dispatchers.Unconfined) {
+            controller.state.collect {
+                if (it == AudioInputState.Transcribing(oldUri)) {
+                    replacement = controller.requestTranscription(newUri)
+                }
+            }
+        }
+        try {
+            val original = checkNotNull(controller.requestTranscription(oldUri))
+            val current = checkNotNull(replacement)
+            assertEquals(AudioInputState.Transcribing(newUri), controller.state.value)
+            controller.cancel()
+            dispatcher.drain()
+            original.join()
+            current.join()
+            assertTrue(original.isCancelled)
+            assertTrue(current.isCancelled)
+            assertTrue(transcriptions.isEmpty())
+            assertEquals(AudioInputState.Idle, controller.state.value)
+        } finally {
+            observer.cancel()
+        }
     } }
 
     private class QueuedDispatcher : CoroutineDispatcher() {

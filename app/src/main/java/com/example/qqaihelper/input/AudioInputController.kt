@@ -4,6 +4,7 @@ import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -61,16 +62,18 @@ class AudioInputController(
         if (closed) return null
         generation++
         val request = generation
-        transcriptionJob?.cancel()
-        analysisJob?.cancel()
-        analysisJob = null
-        _state.value = AudioInputState.Transcribing(uri)
-        return scope.launch {
+        cancelOwnedJobs()
+        if (!isCurrent(request)) return null
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                synchronized(this@AudioInputController) {
+                    ensureActive()
+                    if (!isCurrent(request)) return@launch
+                }
                 val text = transcriber.transcribe(uri)
                 synchronized(this@AudioInputController) {
                     ensureActive()
-                    if (request == generation && !closed) {
+                    if (isCurrent(request)) {
                         _state.value = if (text.isBlank()) AudioInputState.Failed(uri, "No speech was recognized")
                         else AudioInputState.Preview(uri, text)
                     }
@@ -80,24 +83,27 @@ class AudioInputController(
             } catch (failure: Exception) {
                 synchronized(this@AudioInputController) {
                     ensureActive()
-                    if (request == generation && !closed) {
+                    if (isCurrent(request)) {
                         _state.value = AudioInputState.Failed(uri, failure.message ?: "Transcription failed")
                     }
                 }
             }
-        }.also { job ->
-            transcriptionJob = job
-            job.invokeOnCompletion { cause ->
-                synchronized(this) {
-                    if (request == generation && !closed) {
-                        transcriptionJob = null
-                        if (cause is CancellationException && _state.value is AudioInputState.Transcribing) {
-                            _state.value = AudioInputState.Idle
-                        }
+        }
+        transcriptionJob = job
+        job.invokeOnCompletion { cause ->
+            synchronized(this) {
+                if (isCurrent(request) && transcriptionJob === job) {
+                    transcriptionJob = null
+                    if (cause is CancellationException && _state.value is AudioInputState.Transcribing) {
+                        _state.value = AudioInputState.Idle
                     }
                 }
             }
         }
+        // An inline StateFlow collector can cancel or replace the request during publication.
+        _state.value = AudioInputState.Transcribing(uri)
+        if (isCurrent(request) && transcriptionJob === job) job.start()
+        return job
     }
 
     @Synchronized
@@ -114,13 +120,16 @@ class AudioInputController(
         if (preview.text.isBlank()) return null
         generation++
         val request = generation
-        _state.value = AudioInputState.Analyzing(preview.uri, preview.text)
-        return scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                synchronized(this@AudioInputController) {
+                    ensureActive()
+                    if (!isCurrent(request)) return@launch
+                }
                 val prepared = prepareAnalysis(preview.text)
                 synchronized(this@AudioInputController) {
                     ensureActive()
-                    if (request == generation && !closed) {
+                    if (isCurrent(request)) {
                         prepared.commit()
                         _state.value = AudioInputState.Idle
                     }
@@ -130,35 +139,35 @@ class AudioInputController(
             } catch (failure: Exception) {
                 synchronized(this@AudioInputController) {
                     ensureActive()
-                    if (request == generation && !closed) {
+                    if (isCurrent(request)) {
                         _state.value = AudioInputState.Failed(preview.uri, failure.message ?: "Analysis failed")
                     }
                 }
             }
-        }.also { job ->
-            analysisJob = job
-            job.invokeOnCompletion { cause ->
-                synchronized(this) {
-                    if (request == generation && !closed) {
-                        analysisJob = null
-                        if (cause is CancellationException && _state.value is AudioInputState.Analyzing) {
-                            _state.value = preview
-                        }
+        }
+        analysisJob = job
+        job.invokeOnCompletion { cause ->
+            synchronized(this) {
+                if (isCurrent(request) && analysisJob === job) {
+                    analysisJob = null
+                    if (cause is CancellationException && _state.value is AudioInputState.Analyzing) {
+                        _state.value = preview
                     }
                 }
             }
         }
+        _state.value = AudioInputState.Analyzing(preview.uri, preview.text)
+        if (isCurrent(request) && analysisJob === job) job.start()
+        return job
     }
 
     @Synchronized
     fun cancel() {
         if (closed) return
         val current = _state.value
-        generation++
-        transcriptionJob?.cancel()
-        transcriptionJob = null
-        analysisJob?.cancel()
-        analysisJob = null
+        val cancellation = ++generation
+        cancelOwnedJobs()
+        if (!isCurrent(cancellation)) return
         _state.value = when (current) {
             is AudioInputState.Analyzing -> AudioInputState.Preview(current.uri, current.text)
             is AudioInputState.Transcribing -> AudioInputState.Idle
@@ -171,11 +180,21 @@ class AudioInputController(
         if (closed) return
         closed = true
         generation++
-        transcriptionJob?.cancel()
-        transcriptionJob = null
-        analysisJob?.cancel()
-        analysisJob = null
+        cancelOwnedJobs()
         _state.value = AudioInputState.Idle
         scope.cancel()
+    }
+
+    // Called with the controller monitor held.
+    private fun isCurrent(request: Long) = request == generation && !closed
+
+    private fun cancelOwnedJobs() {
+        val transcription = transcriptionJob
+        val analysis = analysisJob
+        // Cancellation may synchronously run provider cleanup that re-enters the controller.
+        transcriptionJob = null
+        analysisJob = null
+        transcription?.cancel()
+        analysis?.cancel()
     }
 }
