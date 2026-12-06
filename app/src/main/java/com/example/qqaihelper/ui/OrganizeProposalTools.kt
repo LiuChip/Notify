@@ -15,7 +15,7 @@ import org.json.JSONObject
 @OptIn(ExperimentalStdlibApi::class)
 internal class OrganizeProposalTools(private val graph: AppGraph, private val permission: AgentPermission) {
     private enum class Tool(val wire: String, val arguments: String, val help: String) {
-        EVENTS("list_events", "{}", "List events with IDs and titles"),
+        EVENTS("list_events", "{}", "List events with IDs, titles, status, and child counts"),
         ITEMS("query_effective_items", "{}", "List effective items with IDs, titles, event IDs and due times"),
         CREATE("create_event", "{title:string}", "Propose creating an event; returns event_ref for attach_item"),
         RENAME("rename_event", "{event_id:integer,title:string}", "Propose renaming an existing event"),
@@ -48,6 +48,8 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
                 args.requireKeys()
                 JSONObject().put("events", JSONArray(graph.events.listWithSummary().map {
                     JSONObject().put("id", it.id).put("title", it.title).put("status", it.status)
+                        .put("item_count", it.itemCount).put("schedule_count", it.scheduleCount)
+                        .put("task_count", it.taskCount).put("task_done", it.taskDone).put("task_open", it.taskOpen)
                 }))
             }
             Tool.ITEMS -> {

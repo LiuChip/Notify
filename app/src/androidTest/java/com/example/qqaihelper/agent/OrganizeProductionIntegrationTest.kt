@@ -148,6 +148,26 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun eventListingIncludesChildCountsWithoutChangingRows() {
+        val graph = AppGraph(context)
+        try {
+            val db = graph.helper.writableDatabase
+            val eventId = db.compileStatement("INSERT INTO event(title,created_at) VALUES('Trip','2026-01-01T00:00:00.000Z')").use { it.executeInsert() }
+            db.execSQL("INSERT INTO item(event_id,title,type,due,created_at) VALUES(?,'Pack','task','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')", arrayOf(eventId))
+            val tools = com.example.qqaihelper.ui.OrganizeProposalTools(graph, DefaultAgentPermission())
+            val result = tools.dispatch("unused-for-reads", "list_events", org.json.JSONObject())
+                .getJSONArray("events").getJSONObject(0)
+            assertEquals(eventId, result.getLong("id"))
+            assertEquals(1, result.getInt("item_count"))
+            assertEquals(1, result.getInt("task_open"))
+            assertEquals(0, result.getInt("task_done"))
+            assertEquals(0, result.getInt("schedule_count"))
+            assertEquals(1, graph.events.listWithSummary().single().itemCount)
+        } finally {
+            graph.close()
+        }
+    }
+
     private fun organizer(
         graph: AppGraph,
         runs: Int = 1,
