@@ -49,6 +49,9 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     # Match BootstrapInstaller.MAX_ENTRIES, counting the manifest and directories too.
     if len(entries) > 30_000:
         raise SystemExit('Too many bootstrap entries')
+    # Match BootstrapInstaller.MAX_DATA_BYTES; directory entries are not extracted as files.
+    if sum(entry.file_size for entry in entries if not entry.is_dir()) > 256 * 1024 * 1024:
+        raise SystemExit('Bootstrap expanded data exceeds size limit')
     seen = set()
     for entry in entries:
         name = entry.filename.removesuffix('/')
