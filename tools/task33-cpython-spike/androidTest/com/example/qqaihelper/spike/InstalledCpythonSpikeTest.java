@@ -38,6 +38,29 @@ public final class InstalledCpythonSpikeTest {
                 + "print('zlib round trip OK')"));
     }
 
+    @Test
+    public void apkInstalledSqlitePersistsRowsAcrossConnections() throws Exception {
+        assertEquals("sqlite round trip OK\n", runPython(
+                "import importlib.util, sys\n"
+                + "from os.path import join\n"
+                + "for name in ('math', '_sqlite3'):\n"
+                + "    spec = importlib.util.spec_from_file_location(name, "
+                + "join(sys.argv[3], 'libtask33_' + name + '_spike.so'))\n"
+                + "    module = importlib.util.module_from_spec(spec)\n"
+                + "    spec.loader.exec_module(module)\n"
+                + "    sys.modules[name] = module\n"
+                + "import sqlite3\n"
+                + "db = sqlite3.connect(sys.argv[4])\n"
+                + "db.execute('CREATE TABLE probe (id INTEGER PRIMARY KEY, label TEXT)')\n"
+                + "db.execute('INSERT INTO probe VALUES (?, ?)', (1, sys.argv[1]))\n"
+                + "db.commit()\n"
+                + "db.close()\n"
+                + "db = sqlite3.connect(sys.argv[4])\n"
+                + "assert db.execute('SELECT label FROM probe WHERE id = ?', (1,)).fetchone() == (sys.argv[1],)\n"
+                + "db.close()\n"
+                + "print('sqlite round trip OK')\n"));
+    }
+
     private static String runPython(String script) throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         assertEquals("arm64-v8a", Build.SUPPORTED_ABIS[0]);
@@ -50,6 +73,7 @@ public final class InstalledCpythonSpikeTest {
         File lib = new File(home, "lib");
         File standardLibrary = new File(lib, "python314.zip");
         File output = new File(home, "output.txt");
+        File database = new File(home, "probe.db");
         try {
             assertTrue(lib.mkdir());
             try (InputStream asset = context.getAssets().open("task33-python314.zip")) {
@@ -57,7 +81,8 @@ public final class InstalledCpythonSpikeTest {
             }
             ProcessBuilder builder = new ProcessBuilder(executable.getAbsolutePath(), "-S", "-B", "-c",
                     script, "\u4e2d\u6587 two words",
-                    new File(nativeDir, "libtask33_zlib_spike.so").getAbsolutePath());
+                    new File(nativeDir, "libtask33_zlib_spike.so").getAbsolutePath(),
+                    nativeDir.getAbsolutePath(), database.getAbsolutePath());
             builder.environment().clear();
             builder.environment().put("PYTHONHOME", home.getAbsolutePath());
             builder.environment().put("PYTHONUTF8", "1");
@@ -76,6 +101,8 @@ public final class InstalledCpythonSpikeTest {
                 }
             }
         } finally {
+            Files.deleteIfExists(database.toPath());
+            Files.deleteIfExists(new File(home, "probe.db-journal").toPath());
             Files.deleteIfExists(output.toPath());
             Files.deleteIfExists(standardLibrary.toPath());
             Files.deleteIfExists(lib.toPath());

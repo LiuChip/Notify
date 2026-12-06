@@ -115,6 +115,18 @@ bash ./gradlew :app:connectedDebugAndroidTest -Ptask33CpythonSpike=true \
 
 The class runs all three document probes. XLSX checks worksheet order, the date, the merged-cell anchor, Markdown escaping, and preview cleanup. These tests do not validate the production Termux runtime or physical devices.
 
+## SQLite persistence probe
+
+In addition to the base interpreter and standard library, stage `math` as shown above and copy the SQLite extension and its linked library from the same trusted CPython prefix:
+
+```sh
+cp "$prefix/lib/libsqlite3_python.so" "$stage/jniLibs/arm64-v8a/"
+cp "$prefix/lib/python3.14/lib-dynload/_sqlite3.cpython-314-aarch64-linux-android.so" \
+  "$stage/jniLibs/arm64-v8a/libtask33__sqlite3_spike.so"
+```
+
+The test loads the extension from the APK's native library directory. It writes a Unicode value to a temporary app-private database, commits and closes the connection, then reopens the database and reads the value back. It does not use the app's schedule database. With both SQLite libraries staged, the combined command below ran nine tests on the ARM64 API 35 emulator with no failures, errors, or skips. The new test failed before staging with an `ImportError` for the missing native extension.
+
 ## Combined probe regression at `1021a2d`
 
 With all of the extensions and assets staged as above, the following command ran on the ARM64 API 35 emulator (`ANDROID_SERIAL=emulator-5554`):
