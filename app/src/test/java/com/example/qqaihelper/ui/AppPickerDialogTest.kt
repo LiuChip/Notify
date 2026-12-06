@@ -21,6 +21,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
+import org.junit.After
+import com.example.qqaihelper.HomeActivity
+import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.CaptureRuleRepository
 import org.robolectric.shadows.ShadowPackageManager
 
 /**
@@ -38,6 +43,7 @@ import org.robolectric.shadows.ShadowPackageManager
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
 class AppPickerDialogTest {
 
     private lateinit var context: Application
@@ -46,7 +52,15 @@ class AppPickerDialogTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        HomeActivity.resetGraphForTests()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
         shadowPm = shadowOf(context.packageManager)
+    }
+
+    @After
+    fun tearDown() {
+        HomeActivity.resetGraphForTests()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
     }
 
     private fun installApp(
@@ -307,8 +321,14 @@ class AppPickerDialogTest {
         dialog.save()
 
         val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-        val saved = prefs.getString("monitored_packages", "") ?: ""
-        val parts = saved.split(",").filter { it.isNotEmpty() }
+        assertFalse("Save must not write legacy preferences", prefs.contains("monitored_packages"))
+        val helper = com.example.qqaihelper.data.ScheduleDbHelper(context)
+        val parts = try {
+            com.example.qqaihelper.data.CaptureRuleRepository(context, helper)
+                .listAll().filter { it.enabled }.map { it.packageName }
+        } finally {
+            helper.close()
+        }
         assertEquals("去重后 3 个", 3, parts.size)
         assertEquals("排序", listOf(
             "com.alibaba.android.rimet",

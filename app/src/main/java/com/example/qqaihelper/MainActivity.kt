@@ -248,8 +248,8 @@ class MainActivity : BaseActivity() {
     }
 
     private fun showFilterRulesDialog() {
-        val savedString = prefs.getString("monitored_packages", "") ?: ""
-        val monitoredPackages = savedString.split(",").filter { it.isNotEmpty() }
+        val monitoredPackages = HomeActivity.graphFor(this).captureRules.listAll()
+            .filter { it.enabled }.map { it.packageName }
 
         if (monitoredPackages.isEmpty()) {
             tvStatus.text = getString(R.string.dialog_filter_rules_empty)
@@ -286,17 +286,10 @@ class MainActivity : BaseActivity() {
     }
 
     private fun showRuleEditorDialog(appName: String, packageName: String) {
-        val rulesString = prefs.getString("filter_rules", "") ?: ""
-        var currentKeywords = listOf<String>()
-        var isAndLogic = false
-
-        rulesString.split("\n").forEach { line ->
-            val parts = line.split("|")
-            if (parts.size >= 3 && parts[0] == packageName) {
-                currentKeywords = parts[1].split(",").filter { it.isNotBlank() }
-                isAndLogic = parts[2].trim().uppercase() == "AND"
-            }
-        }
+        val rules = HomeActivity.graphFor(this).captureRules
+        val rule = rules.get(packageName) ?: return
+        val currentKeywords = rule.keywords
+        val isAndLogic = rule.keywordMode == com.example.qqaihelper.data.KeywordMode.AND
 
         val scrollView = ScrollView(this)
         val container = LinearLayout(this).apply {
@@ -362,24 +355,13 @@ class MainActivity : BaseActivity() {
                     return@setPositiveButton
                 }
 
-                val logicStr = if (switchLogic.isChecked) "AND" else "OR"
-                val newRule = "$packageName|${validKeywords.joinToString(",")}|$logicStr"
-
-                val lines = rulesString.split("\n").toMutableList()
-                var found = false
-                for (i in lines.indices) {
-                    if (lines[i].startsWith("$packageName|")) {
-                        lines[i] = newRule
-                        found = true
-                        break
-                    }
+                val mode = if (switchLogic.isChecked) com.example.qqaihelper.data.KeywordMode.AND
+                    else com.example.qqaihelper.data.KeywordMode.OR
+                tvStatus.text = if (rules.updateKeywords(packageName, validKeywords, mode)) {
+                    getString(R.string.dialog_filter_saved, appName)
+                } else {
+                    getString(R.string.dialog_filter_save_fail)
                 }
-                if (!found) lines.add(newRule)
-
-                val finalRules = lines.filter { it.isNotBlank() }.joinToString("\n")
-                prefs.edit().putString("filter_rules", finalRules).apply()
-
-                tvStatus.text = getString(R.string.dialog_filter_saved, appName)
             }
             .setNegativeButton(R.string.dialog_cancel, null)
             .show()

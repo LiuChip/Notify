@@ -47,6 +47,7 @@ class AppGraph(
 
     val items: ItemRepository = ItemRepository(helper)
     val events: EventRepository = EventRepository(helper)
+    val captureRules: CaptureRuleRepository by lazy { CaptureRuleRepository(appContext, helper) }
     private val profiles: ProfileRepository = ProfileRepository(helper)
     private val drafts: DraftRepository = DraftRepository(helper)
     internal val changeTransactions = ChangeTransactionStore(helper)

@@ -84,6 +84,15 @@ class CaptureRuleRepository(
         }
     }
 
+    /** Update only the keyword fields, leaving capture and generic settings untouched. */
+    fun updateKeywords(packageName: String, keywords: List<String>, mode: KeywordMode): Boolean {
+        val values = ContentValues().apply {
+            put("keywords", JSONArray(keywords).toString())
+            put("keyword_mode", mode.name.lowercase())
+        }
+        return helper.writableDatabase.update(TABLE, values, "$COLUMN_PACKAGE = ?", arrayOf(packageName)) != 0
+    }
+
     /** Update the capture allowlist without replacing the rules or their statistics. */
     fun replaceEnabledPackages(packageNames: Set<String>) {
         require(packageNames.none { it.isBlank() }) { "Package name must not be blank" }

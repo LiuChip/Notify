@@ -2,7 +2,7 @@ package com.example.qqaihelper.ui
 
 import android.app.Dialog
 import android.content.Context
-import android.content.SharedPreferences
+import com.example.qqaihelper.HomeActivity
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -43,8 +43,7 @@ class AppPickerDialog(
     private lateinit var etSearch: EditText
     private lateinit var switchShowSystem: Switch
     private lateinit var rvAppList: RecyclerView
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val rules by lazy { HomeActivity.graphFor(context).captureRules }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -120,9 +119,7 @@ class AppPickerDialog(
             }
             Mode.FILTER_RULE_CANDIDATES -> {
                 // 只显示已监听的包；保留每个的 label + package
-                val saved = prefs.getString(KEY_MONITORED_PACKAGES, "") ?: ""
-                saved.split(",")
-                    .filter { it.isNotEmpty() }
+                rules.listAll().filter { it.enabled }.map { it.packageName }
                     .mapNotNull { pkg ->
                         try {
                             val info = pm.getApplicationInfo(pkg, 0)
@@ -141,8 +138,7 @@ class AppPickerDialog(
 
         val initialChecked: Set<String> = when (mode) {
             Mode.MONITOR_SELECTION -> {
-                val saved = prefs.getString(KEY_MONITORED_PACKAGES, "") ?: ""
-                saved.split(",").filter { it.isNotEmpty() }.toSet()
+                rules.listAll().filter { it.enabled }.map { it.packageName }.toSet()
             }
             Mode.FILTER_RULE_CANDIDATES -> emptySet()
         }
@@ -156,10 +152,7 @@ class AppPickerDialog(
     fun save() {
         if (mode != Mode.MONITOR_SELECTION) return
         val selected = adapter.getSelectedPackages()
-        val sorted = selected.toList().sorted()
-        prefs.edit()
-            .putString(KEY_MONITORED_PACKAGES, sorted.joinToString(","))
-            .apply()
+        rules.replaceEnabledPackages(selected)
         onSaved?.invoke(selected.size)
     }
 

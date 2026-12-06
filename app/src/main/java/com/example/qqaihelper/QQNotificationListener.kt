@@ -8,9 +8,16 @@ import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.example.qqaihelper.ai.DeferredLlmClient
+import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.data.AnalysisRequest
+import com.example.qqaihelper.data.CaptureRule
 import com.example.qqaihelper.data.InputSource
+import com.example.qqaihelper.filter.BurstBatcher
+import com.example.qqaihelper.filter.FilterDecision
+import com.example.qqaihelper.filter.GenericFilter
 import com.example.qqaihelper.filter.NotificationDeduplicator
+import com.example.qqaihelper.filter.NotificationPipeline
 import com.example.qqaihelper.localllm.LocalLlmManager
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.CancellationException
@@ -51,6 +58,26 @@ class QQNotificationListener : NotificationListenerService() {
     private var webhookServer: WebhookServer? = null
     // I3 修复：SupervisorJob 防单子异常毒化整个 scope；onDestroy 显式 cancel。
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private data class PendingNotification(val app: String, val title: String, val message: String)
+
+    private val genericFilter = GenericFilter(DeferredLlmClient { OpenAiCompatibleClient.from(this) })
+    private val genericBatcher by lazy {
+        BurstBatcher<CaptureRule, PendingNotification>(serviceScope) { rule, entries ->
+            if (!prefs.getBoolean("service_enabled", true) || !isWithinSchedule()) return@BurstBatcher
+            val current = HomeActivity.graphFor(this).captureRules.get(rule.packageName)
+            if (current?.enabled != true) return@BurstBatcher
+            val pending = entries.filter { entry ->
+                val route = NotificationPipeline.route(current, entry.message)
+                if (route == FilterDecision.ANALYZE) deliverMessage(entry.message, entry.app, entry.title)
+                route == FilterDecision.GENERIC
+            }
+            val decisions = genericFilter.filter(current, pending.map { it.message })
+            for ((index, entry) in pending.withIndex()) {
+                coroutineContext.ensureActive()
+                if (decisions.getOrNull(index)?.keep != false) deliverMessage(entry.message, entry.app, entry.title)
+            }
+        }
+    }
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "webhook_enabled" || key == "webhook_port" || key == "webhook_token") {
@@ -139,16 +166,25 @@ class QQNotificationListener : NotificationListenerService() {
         if (!prefs.getBoolean("service_enabled", true)) return
         if (!isWithinSchedule()) return
 
-        val monitoredPackages = prefs.getString("monitored_packages", "")
-            ?.split(",")?.filter { it.isNotEmpty() } ?: emptyList()
-        if (!monitoredPackages.contains(packageName)) return
-
         val extras = sbn.notification.extras
         val title = extras.getString(Notification.EXTRA_TITLE) ?: "无标题"
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "无内容"
-        val sourceApp = resolveSourceApp(packageName)
-
-        processIncomingMessage(packageName, sourceApp, title, text)
+        serviceScope.launch {
+            val graph = HomeActivity.graphFor(this@QQNotificationListener)
+            val rule = graph.captureRules.get(packageName)
+            val message = "$title\n$text"
+            val route = NotificationPipeline.route(rule, message)
+            if (route == FilterDecision.DROP) return@launch
+            if (!deduplicator.accept(packageName, title, text, SystemClock.elapsedRealtime())) return@launch
+            val sourceApp = resolveSourceApp(packageName)
+            when (route) {
+                FilterDecision.DROP -> Unit
+                FilterDecision.ANALYZE -> deliverMessage(message, sourceApp, title)
+                FilterDecision.GENERIC -> genericBatcher.enqueue(
+                    checkNotNull(rule), PendingNotification(sourceApp, title, message)
+                )
+            }
+        }
     }
 
     // ==================== 消息处理主流程 ====================
@@ -166,10 +202,14 @@ class QQNotificationListener : NotificationListenerService() {
             return
         }
 
+        deliverMessage(fullMessage, sourceApp, title)
+    }
+
+    @Synchronized
+    private fun deliverMessage(message: String, sourceApp: String, title: String) {
         val count = prefs.getInt("processed_message_count", 0) + 1
         prefs.edit().putInt("processed_message_count", count).apply()
-
-        analyzeMessage(fullMessage, sourceApp, title)
+        analyzeMessage(message, sourceApp, title)
     }
 
     // ==================== AI 调用 ====================
