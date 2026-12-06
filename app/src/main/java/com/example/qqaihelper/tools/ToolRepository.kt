@@ -130,6 +130,13 @@ class ToolRepository(
         }
     }
 
+    internal fun markBuiltInHealthStale(id: Long): Boolean = helper.writableDatabase.update(
+        "tool",
+        ContentValues().apply { put("status", STATUS_STALE) },
+        "id=? AND builtin=1 AND status=?",
+        arrayOf(id.toString(), STATUS_NORMAL),
+    ) == 1
+
     fun recordUse(id: Long, succeeded: Boolean, at: String) {
         require(at.matches(ISO_UTC_PATTERN) && runCatching { java.time.Instant.parse(at) }.isSuccess) {
             "Usage timestamp must be normalized ISO UTC"
