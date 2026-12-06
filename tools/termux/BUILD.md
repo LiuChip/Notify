@@ -1,0 +1,29 @@
+# Task 32 bootstrap payload
+
+This directory defines a reproducible, offline packaging boundary for Android ARM64 CPython. It does **not** fetch or execute Termux scripts. Build a reviewed Termux/CPython checkout separately, pinning the `termux-packages` commit, container image digest, NDK `28.2.13676358`, SDK platform 35+, CPython version, and local patches; record those values in the staged `MANIFEST.sha256` and review them before running the packager.
+
+## Layout contract
+
+`build_bootstrap.sh NDK STAGE [OUT]` expects:
+
+```
+STAGE/bin/python3       # AArch64 PIE executable, installed as APK native payload
+STAGE/lib/python3/**    # standard library data (ZIP only)
+STAGE/lib/python3/site-packages/** # optional reviewed pure-Python wheels
+STAGE/MANIFEST.sha256   # hashes and pinned source metadata
+```
+
+Output is `OUT/jniLibs/arm64-v8a/libpython3.so` (a PIE executable despite the Android `jniLibs` naming convention) and `OUT/bootstrap-arm64-v8a.zip` containing only data. The APK-installed executable must be launched from `applicationInfo.nativeLibraryDir`; writable `filesDir/termux` contains ZIP data, scripts, and pure-Python packages only. No runtime native loading from writable storage is supported.
+
+The data ZIP is deterministic (`zip -X`) and has a sibling SHA-256 file. Do not create or commit a checksum until a real payload is built. `verify_bootstrap.sh` rejects absent artifacts, hash mismatch, non-AArch64/non-PIE ELF, LOAD alignment below 16 KiB, and missing `lib/python3/` or internal manifest.
+
+## Reproducibility and safety
+
+- No Docker daemon is required by these scripts; if using a container, pin its digest and execute only reviewed build instructions.
+- Use NDK clang with `-fPIE -pie -Wl,-z,max-page-size=16384`; preserve app `targetSdk = 37` and legacy JNI packaging.
+- Keep GPL and third-party notices under `tools/termux/licenses/` and list each source/license/hash in `MANIFEST.sha256`.
+- Build twice from clean trees and compare ZIP/ELF SHA-256. Record APK size, install size/time, and API 35+ ARM64 test evidence. A missing or untrusted payload is a build failure, not a placeholder success.
+
+## Current status
+
+No payload is checked in yet. `build_bootstrap.sh` intentionally fails until an independently reviewed, pinned STAGE exists. A real NDK build can be performed once the source/patch pins and license bundle are approved.

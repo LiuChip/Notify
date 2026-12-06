@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+usage(){ echo "Usage: $0 /absolute/payload-dir" >&2; exit 2; }
+[[ $# == 1 ]] || usage
+root=${1%/}; zipf="$root/bootstrap-arm64-v8a.zip"; elf="$root/jniLibs/arm64-v8a/libpython3.so"; sum="$root/bootstrap-arm64-v8a.zip.sha256"
+[[ -f "$zipf" && -f "$elf" && -f "$sum" ]] || { echo "Missing payload, ELF, or checksum manifest" >&2; exit 1; }
+( cd "$root" && sha256sum -c bootstrap-arm64-v8a.zip.sha256 )
+command -v llvm-readelf >/dev/null || { echo "llvm-readelf required (use NDK toolchain)" >&2; exit 2; }
+llvm-readelf -h -l "$elf" > "$root/elf-report.txt"
+grep -Eq 'AArch64|ARM aarch64' "$root/elf-report.txt" || { echo "ELF is not AArch64" >&2; exit 1; }
+grep -Eq 'DYN|ET_DYN' "$root/elf-report.txt" || { echo "ELF is not PIE ET_DYN" >&2; exit 1; }
+awk '/LOAD/ { if ($NF !~ /^0x(4000|[89a-fA-F][0-9a-fA-F]{3,})$/) bad=1 } END { exit bad }' "$root/elf-report.txt" || { echo "LOAD segment alignment below 16KiB" >&2; exit 1; }
+unzip -Z1 "$zipf" | grep -q '^lib/python3/' || { echo "ZIP missing standard-library data" >&2; exit 1; }
+unzip -Z1 "$zipf" | grep -q '^MANIFEST.sha256$' || { echo "ZIP missing internal manifest" >&2; exit 1; }
+printf 'Verified Task32 payload: SHA-256, AArch64 PIE, 16KiB LOAD alignment, stdlib data.\n'
