@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 
 sealed interface AudioInputState {
@@ -45,7 +46,8 @@ fun interface PreparedAudioAnalysis {
 class AudioInputController(
     private val transcriber: AudioTranscriber,
     private val prepareAnalysis: suspend (String) -> PreparedAudioAnalysis,
-    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val transcriptionTimeoutMillis: Long = 60_000L
 ) : Closeable {
     private val ownerJob = SupervisorJob()
     private val scope = CoroutineScope(ownerJob + dispatcher)
@@ -70,12 +72,15 @@ class AudioInputController(
                     ensureActive()
                     if (!isCurrent(request)) return@launch
                 }
-                val text = transcriber.transcribe(uri)
+                val text = withTimeoutOrNull(transcriptionTimeoutMillis) { transcriber.transcribe(uri) }
                 synchronized(this@AudioInputController) {
                     ensureActive()
                     if (isCurrent(request)) {
-                        _state.value = if (text.isBlank()) AudioInputState.Failed(uri, "No speech was recognized")
-                        else AudioInputState.Preview(uri, text)
+                        _state.value = when {
+                            text == null -> AudioInputState.Failed(uri, "Transcription timed out")
+                            text.isBlank() -> AudioInputState.Failed(uri, "No speech was recognized")
+                            else -> AudioInputState.Preview(uri, text)
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {

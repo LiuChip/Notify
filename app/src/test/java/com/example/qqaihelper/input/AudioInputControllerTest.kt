@@ -66,6 +66,22 @@ class AudioInputControllerTest {
         assertEquals(AudioInputState.Preview(freshUri, "新结果"), controller.state.value)
     } }
 
+    @Test fun timedOutTranscriptionDoesNotOfferAnalysis() { runBlocking {
+        val uri = uri("slow")
+        val controller = AudioInputController(object : AudioTranscriber {
+            override suspend fun transcribe(uri: Uri): String {
+                kotlinx.coroutines.delay(500)
+                return "Late transcript"
+            }
+        }, { error("Timed out transcript must not be analyzed") }, Dispatchers.Unconfined,
+            transcriptionTimeoutMillis = 25)
+        controller.use {
+            checkNotNull(it.requestTranscription(uri)).join()
+            assertEquals(AudioInputState.Failed(uri, "Transcription timed out"), it.state.value)
+            assertTrue(it.confirmPreview() == null)
+        }
+    } }
+
     @Test fun emptyTranscriptionDoesNotOfferAnalysis() { runBlocking {
         val uri = uri("1")
         val analyzed = mutableListOf<String>()
