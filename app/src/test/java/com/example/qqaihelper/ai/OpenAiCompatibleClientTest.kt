@@ -10,6 +10,8 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -189,6 +191,30 @@ class OpenAiCompatibleClientTest {
                 Socket(loopback, port).use { fail("Local listener still accepts connections") }
             } catch (_: ConnectException) {
                 // The listener was closed.
+            }
+        } finally {
+            LocalLlmManager.stopServer()
+        }
+    }
+
+    @Test
+    fun localServerRebindsWhenConfiguredPortChanges() {
+        val app = RuntimeEnvironment.getApplication()
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val (firstPort, secondPort) = ServerSocket(0, 1, loopback).use { first ->
+            ServerSocket(0, 1, loopback).use { second -> first.localPort to second.localPort }
+        }
+        try {
+            assertTrue(LocalLlmManager.startServer(app, firstPort))
+            Socket(loopback, firstPort).use { assertTrue(it.isConnected) }
+            ServerSocket(secondPort, 1, loopback).use {
+                assertFalse(LocalLlmManager.startServer(app, secondPort))
+                Socket(loopback, firstPort).use { assertTrue(it.isConnected) }
+            }
+            assertTrue(LocalLlmManager.startServer(app, secondPort))
+            Socket(loopback, secondPort).use { assertTrue(it.isConnected) }
+            assertThrows(ConnectException::class.java) {
+                Socket(loopback, firstPort).use { }
             }
         } finally {
             LocalLlmManager.stopServer()

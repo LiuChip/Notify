@@ -96,10 +96,10 @@ object LocalLlmManager {
 
     // ---- HTTP 服务 ----
 
-    /** 启动本地服务（若已在运行会先停止重建） */
+    /** 启动本地服务；新端口绑定成功后才替换旧监听。 */
     @Synchronized
     fun startServer(context: Context, port: Int): Boolean {
-        if (server != null) return true
+        if (server?.listeningPort == port) return true
         return try {
             val modelId = currentPlugin(context)?.id ?: "local"
             val s = LocalLlmServer(port, modelId) { system, user, maxTokens ->
@@ -110,12 +110,12 @@ object LocalLlmManager {
                 }
             }
             s.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            stopServer()
             server = s
             Log.d(TAG, "本地模型服务已启动: http://127.0.0.1:" + port + "/v1/chat/completions")
             true
         } catch (t: Throwable) {
             Log.e(TAG, "本地模型服务启动失败: " + t.message, t)
-            server = null
             false
         }
     }
