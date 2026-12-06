@@ -193,6 +193,41 @@ class TextInputIntegrationTest {
     }
 
     @Test
+    fun confirmedAudioUsesSharedContextAndPersistsOnlyAfterPreview() = runBlocking {
+        db.execSQL("INSERT INTO item(type,title,due,created_at) VALUES('memo','Existing audio context','2028-01-01T00:00:00.000Z','2027-01-01T00:00:00.000Z')")
+        profiles.insert("Confirmed audio context", 0.9, "test", null, NOW)
+        val clock = FixedClock(NOW)
+        val calls = mutableListOf<String>()
+        val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                calls += user
+                return """{"action":"create","confidence":0.9,"reason":"test","title":"Audio appointment","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
+            }
+        }, clock)
+        val audioAnalysis = com.example.qqaihelper.input.AudioAnalysis(
+            coordinator, DecisionApplier(items, events, drafts, helper, clock)
+        ) { items.queryEffective(NOW) }
+        val transcriber = object : com.example.qqaihelper.input.AudioTranscriber {
+            override suspend fun transcribe(uri: android.net.Uri) = "Original transcript"
+        }
+        com.example.qqaihelper.input.AudioInputController(
+            transcriber, audioAnalysis::prepare, kotlinx.coroutines.Dispatchers.IO
+        ).use { controller ->
+            checkNotNull(controller.requestTranscription(android.net.Uri.parse("content://test/audio"))).join()
+            assertTrue(calls.isEmpty())
+            assertEquals(1L, countRows("item"))
+            controller.editPreview("Reviewed transcript")
+            checkNotNull(controller.confirmPreview()).join()
+        }
+        val prompt = calls.single()
+        assertTrue(prompt.contains("Existing audio context"))
+        assertTrue(prompt.contains("Confirmed audio context"))
+        assertTrue(prompt.contains("Reviewed transcript"))
+        assertTrue(!prompt.contains("Original transcript"))
+        assertEquals(setOf("Existing audio context", "Audio appointment"), items.queryEffective(NOW).map { it.title }.toSet())
+    }
+
+    @Test
     fun confidentTextDecisionCreatesItemThroughViewModel() {
         val viewModel = viewModelFor(
             """{"action":"create","confidence":0.9,"reason":"明确日程","title":"明天开会","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
