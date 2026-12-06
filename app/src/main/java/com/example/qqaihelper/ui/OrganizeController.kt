@@ -6,6 +6,7 @@ import com.example.qqaihelper.agent.Change
 import com.example.qqaihelper.agent.ChangeTransactionStore
 import com.example.qqaihelper.agent.DefaultAgentPermission
 import com.example.qqaihelper.agent.ProposalLifecycle
+import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.RunStateStore
 import com.example.qqaihelper.ai.LlmClient
@@ -22,13 +23,14 @@ import kotlinx.coroutines.withContext
 internal class OrganizeController(
     private val graph: AppGraph,
     model: LlmClient,
-    private val vault: OrganizeUndoVault
+    private val vault: OrganizeUndoVault,
+    pythonCreateEvent: PythonCreateEventTool? = null
 ) {
     private val store = graph.changeTransactions
     private val permission = DefaultAgentPermission()
     private val runState = RunStateStore()
     private val operationLock = Mutex()
-    private val tools = OrganizeProposalTools(graph, permission)
+    private val tools = OrganizeProposalTools(graph, permission, pythonCreateEvent)
     private val loop = AgentLoop(model, tools.catalog, runState, object : ProposalLifecycle {
         override fun begin(): String = store.begin().also(tools::begin)
         override suspend fun discard(transactionId: String) {

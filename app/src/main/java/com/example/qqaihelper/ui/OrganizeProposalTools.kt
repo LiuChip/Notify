@@ -6,6 +6,7 @@ import com.example.qqaihelper.agent.AgentPermission
 import com.example.qqaihelper.agent.AgentTool
 import com.example.qqaihelper.agent.ChangeOperation
 import com.example.qqaihelper.agent.EventRef
+import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.ToolCatalog
 import com.example.qqaihelper.data.AppGraph
@@ -17,7 +18,11 @@ import org.json.JSONObject
 
 /** Task 21 integration subset. Unimplemented Task 22 tools are not advertised or dispatched. */
 @OptIn(ExperimentalStdlibApi::class)
-internal class OrganizeProposalTools(private val graph: AppGraph, private val permission: AgentPermission) {
+internal class OrganizeProposalTools(
+    private val graph: AppGraph,
+    private val permission: AgentPermission,
+    private val pythonCreateEvent: PythonCreateEventTool? = null
+) {
     private enum class Tool(val wire: String, val arguments: String, val help: String) {
         EVENTS("list_events", "{}", "List events with IDs, titles, status, and child counts"),
         ITEMS("query_effective_items", "{}", "List effective items with IDs, titles, event IDs and due times"),
@@ -48,7 +53,7 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
         }
     }, permission)
 
-    fun dispatch(id: String, name: String, args: JSONObject): JSONObject {
+    suspend fun dispatch(id: String, name: String, args: JSONObject): JSONObject {
         permission.require(name, RunPhase.PROPOSE)
         val store = graph.changeTransactions
         return when (Tool.entries.single { it.wire == name }) {
@@ -85,7 +90,9 @@ internal class OrganizeProposalTools(private val graph: AppGraph, private val pe
             }
             Tool.CREATE -> {
                 args.requireKeys("title")
-                val ref = checkNotNull(store.record(id, ChangeOperation.CreateEvent(args.title(), ScheduleTime.iso(graph.clock.now()))))
+                val rawTitle = args.get("title") as? String ?: error("Invalid event title")
+                val title = pythonCreateEvent?.proposeTitle(rawTitle) ?: args.title()
+                val ref = checkNotNull(store.record(id, ChangeOperation.CreateEvent(title, ScheduleTime.iso(graph.clock.now()))))
                 JSONObject().put("event_ref", ref.value)
             }
             Tool.RENAME -> {

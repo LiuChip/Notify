@@ -148,7 +148,7 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
-    @Test fun eventListingIncludesChildCountsWithoutChangingRows() {
+    @Test fun eventListingIncludesChildCountsWithoutChangingRows() = runBlocking {
         val graph = AppGraph(context)
         try {
             val db = graph.helper.writableDatabase
@@ -168,7 +168,7 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
-    @Test fun listItemsFiltersVisibleHistoryWithoutChangingEffectiveQuery() {
+    @Test fun listItemsFiltersVisibleHistoryWithoutChangingEffectiveQuery() = runBlocking {
         val graph = AppGraph(context)
         try {
             val db = graph.helper.writableDatabase
@@ -187,7 +187,7 @@ class OrganizeProductionIntegrationTest {
             add("Ungrouped task", "task", 1, null)
             add("Deleted task", "task", 1, eventId, "2026-01-01T00:00:00.000Z")
             val tools = com.example.qqaihelper.ui.OrganizeProposalTools(graph, DefaultAgentPermission())
-            fun titles(tool: String, args: String): List<String> {
+            suspend fun titles(tool: String, args: String): List<String> {
                 val rows = tools.dispatch("unused-for-reads", tool, org.json.JSONObject(args)).getJSONArray("items")
                 return (0 until rows.length()).map { rows.getJSONObject(it).getString("title") }
             }
@@ -199,7 +199,7 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
-    @Test fun similarItemsRanksVisibleCandidatesWithoutMutatingThem() {
+    @Test fun similarItemsRanksVisibleCandidatesWithoutMutatingThem() = runBlocking {
         val graph = AppGraph(context)
         try {
             val db = graph.helper.writableDatabase
@@ -302,10 +302,43 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun pythonEventProposalUsesTheSameReviewAndUndoBoundary() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val script = File(vaultDir, "organize_create_event.py")
+            var calls = 0
+            val tool = PythonCreateEventTool(script, object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    assertEquals(listOf("python3", script.absolutePath, """{"title":"Quarterly review"}"""), argv)
+                    calls++
+                    return PythonResult.Completed(0,
+                        """{"ok":true,"operation":{"kind":"create_event","title":"Quarterly review"}}""", "")
+                }
+            })
+            val flow = organizer(graph, runs = 2, pythonCreateEvent = tool)
+            val cancelled = flow.propose("Create and then discard the review")
+            assertTrue(cancelled.changes.single().description.contains("Quarterly review"))
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(cancelled))
+            assertTrue(graph.events.listWithSummary().isEmpty())
+
+            val confirmed = flow.propose("Create the review")
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertEquals(2, calls)
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(confirmed).status)
+            assertEquals("Quarterly review", graph.events.listWithSummary().single().title)
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(confirmed.id).status)
+            assertTrue(graph.events.listWithSummary().isEmpty())
+        } finally {
+            graph.close()
+        }
+    }
+
     private fun organizer(
         graph: AppGraph,
         runs: Int = 1,
-        toolCall: String = """{"tool":"create_event","args":{"title":"Quarterly review"}}"""
+        toolCall: String = """{"tool":"create_event","args":{"title":"Quarterly review"}}""",
+        pythonCreateEvent: PythonCreateEventTool? = null
     ): OrganizeController =
         OrganizeController(graph, object : LlmClient {
             private val replies = ArrayDeque(List(runs) {
@@ -315,5 +348,5 @@ class OrganizeProductionIntegrationTest {
                 )
             }.flatten())
             override suspend fun complete(system: String, user: String, timeoutMs: Long) = replies.removeFirst()
-        }, vault)
+        }, vault, pythonCreateEvent = pythonCreateEvent)
 }
