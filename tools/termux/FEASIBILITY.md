@@ -36,6 +36,10 @@ Neither the `desktop-linux` nor the `default` Docker context had a reachable dae
 
 Rechecked the two existing probe payloads with the actual NDK r28c `llvm-readelf` and the offline verifier after it gained the Android installer's three limits: 30,000 ZIP entries, 128 MiB archive size and 256 MiB declared expanded file data. Both payloads passed, the ZIP and executable copies still matched byte-for-byte, and their hashes matched the table above. The 14 packaging fixtures passed at this revision, including one rejection case for each limit. This rechecked existing artifacts; it did not rebuild CPython or verify a production Termux payload.
 
+## ZIP member integrity revalidation at `597f11b`
+
+Rechecked both existing ARM64 CPython probe payloads using NDK r28c `llvm-readelf` and the updated verifier. Both passed full ZIP member reads and CRC checks. `cmp` confirmed identical ZIPs and identical interpreter copies, and the SHA-256 values still match the table above. The 15 packaging fixtures passed, including a corrupted library member with an updated outer SHA-256 that the old verifier incorrectly accepted. This was verification of existing probe outputs, not a new source build or a formal Termux artifact.
+
 ## Required proof before acceptance
 
 1. Record reviewed source/image/toolchain digests, app-prefix patch, dependency hashes and license notices. Build in an isolated Linux environment and verify reproducibility and executable/data separation.
