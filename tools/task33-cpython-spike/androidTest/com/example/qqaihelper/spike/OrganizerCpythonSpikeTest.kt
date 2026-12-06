@@ -188,6 +188,31 @@ class OrganizerCpythonSpikeTest {
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(split.id).status)
             assertEquals(mergedMembership, membership())
             assertEquals("active", graph.events.get(merged.id)?.status)
+
+            val deleteIds = mergedMembership.keys.sortedDescending()
+            assertEquals(2, deleteIds.size)
+            toolCall = """{"tool":"delete_items","args":{"ids":[${deleteIds.joinToString(",")}]}}"""
+            val discardDelete = flow.propose("Preview deletion without applying it")
+            assertEquals(2, discardDelete.changes.size)
+            assertEquals(mergedMembership, membership())
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(discardDelete))
+            assertEquals(mergedMembership, membership())
+
+            val delete = flow.propose("Delete both memos")
+            assertEquals(10, requests.size)
+            for (request in requests.takeLast(2)) {
+                assertEquals(1, request.length())
+                val ids = request.getJSONArray("ids")
+                assertEquals(deleteIds, (0 until ids.length()).map { ids.getLong(it) })
+            }
+            assertEquals(2, delete.changes.size)
+            assertEquals(mergedMembership, membership())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(delete).status)
+            assertTrue(membership().isEmpty())
+            assertTrue(deleteIds.all { checkNotNull(graph.items.get(it)).deletedAt != null })
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(delete.id).status)
+            assertTrue(deleteIds.all { checkNotNull(graph.items.get(it)).deletedAt == null })
+            assertEquals(mergedMembership, membership())
         } finally {
             graph.close()
             context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
