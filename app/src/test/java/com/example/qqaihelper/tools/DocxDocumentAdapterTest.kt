@@ -4,7 +4,13 @@ import com.example.qqaihelper.agent.PythonResult
 import com.example.qqaihelper.agent.PythonRunner
 import java.io.File
 import java.io.InputStream
+import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -69,6 +75,44 @@ class DocxDocumentAdapterTest {
         assertEquals(0, root.listFiles()!!.size)
     }
 
+    @Test fun cancellationCleansPartiallyWrittenPreview() = runBlocking {
+        val root = temp.newFolder()
+        val started = CompletableDeferred<Unit>()
+        val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { args, _ ->
+            File(args[3], "image-1.png").writeText("partial")
+            started.complete(Unit)
+            awaitCancellation()
+        })
+        val job = launch { adapter.parse { "doc".byteInputStream() }.close() }
+        try {
+            withTimeout(5_000) { started.await() }
+        } finally {
+            job.cancelAndJoin()
+        }
+        assertEquals(0, root.listFiles()!!.size)
+    }
+
+    @Test fun oversizedOutputCleansWorkspace() = runBlocking {
+        val root = temp.newFolder()
+        val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ ->
+            PythonResult.Completed(0, "x".repeat(64 * 1024 + 1), "")
+        })
+        expectFailure(DocxPreviewException.Reason.OUTPUT_TOO_LARGE) { adapter.parse { "doc".byteInputStream() } }
+        assertEquals(0, root.listFiles()!!.size)
+    }
+
+    @Test fun rejectsImageSymlinkAndLeavesItsTargetIntact() = runBlocking {
+        val root = temp.newFolder()
+        val outside = temp.newFile().apply { writeText("keep") }
+        val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { args, _ ->
+            Files.createSymbolicLink(File(args[3], "image-1.png").toPath(), outside.toPath())
+            PythonResult.Completed(0, """{"ok":true,"text":"test","images":["image-1.png"]}""", "")
+        })
+        expectFailure(DocxPreviewException.Reason.INVALID_OUTPUT) { adapter.parse { "doc".byteInputStream() } }
+        assertEquals("keep", outside.readText())
+        assertEquals(0, root.listFiles()!!.size)
+    }
+
     private suspend fun expectFailure(reason: DocxPreviewException.Reason, block: suspend () -> Unit) {
         try {
             block()
@@ -78,7 +122,7 @@ class DocxDocumentAdapterTest {
         }
     }
 
-    private fun runner(block: (List<String>, Long) -> PythonResult) = object : PythonRunner {
+    private fun runner(block: suspend (List<String>, Long) -> PythonResult) = object : PythonRunner {
         override suspend fun run(argv: List<String>, timeoutMs: Long) = block(argv, timeoutMs)
     }
 }
