@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">messageAIHelper</string>
+    <string name="docx_preview_title">DOCX preview</string>
+    <string name="docx_preview_text">Document text</string>
+    <string name="docx_preview_confirm">Confirm and analyze</string>
 
     <!-- Four tab navigation (Task 8) -->
     <string name="tab_schedule">Schedule</string>
