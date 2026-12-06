@@ -33,6 +33,10 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class CaptureRulesSettingsIntegrationTest {
+    @org.junit.Before
+    @org.junit.After
+    fun resetGraph() = HomeActivity.resetGraphForTests()
+
     @Test
     fun togglingDisplayedRulePreservesFiltersSavedAfterTheRowWasRendered() {
         val context = ApplicationProvider.getApplicationContext<Context>()

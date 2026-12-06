@@ -19,6 +19,10 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ProfileSettingsIntegrationTest {
+    @org.junit.Before
+    @org.junit.After
+    fun resetGraph() = HomeActivity.resetGraphForTests()
+
     @Test
     fun confirmingAndDeletingProposalChangesPromptEligibility() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
