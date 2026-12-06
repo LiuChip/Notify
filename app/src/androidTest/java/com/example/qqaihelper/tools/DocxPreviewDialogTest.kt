@@ -16,24 +16,35 @@ import org.junit.runner.RunWith
 class DocxPreviewDialogTest {
     @Test fun displaysEmbeddedImageThumbnail() {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                val directory = Files.createTempDirectory(activity.cacheDir.toPath(), "dialog-image-").toFile()
-                val image = directory.resolve("image-1.png")
-                image.outputStream().use { stream ->
-                    val bitmap = android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
-                    bitmap.recycle()
+            var dialog: androidx.appcompat.app.AlertDialog? = null
+            lateinit var strip: android.widget.LinearLayout
+            val added = java.util.concurrent.CountDownLatch(1)
+            try {
+                scenario.onActivity { activity ->
+                    val directory = Files.createTempDirectory(activity.cacheDir.toPath(), "dialog-image-").toFile()
+                    val image = directory.resolve("image-1.png")
+                    image.outputStream().use { stream ->
+                        val bitmap = android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+                        bitmap.recycle()
+                    }
+                    val session = DocumentPreviewSession("content://test/docx", DocxPreview("Image", listOf(image), directory))
+                    val previewDialog = showDocxPreviewDialog(activity, session) { error("Unexpected submission") }
+                    dialog = previewDialog
+                    strip = checkNotNull(previewDialog.findViewById(com.example.qqaihelper.R.id.docxPreviewImages))
+                    assertEquals(0, strip.childCount)
+                    strip.setOnHierarchyChangeListener(object : android.view.ViewGroup.OnHierarchyChangeListener {
+                        override fun onChildViewAdded(parent: android.view.View, child: android.view.View) = added.countDown()
+                        override fun onChildViewRemoved(parent: android.view.View, child: android.view.View) = Unit
+                    })
                 }
-                val session = DocumentPreviewSession("content://test/docx", DocxPreview("Image", listOf(image), directory))
-                val dialog = showDocxPreviewDialog(activity, session) { error("Unexpected submission") }
-                try {
-                    val strip = dialog.findViewById<android.widget.LinearLayout>(com.example.qqaihelper.R.id.docxPreviewImages)!!
+                assertTrue(added.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                scenario.onActivity {
                     assertEquals(1, strip.childCount)
                     assertTrue((strip.getChildAt(0) as android.widget.ImageView).drawable != null)
-                } finally {
-                    dialog.dismiss()
-                    directory.deleteRecursively()
                 }
+            } finally {
+                scenario.onActivity { dialog?.dismiss() }
             }
         }
     }

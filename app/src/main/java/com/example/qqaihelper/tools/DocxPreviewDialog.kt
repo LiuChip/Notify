@@ -8,12 +8,17 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
-import java.io.File
 import androidx.appcompat.app.AlertDialog
 import androidx.core.widget.doAfterTextChanged
 import com.example.qqaihelper.R
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The dialog owns the preview until confirmation or dismissal. */
 internal fun showDocxPreviewDialog(
@@ -27,22 +32,29 @@ internal fun showDocxPreviewDialog(
     editor.setText(session.markdown)
     val strip = content.findViewById<LinearLayout>(R.id.docxPreviewImages)
     val thumbnailSize = (96 * content.resources.displayMetrics.density).toInt()
-    session.images.take(8).forEachIndexed { index, file ->
-        val bitmap = decodeThumbnail(file) ?: return@forEachIndexed
-        strip.addView(ImageView(strip.context).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            contentDescription = context.getString(R.string.docx_preview_image, index + 1)
-            setImageBitmap(bitmap)
-        }, LinearLayout.LayoutParams(thumbnailSize, thumbnailSize))
-    }
-    if (strip.childCount > 0) (strip.parent as View).visibility = View.VISIBLE
     val dialog = builder.setTitle(R.string.docx_preview_title)
         .setView(content)
         .setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton(R.string.docx_preview_confirm, null)
         .create()
-    dialog.setOnDismissListener { session.close() }
+    val thumbnails = CoroutineScope(Dispatchers.Main)
+    dialog.setOnDismissListener {
+        thumbnails.cancel()
+        session.close()
+    }
     dialog.show()
+    thumbnails.launch {
+        session.images.take(8).forEachIndexed { index, file ->
+            val bitmap = withContext(Dispatchers.IO) { decodeThumbnail(file) } ?: return@forEachIndexed
+            if (!dialog.isShowing) return@launch
+            strip.addView(ImageView(strip.context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = context.getString(R.string.docx_preview_image, index + 1)
+                setImageBitmap(bitmap)
+            }, LinearLayout.LayoutParams(thumbnailSize, thumbnailSize))
+            (strip.parent as View).visibility = View.VISIBLE
+        }
+    }
     val confirm = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
     confirm.isEnabled = !editor.text.isNullOrBlank()
     editor.doAfterTextChanged { confirm.isEnabled = !it.isNullOrBlank() }
