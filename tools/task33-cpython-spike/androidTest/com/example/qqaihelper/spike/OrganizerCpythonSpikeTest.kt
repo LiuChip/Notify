@@ -239,6 +239,11 @@ class OrganizerCpythonSpikeTest {
             assertEquals(listOf("Follow up", "Second memo"), orderedIds.map { graph.items.get(it)?.title })
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(mergeMemos.id).status)
             assertEquals(mergedMembership, membership())
+
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(merge.id).status)
+            assertEquals(originalMembership, membership())
+            assertEquals(sourceEvents.toSet(), graph.events.listWithSummary().filter { it.status == "active" }.map { it.id }.toSet())
+            assertTrue(graph.events.get(merged.id) == null)
         } finally {
             graph.close()
             context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
