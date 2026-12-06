@@ -46,6 +46,9 @@ python3 - "$zipf" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     entries = z.infolist()
+    # Match BootstrapInstaller.MAX_ENTRIES, counting the manifest and directories too.
+    if len(entries) > 30_000:
+        raise SystemExit('Too many bootstrap entries')
     seen = set()
     for entry in entries:
         name = entry.filename.removesuffix('/')

@@ -97,6 +97,19 @@ class PackagingFixtures(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('Unsupported bootstrap entry', result.stderr)
 
+    def test_verifier_rejects_more_entries_than_android_installer(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        archive = self.base/'out/bootstrap-arm64-v8a.zip'
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('MANIFEST.sha256', 'fixture\n')
+            for index in range(30_000):
+                z.writestr(f'lib/python3/module_{index}.py', '')
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        archive.with_suffix('.zip.sha256').write_text(f'{digest}  {archive.name}\n')
+        result = self.run_verify('  LOAD 0x4000\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Too many bootstrap entries', result.stderr)
+
     def test_verifier_requires_load_segments(self):
         self.assertEqual(self.run_pack().returncode, 0)
         result = self.run_verify('  NOTE 0x4\n')
