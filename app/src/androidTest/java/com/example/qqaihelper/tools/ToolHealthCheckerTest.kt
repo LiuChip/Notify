@@ -15,6 +15,43 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ToolHealthCheckerTest {
+    @Test fun storedSamplesOutsidePrivateRootAreNotRun() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val root = Files.createTempDirectory(context.cacheDir.toPath(), "stored-health-").toFile()
+            val name = "${root.name}.db"
+            try {
+                ScheduleDbHelper(context, name).use { helper ->
+                    val scripts = root.resolve("tools")
+                    val repository = ToolRepository(helper, scripts)
+                    val valid = repository.create("valid", listOf("txt"), "Valid sample", "pass", true)
+                    val invalid = repository.create("invalid", listOf("txt"), "Outside sample", "pass", true)
+                    val sample = scripts.resolve("sample.txt").apply { writeText("sample") }
+                    val outside = root.resolve("outside.txt").apply { writeText("private") }
+                    val digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                    for ((id, file) in listOf(valid.id to sample, invalid.id to outside)) {
+                        helper.writableDatabase.execSQL(
+                            "UPDATE tool SET sample_path=?, expected_sha256=? WHERE id=?",
+                            arrayOf(file.absolutePath, digest, id),
+                        )
+                    }
+                    val invoked = mutableListOf<Long>()
+                    val result = ToolHealthChecker(repository).checkStoredSamples { tool, file ->
+                        invoked += tool.id
+                        assertEquals("sample", file.readText())
+                        PythonResult.Completed(0, "hello", "")
+                    }
+                    assertEquals(listOf(valid.id), invoked)
+                    assertEquals(ToolHealthChecker.Status.HEALTHY, result[valid.id])
+                    assertEquals(ToolHealthChecker.Status.UNKNOWN, result[invalid.id])
+                }
+            } finally {
+                context.deleteDatabase(name)
+                root.deleteRecursively()
+            }
+        }
+    }
+
     @Test fun checksOnlyEnabledBuiltInsAndDoesNotMarkUnavailableRuntimeStale() {
         runBlocking {
             val context = ApplicationProvider.getApplicationContext<Context>()

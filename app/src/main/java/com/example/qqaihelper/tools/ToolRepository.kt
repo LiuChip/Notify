@@ -130,6 +130,33 @@ class ToolRepository(
         }
     }
 
+    internal data class HealthSample(val file: File, val expectedSha256: String)
+
+    internal fun builtInHealthSample(id: Long): HealthSample? {
+        val metadata = helper.readableDatabase.query(
+            "tool", arrayOf("sample_path", "expected_sha256"),
+            "id=? AND builtin=1 AND status=?", arrayOf(id.toString(), STATUS_NORMAL),
+            null, null, null,
+        ).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.isNull(0) || cursor.isNull(1)) return null
+            cursor.getString(0) to cursor.getString(1)
+        }
+        val (path, digest) = metadata
+        if (!HEALTH_DIGEST.matches(digest)) return null
+        return try {
+            val root = toolsDirectory.canonicalFile.toPath()
+            val stored = File(path)
+            if (!stored.isAbsolute) return null
+            val file = stored.canonicalFile
+            if (!file.toPath().startsWith(root) || !file.isFile || !file.canRead()) return null
+            HealthSample(file, digest)
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
     internal fun markBuiltInHealthStale(id: Long): Boolean = helper.writableDatabase.update(
         "tool",
         ContentValues().apply { put("status", STATUS_STALE) },
@@ -183,6 +210,7 @@ class ToolRepository(
         const val STATUS_PENDING = "pending"
         const val STATUS_NORMAL = "normal"
         const val STATUS_STALE = "stale"
+        private val HEALTH_DIGEST = Regex("[a-f0-9]{64}")
         private val STATUSES = setOf(STATUS_PENDING, STATUS_NORMAL, STATUS_STALE)
         private val EXTENSION_PATTERN = Regex("[a-z0-9][a-z0-9+_-]{0,31}")
         private val ISO_UTC_PATTERN = Regex("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z")

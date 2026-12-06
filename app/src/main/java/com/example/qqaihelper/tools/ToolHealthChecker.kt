@@ -1,6 +1,7 @@
 package com.example.qqaihelper.tools
 
 import com.example.qqaihelper.agent.PythonResult
+import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -12,6 +13,12 @@ internal class ToolHealthChecker(private val repository: ToolRepository) {
     enum class Status { HEALTHY, STALE, UNKNOWN }
 
     data class Observation(val expectedSha256: String, val output: PythonResult)
+
+    suspend fun checkStoredSamples(run: suspend (ToolRepository.Tool, File) -> PythonResult): Map<Long, Status> =
+        check { tool ->
+            val sample = repository.builtInHealthSample(tool.id) ?: return@check null
+            Observation(sample.expectedSha256, run(tool, sample.file))
+        }
 
     suspend fun check(observe: suspend (ToolRepository.Tool) -> Observation?): Map<Long, Status> =
         withContext(Dispatchers.IO) {
