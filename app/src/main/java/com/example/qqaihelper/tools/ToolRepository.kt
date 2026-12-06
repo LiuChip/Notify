@@ -157,15 +157,23 @@ class ToolRepository(
         }
     }
 
-    internal fun markBuiltInHealthStale(tool: Tool, sample: HealthSample?): Boolean {
-        val selection = "id=? AND builtin=1 AND status=? AND script_path=?"
-        val args = arrayOf(tool.id.toString(), STATUS_NORMAL, tool.scriptPath)
-        return helper.writableDatabase.update(
-            "tool",
-            ContentValues().apply { put("status", STATUS_STALE) },
-            if (sample == null) selection else "$selection AND sample_path=? AND expected_sha256=?",
-            if (sample == null) args else args + arrayOf(sample.storedPath, sample.expectedSha256),
-        ) == 1
+    internal fun recordBuiltInHealth(tool: Tool, sample: HealthSample?, matched: Boolean): Boolean {
+        val outcome = if (matched) "success_count=success_count+1"
+            else "failure_count=failure_count+1, status='stale'"
+        val sampleSelection = if (sample == null) "" else " AND sample_path=? AND expected_sha256=?"
+        return helper.writableDatabase.compileStatement(
+            "UPDATE tool SET use_count=use_count+1, $outcome " +
+                "WHERE id=? AND builtin=1 AND status=? AND script_path=?$sampleSelection"
+        ).use { statement ->
+            statement.bindLong(1, tool.id)
+            statement.bindString(2, STATUS_NORMAL)
+            statement.bindString(3, tool.scriptPath)
+            if (sample != null) {
+                statement.bindString(4, sample.storedPath)
+                statement.bindString(5, sample.expectedSha256)
+            }
+            statement.executeUpdateDelete() == 1
+        }
     }
 
     fun recordUse(id: Long, succeeded: Boolean, at: String) {

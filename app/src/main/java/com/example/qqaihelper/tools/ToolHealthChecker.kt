@@ -33,12 +33,17 @@ internal class ToolHealthChecker(private val repository: ToolRepository) {
                     val observation = observe(tool)
                     currentCoroutineContext().ensureActive()
                     val output = observation?.output as? PythonResult.Completed
-                    val status = when {
-                        output == null || !SHA256.matches(observation.expectedSha256) -> Status.UNKNOWN
-                        output.exitCode != 0 -> Status.UNKNOWN
-                        sha256(output.stdout) == observation.expectedSha256 -> Status.HEALTHY
-                        repository.markBuiltInHealthStale(tool, observation.storedSample) -> Status.STALE
-                        else -> Status.UNKNOWN
+                    val status = if (output == null || output.exitCode != 0 ||
+                        !SHA256.matches(observation.expectedSha256)
+                    ) {
+                        Status.UNKNOWN
+                    } else {
+                        val matched = sha256(output.stdout) == observation.expectedSha256
+                        when {
+                            !repository.recordBuiltInHealth(tool, observation.storedSample, matched) -> Status.UNKNOWN
+                            matched -> Status.HEALTHY
+                            else -> Status.STALE
+                        }
                     }
                     put(tool.id, status)
                 }

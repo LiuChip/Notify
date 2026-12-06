@@ -96,6 +96,11 @@ class ToolHealthCheckerTest {
                     assertEquals(ToolHealthChecker.Status.UNKNOWN, result[offline.id])
                     assertEquals("normal", repository.get(offline.id)?.status)
                     assertEquals("stale", repository.get(changed.id)?.status)
+                    assertEquals(1L, repository.get(matching.id)?.successCount?.toLong())
+                    assertEquals(1L, repository.get(changed.id)?.failureCount?.toLong())
+                    assertEquals(0L, repository.get(missing.id)?.useCount?.toLong())
+                    assertEquals(0L, repository.get(offline.id)?.useCount?.toLong())
+                    assertEquals(0L, repository.get(thirdParty.id)?.useCount?.toLong())
                     assertTrue(File(changed.scriptPath).isFile)
                     assertTrue(fixture.isFile)
                 }
