@@ -208,6 +208,27 @@ class CaptureRuleRepositoryTest {
     }
 
     @Test
+    fun addingDisabledRulePreservesAnExistingConfigurationAndItsStats() {
+        val repository = CaptureRuleRepository(context, helper)
+        val stats = RuleStatsRepository(helper)
+        val day = java.time.LocalDate.parse("2026-12-06")
+        val existing = CaptureRule("com.example.existing", true, listOf("meeting"), KeywordMode.AND, true, "Keep meetings")
+        repository.save(existing)
+        val recorded = RuleStats(4, 3, 1, 1)
+        stats.record(existing.packageName, day, recorded)
+
+        repository.addDisabledIfAbsent(existing.packageName)
+        repository.addDisabledIfAbsent("com.example.new")
+
+        assertEquals(existing, repository.get(existing.packageName))
+        assertEquals(recorded, stats.lastSevenDays(existing.packageName, day))
+        assertEquals(
+            CaptureRule("com.example.new", false, emptyList(), KeywordMode.OR, false, null),
+            repository.get("com.example.new")
+        )
+    }
+
+    @Test
     fun crudRoundTripsAllFieldsAndDeletesOnlyRequestedRule() {
         val repository = CaptureRuleRepository(context, helper)
         repository.save(CaptureRule("com.example.one", true, listOf("投票", "会议"), KeywordMode.AND, true, "保留含地点的通知"))

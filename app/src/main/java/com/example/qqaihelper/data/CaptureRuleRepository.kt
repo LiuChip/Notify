@@ -84,6 +84,19 @@ class CaptureRuleRepository(
         }
     }
 
+    /** Add an empty, disabled rule only if another writer has not already configured the app. */
+    fun addDisabledIfAbsent(packageName: String) {
+        require(packageName.isNotBlank()) { "Package name must not be blank" }
+        val rule = CaptureRule(packageName, false, emptyList(), KeywordMode.OR, false, null)
+        insertIfAbsent(helper.writableDatabase, rule)
+    }
+
+    /** Change capture enablement for an existing rule while preserving its filters. */
+    fun setEnabled(packageName: String, enabled: Boolean) {
+        val values = ContentValues().apply { put(COLUMN_ENABLED, if (enabled) 1 else 0) }
+        helper.writableDatabase.update(TABLE, values, "$COLUMN_PACKAGE = ?", arrayOf(packageName))
+    }
+
     /** Update both filter stages atomically without changing the capture allowlist. */
     fun updateFilters(
         packageName: String,

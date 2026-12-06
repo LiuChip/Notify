@@ -7,10 +7,8 @@ import android.widget.TextView
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.BaseActivity
 import com.example.qqaihelper.HomeActivity
-import com.example.qqaihelper.MainActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.data.CaptureRule
-import com.example.qqaihelper.data.KeywordMode
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlinx.coroutines.Dispatchers
@@ -99,7 +97,7 @@ class RulesActivity : BaseActivity() {
                 isEnabled = false
                 lifecycleScope.launch {
                     withContext(Dispatchers.IO) {
-                        rules.save(rule.copy(enabled = checked))
+                        rules.setEnabled(rule.packageName, checked)
                     }
                     refresh()
                 }
@@ -114,11 +112,7 @@ class RulesActivity : BaseActivity() {
             onPackagesSelected = { selected ->
                 lifecycleScope.launch {
                     withContext(Dispatchers.IO) {
-                        selected.forEach { packageName ->
-                            if (rules.get(packageName) == null) {
-                                rules.save(CaptureRule(packageName, false, emptyList(), KeywordMode.OR, false, null))
-                            }
-                        }
+                        selected.forEach(rules::addDisabledIfAbsent)
                     }
                     refresh()
                 }
