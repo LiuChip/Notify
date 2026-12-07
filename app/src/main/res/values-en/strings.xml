@@ -2,7 +2,6 @@
 <resources>
     <string name="app_name">messageAIHelper</string>
     <string name="docx_preview_title">Document preview</string>
-    <string name="ocr_preview_title">Recognized text preview</string>
     <string name="docx_preview_text">Document text</string>
     <string name="docx_preview_image">Document image %1$d</string>
     <string name="docx_preview_confirm">Confirm and analyze</string>

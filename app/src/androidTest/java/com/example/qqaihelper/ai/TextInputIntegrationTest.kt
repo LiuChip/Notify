@@ -39,7 +39,6 @@ import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ProfileRepository
 import com.example.qqaihelper.data.ScheduleDbHelper
 import com.example.qqaihelper.data.ScheduleTime
-import com.example.qqaihelper.tools.OcrPreview
 import com.example.qqaihelper.ui.AnalysisState
 import com.example.qqaihelper.ui.InputViewModel
 import java.util.concurrent.CountDownLatch
@@ -287,38 +286,6 @@ class TextInputIntegrationTest {
         assertTrue("Unexpected analysis state: $state", state is AnalysisState.Success)
         assertEquals("Document meeting", items.get((state as AnalysisState.Success).itemIds.single())?.title)
         assertEquals(2L, countRows("item"))
-    }
-
-    @Test
-    fun ocrConfirmationSendsOnlyReviewedTextThroughDocumentAnalysis() {
-        val uri = "content://test.images/private-calendar.jpg"
-        val rawText = "Original recognition 08:00"
-        val editedText = "Reviewed meeting 10:00"
-        val clock = FixedClock(NOW)
-        val prompts = mutableListOf<String>()
-        val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
-            override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
-                prompts.add(user)
-                return """{"action":"ignore","confidence":0.9,"reason":"test"}"""
-            }
-        }, clock)
-        val viewModel = InputViewModel(coordinator, DecisionApplier(items, events, drafts, helper, clock)) {
-            items.queryEffective(NOW)
-        }
-
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val preview = checkNotNull(OcrPreview.create(uri, rawText))
-            assertEquals(AnalysisState.Idle, viewModel.state.value)
-            val document = checkNotNull(preview.confirm(editedText))
-            viewModel.analyzeConfirmedDocument(document.text, document.documentUri)
-        }
-
-        assertEquals(AnalysisState.Ignored, awaitState(viewModel))
-        val prompt = prompts.single()
-        assertEquals(editedText, prompt.substringAfter("正文：\n"))
-        assertTrue(!prompt.contains(rawText))
-        assertTrue(!prompt.contains(uri))
-        assertEquals(1L, countRows("audit_log"))
     }
 
     @Test
