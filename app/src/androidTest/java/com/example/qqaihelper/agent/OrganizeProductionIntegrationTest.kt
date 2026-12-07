@@ -153,6 +153,38 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun packagedTermuxCancelsPreviewWithAppClockWithoutChangingSchedule() = runBlocking {
+        org.junit.Assume.assumeTrue(
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true"
+        )
+        context.assets.open("bootstrap-arm64-v8a.zip.sha256").use { assertTrue(it.read() != -1) }
+        val now = "2035-01-02T03:04:05.000Z"
+        val graph = AppGraph(context, object : com.example.qqaihelper.data.Clock {
+            override fun now() = java.time.Instant.parse(now).toEpochMilli()
+        })
+        try {
+            var rounds = 0
+            val flow = graph.createOrganizer(object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
+                    if (++rounds == 1) """{"tool":"create_event","args":{"title":"Cancelled review"}}"""
+                    else """{"final":"preview-ready"}"""
+            })
+            val review = flow.propose("Create a review event")
+            assertEquals(1, review.changes.size)
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(review))
+            assertEquals(ChangeTransactionStore.Status.STALE, flow.cancel(review))
+            graph.helper.readableDatabase.rawQuery(
+                "SELECT rolled_back_at FROM change_transaction WHERE id=?", arrayOf(review.id)
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(now, cursor.getString(0))
+            }
+            assertTrue(graph.events.listWithSummary().isEmpty())
+        } finally {
+            graph.close()
+        }
+    }
+
     @Test fun deleteItemsStagesBothRowsAndSupportsUndo() = runBlocking {
         val graph = AppGraph(context)
         try {

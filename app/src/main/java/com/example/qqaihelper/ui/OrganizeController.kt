@@ -67,12 +67,7 @@ internal class OrganizeController(
             }
             override suspend fun discard(transactionId: String) {
                 try {
-                    val transactions = transactionTools ?: graph.loadOrganizerTransactions().also { transactionTools = it }
-                    if (transactions != null && store.isCurrentPythonProposal(transactionId)) {
-                        transactions.rollback(graph.databaseFile, transactionId, graph.isoNow())
-                    } else {
-                        store.rollback(transactionId, graph.isoNow())
-                    }
+                    rollbackProposal(transactionId)
                 } finally { tools.finish(transactionId) }
             }
         }, tools::dispatch)
@@ -120,11 +115,24 @@ internal class OrganizeController(
         }
     }
 
+    private suspend fun rollbackProposal(id: String): ChangeTransactionStore.Status {
+        val now = graph.isoNow()
+        val transactions = transactionTools
+        if (transactions == null || !store.isCurrentPythonProposal(id)) {
+            return store.rollback(id, now)
+        }
+        return if (transactions.rollback(graph.databaseFile, id, now)) {
+            ChangeTransactionStore.Status.ROLLED_BACK
+        } else {
+            ChangeTransactionStore.Status.STALE
+        }
+    }
+
     suspend fun cancel(review: Review): ChangeTransactionStore.Status =
         withContext(NonCancellable + Dispatchers.IO) {
             operationLock.withLock {
                 permission.require("rollback_transaction", RunPhase.ROLLBACK)
-                store.rollback(review.id).also { runState.rollback(review.runId) }
+                rollbackProposal(review.id).also { runState.rollback(review.runId) }
             }
         }
 
