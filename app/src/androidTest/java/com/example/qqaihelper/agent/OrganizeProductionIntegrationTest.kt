@@ -725,6 +725,132 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun lostCommitAcknowledgementRecoversAppliedTransactionAndUndoCredential() = runBlocking {
+        checkWriterTimeout(WriterOperation.COMMIT, afterWrite = true)
+    }
+
+    @Test fun commitTimeoutBeforeWriteLeavesScheduleUnchanged() = runBlocking {
+        checkWriterTimeout(WriterOperation.COMMIT, afterWrite = false)
+    }
+
+    @Test fun lostUndoAcknowledgementRecoversRolledBackTransactionAndConsumesCredential() = runBlocking {
+        checkWriterTimeout(WriterOperation.UNDO, afterWrite = true)
+    }
+
+    @Test fun undoTimeoutBeforeWritePreservesAppliedTransactionAndAllowsRetry() = runBlocking {
+        checkWriterTimeout(WriterOperation.UNDO, afterWrite = false)
+    }
+
+    private enum class WriterOperation(val scriptName: String) {
+        COMMIT("organize_commit.py"), UNDO("organize_undo.py")
+    }
+
+    private fun assertWriterState(graph: AppGraph, id: String, status: String, hasEvent: Boolean) {
+        graph.helper.readableDatabase.rawQuery(
+            "SELECT status, undo_token_hash FROM change_transaction WHERE id=? AND kind='organizer'",
+            arrayOf(id)
+        ).use {
+            assertTrue("Expected organizer transaction $id", it.moveToFirst())
+            assertEquals(status, it.getString(0))
+            assertEquals(status == "applied", !it.isNull(1))
+        }
+        val titles = graph.events.listWithSummary().map { it.title }
+        assertEquals(if (hasEvent) listOf("Quarterly review") else emptyList<String>(), titles)
+    }
+
+    private suspend fun checkWriterTimeout(operation: WriterOperation, afterWrite: Boolean) {
+        org.junit.Assume.assumeTrue(
+            "Packaged Python runtime required",
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true"
+        )
+        val graph = AppGraph(context)
+        val runtimeRoot = File(context.noBackupFilesDir, "organizer-writer-test-${UUID.randomUUID()}")
+        try {
+            val scripts = BuiltInOrganizerScripts(File(runtimeRoot, "scripts"), context.assets)
+                .install().associateBy(File::getName)
+            val commit = scripts.getValue(WriterOperation.COMMIT.scriptName)
+            val undo = scripts.getValue(WriterOperation.UNDO.scriptName)
+            val runner = checkNotNull(PackagedPythonRuntime(
+                File(context.applicationInfo.nativeLibraryDir), File(runtimeRoot, "runtime"), context.assets::open
+            ).open(listOf(commit, undo)))
+            val requests = File(runtimeRoot, "requests")
+            val faultScript = scripts.getValue(operation.scriptName)
+            val isUndo = operation == WriterOperation.UNDO
+            val testVault = vault
+            var injected = false
+            var expectedId: String? = null
+            val faultRunner = object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    if (injected || argv.getOrNull(1) != faultScript.absolutePath) {
+                        return runner.run(argv, timeoutMs)
+                    }
+                    assertEquals(graph.databaseFile.absolutePath, argv[2])
+                    val request = org.json.JSONObject(File(argv[3]).readText())
+                    val id = request.getString("transaction_id")
+                    assertEquals(expectedId, id)
+                    assertWriterState(graph, id, if (isUndo) "applied" else "proposed", hasEvent = isUndo)
+                    if (afterWrite) {
+                        val actual = runner.run(argv, timeoutMs)
+                        assertTrue("Packaged writer must complete before discarding its reply",
+                            actual is PythonResult.Completed && actual.exitCode == 0)
+                        val reply = org.json.JSONObject((actual as PythonResult.Completed).stdout)
+                        assertTrue(reply.optJSONArray("item_ids") != null)
+                        assertWriterState(graph, id, if (isUndo) "rolled_back" else "applied", hasEvent = !isUndo)
+                    }
+                    injected = true
+                    return PythonResult.TimedOut
+                }
+            }
+            val flow = organizer(graph, loadWriters = {
+                OrganizeController.Writers(
+                    PythonOrganizerWriter(commit, requests, faultRunner),
+                    PythonOrganizerWriter(undo, requests, faultRunner)
+                )
+            })
+            val review = flow.propose("Create a review event")
+            val id = review.id
+            expectedId = id
+            if (isUndo) {
+                assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
+                assertEquals(id, flow.latestUndo())
+                val token = checkNotNull(testVault.load(id))
+                if (afterWrite) {
+                    assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(id).status)
+                } else {
+                    assertTrue(runCatching { flow.undo(id) }.exceptionOrNull() is AgentLoopFailure)
+                    assertTrue(injected)
+                    assertWriterState(graph, id, "applied", hasEvent = true)
+                    assertEquals(token, testVault.load(id))
+                    assertEquals(id, flow.latestUndo())
+                    assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(id).status)
+                }
+                assertWriterState(graph, id, "rolled_back", hasEvent = false)
+                assertNull(testVault.load(id))
+                assertEquals(ChangeTransactionStore.Status.STALE, flow.undo(id).status)
+            } else if (afterWrite) {
+                assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
+                assertTrue(injected)
+                assertWriterState(graph, id, "applied", hasEvent = true)
+                checkNotNull(testVault.load(id))
+                assertEquals(id, flow.latestUndo())
+                assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(id).status)
+                assertWriterState(graph, id, "rolled_back", hasEvent = false)
+                assertNull(testVault.load(id))
+            } else {
+                assertTrue(runCatching { flow.apply(review) }.exceptionOrNull() is AgentLoopFailure)
+                assertWriterState(graph, id, "rolled_back", hasEvent = false)
+                assertNull(flow.latestUndo())
+                assertEquals(ChangeTransactionStore.Status.STALE, flow.undo(id).status)
+            }
+            assertTrue("Expected the targeted writer timeout", injected)
+            assertNull(flow.latestUndo())
+            assertTrue("Writer payload files should be removed", requests.listFiles().orEmpty().isEmpty())
+        } finally {
+            graph.close()
+            runtimeRoot.deleteRecursively()
+        }
+    }
+
     @Test fun runtimeLoadFailureStopsBeforeModelOrTransaction() = runBlocking {
         val graph = AppGraph(context)
         try {
@@ -753,7 +879,8 @@ class OrganizeProductionIntegrationTest {
         graph: AppGraph,
         runs: Int = 1,
         toolCall: String = """{"tool":"create_event","args":{"title":"Quarterly review"}}""",
-        pythonCreateEvent: PythonCreateEventTool? = null
+        pythonCreateEvent: PythonCreateEventTool? = null,
+        loadWriters: () -> OrganizeController.Writers? = { null }
     ): OrganizeController =
         OrganizeController(graph, object : LlmClient {
             private val replies = ArrayDeque(List(runs) {
@@ -763,5 +890,5 @@ class OrganizeProductionIntegrationTest {
                 )
             }.flatten())
             override suspend fun complete(system: String, user: String, timeoutMs: Long) = replies.removeFirst()
-        }, vault, pythonCreateEvent = pythonCreateEvent)
+        }, vault, pythonCreateEvent = pythonCreateEvent, loadWriters = loadWriters)
 }
