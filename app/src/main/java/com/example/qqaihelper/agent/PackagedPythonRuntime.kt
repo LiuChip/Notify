@@ -18,8 +18,8 @@ internal class PackagedPythonRuntime(
 
         val checksum = try {
             openAsset("$ARCHIVE.sha256")
-        } catch (_: FileNotFoundException) {
-            return null
+        } catch (cause: FileNotFoundException) {
+            throw IOException("Missing packaged Python checksum record", cause)
         }
         val digest = checksum.buffered().use { input ->
             val record = buildString {

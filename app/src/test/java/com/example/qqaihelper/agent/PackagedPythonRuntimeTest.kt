@@ -27,13 +27,14 @@ class PackagedPythonRuntimeTest {
         assertFalse(root.exists())
     }
 
-    @Test fun missingDigestDoesNotReadArchive() {
+    @Test fun installedExecutableWithoutDigestFailsWithoutReadingArchive() {
         files.newFile("libpython3.so").setExecutable(true)
         val runtime = PackagedPythonRuntime(files.root, File(files.root, "runtime")) { name ->
             check(name == "bootstrap-arm64-v8a.zip.sha256")
             throw FileNotFoundException(name)
         }
-        assertNull(runtime.open(emptyList()))
+        val failure = assertThrows(IOException::class.java) { runtime.open(emptyList()) }
+        assertEquals("Missing packaged Python checksum record", failure.message)
     }
 
     @Test fun verifiedArchiveProvidesLibraryToAllowlistedScript() = runBlocking {
