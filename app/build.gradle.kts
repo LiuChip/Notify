@@ -18,9 +18,32 @@ val hasSigningConfig =
 
 val task33NativeLauncherSpike = providers.gradleProperty("task33NativeLauncherSpike").orNull == "true"
 val task33CpythonSpike = providers.gradleProperty("task33CpythonSpike").orNull == "true"
+val termuxPayload = providers.gradleProperty("termuxPayloadDir").orNull?.let { rootProject.file(it) }
+val termuxAssets = layout.buildDirectory.dir("generated/termuxAssets")
+
+if (termuxPayload != null) {
+    require(!task33NativeLauncherSpike && !task33CpythonSpike) {
+        "Build the packaged Termux runtime separately from the Task 33 probes"
+    }
+    val requiredFiles = listOf(
+        "bootstrap-arm64-v8a.zip", "bootstrap-arm64-v8a.zip.sha256", "jniLibs/arm64-v8a/libpython3.so"
+    )
+    require(requiredFiles.all { termuxPayload.resolve(it).isFile }) {
+        "Incomplete Termux payload in $termuxPayload; build and verify it before setting termuxPayloadDir"
+    }
+    val stageTermuxAssets = tasks.register<Sync>("stageTermuxAssets") {
+        from(termuxPayload) { include(requiredFiles.take(2)) }
+        into(termuxAssets)
+    }
+    tasks.named("preBuild").configure { dependsOn(stageTermuxAssets) }
+}
 
 android {
     sourceSets.getByName("main").assets.srcDir("src/main/python")
+    if (termuxPayload != null) {
+        sourceSets.getByName("main").assets.srcDir(termuxAssets.get().asFile)
+        sourceSets.getByName("main").jniLibs.srcDir(termuxPayload.resolve("jniLibs"))
+    }
 
     if (task33NativeLauncherSpike) {
         sourceSets.getByName("debug").jniLibs.srcDir(rootProject.file(".tooling/task33-native-launcher/jniLibs"))

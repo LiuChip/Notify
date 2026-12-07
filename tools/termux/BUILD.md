@@ -17,6 +17,17 @@ Output is `OUT/jniLibs/arm64-v8a/libpython3.so` (a PIE executable despite the An
 
 The data ZIP is deterministic (`zip -X`) and has a sibling SHA-256 file. Do not create or commit a checksum until a real payload is built. `verify_bootstrap.sh` rejects absent artifacts, hash mismatch, non-AArch64/non-PIE ELF, LOAD alignment below 16 KiB, and missing `lib/python3/` or internal manifest.
 
+## Include a verified payload in an APK
+
+Run the verifier with the pinned NDK's `llvm-readelf` on `PATH`. Then pass the same output directory to Gradle:
+
+```sh
+bash tools/termux/verify_bootstrap.sh "$OUT"
+bash ./gradlew :app:assembleDebug -PtermuxPayloadDir="$OUT"
+```
+
+Gradle checks that the expected files exist; it does not replace the offline verifier. It packages the ZIP and its digest as assets, and native files from `OUT/jniLibs` as APK native libraries. Omit the property for a build without the runtime. Do not combine it with either Task 33 probe option.
+
 ## Reproducibility and safety
 
 - No Docker daemon is required by these scripts; if using a container, pin its digest and execute only reviewed build instructions.
