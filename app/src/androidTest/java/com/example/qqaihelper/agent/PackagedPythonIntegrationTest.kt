@@ -2,8 +2,8 @@ package com.example.qqaihelper.agent
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.example.qqaihelper.tools.BuiltInDocxScript
-import com.example.qqaihelper.tools.DocxDocumentAdapter
+import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.tools.DocumentFormat
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
@@ -41,18 +41,9 @@ class PackagedPythonIntegrationTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "packaged-docx-test-").toFile()
         try {
-            val script = BuiltInDocxScript(File(root, "tools"), context.assets).install()
-            val runtime = requireNotNull(PackagedPythonRuntime(
-                File(context.applicationInfo.nativeLibraryDir), File(root, "runtime"), context.assets::open
-            ).open(listOf(script)))
-            val runner = object : PythonRunner {
-                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult =
-                    runtime.run(argv, timeoutMs).also { result ->
-                        if (result is PythonResult.Completed) assertEquals(result.stderr, 0, result.exitCode)
-                    }
-            }
             val previews = File(root, "previews")
-            DocxDocumentAdapter(previews, script, runner).parse {
+            val adapter = AppGraph(context).documentAdapter(DocumentFormat.DOCX, previews)
+            adapter.parse {
                 DeflatedDocxFixture.bytes().inputStream()
             }.use { preview ->
                 assertEquals("日程\n\n![Fixture](image-1.png)", preview.markdown)

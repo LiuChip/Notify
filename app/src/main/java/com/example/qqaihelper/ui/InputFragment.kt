@@ -19,18 +19,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
-import com.example.qqaihelper.agent.TermuxPythonRunner
-import com.example.qqaihelper.tools.BuiltInDocxScript
 import com.example.qqaihelper.input.AudioAnalysis
 import com.example.qqaihelper.input.AudioInputController
 import com.example.qqaihelper.input.AudioInputState
 import com.example.qqaihelper.input.CloudAudioTranscriber
 import com.example.qqaihelper.tools.DocumentFormat
 import com.example.qqaihelper.tools.DocumentPreviewSession
-import com.example.qqaihelper.tools.DocxDocumentAdapter
 import com.example.qqaihelper.tools.DocxPreviewException
 import com.example.qqaihelper.tools.showDocxPreviewDialog
-import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -179,20 +175,16 @@ class InputFragment : Fragment() {
         result.text = ""
         documentJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val (format, script) = withContext(Dispatchers.IO) {
-                    val format = uri.takeIf { it.scheme == "content" }
+                val format = withContext(Dispatchers.IO) {
+                    uri.takeIf { it.scheme == "content" }
                         ?.let { context.contentResolver.getType(it) }
                         ?.let(DocumentFormat::forMimeType)
-                        ?: return@withContext null
-                    val installer = BuiltInDocxScript(File(context.noBackupFilesDir, "builtin-tools"), context.assets)
-                    format to installer.install(format)
                 } ?: run {
                     result.setText(R.string.docx_open_failed)
                     return@launch
                 }
-                val preview = DocxDocumentAdapter(
-                    File(context.cacheDir, "document-previews"), script, TermuxPythonRunner(), format
-                ).parse(context.contentResolver, uri)
+                val preview = HomeActivity.graphFor(context).documentAdapter(format)
+                    .parse(context.contentResolver, uri)
                 val session = DocumentPreviewSession(uri.toString(), preview)
                 try {
                     documentDialog = showDocxPreviewDialog(requireContext(), session) { document ->

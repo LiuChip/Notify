@@ -7,7 +7,11 @@ import com.example.qqaihelper.agent.PackagedPythonRuntime
 import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
+import com.example.qqaihelper.agent.TermuxPythonRunner
+import com.example.qqaihelper.tools.BuiltInDocxScript
 import com.example.qqaihelper.tools.BuiltInOrganizerScripts
+import com.example.qqaihelper.tools.DocumentFormat
+import com.example.qqaihelper.tools.DocxDocumentAdapter
 import com.example.qqaihelper.ai.AnalysisCoordinator
 import com.example.qqaihelper.ai.DecisionApplier
 import com.example.qqaihelper.ai.DeferredLlmClient
@@ -68,16 +72,30 @@ class AppGraph(
         )
     }
 
-    private fun loadOrganizerPythonTools(): OrganizeController.PythonTools? {
-        val nativeDirectory = File(appContext.applicationInfo.nativeLibraryDir)
-        val runtime = PackagedPythonRuntime(
-            nativeDirectory, File(appContext.noBackupFilesDir, "python-runtime"),
+    private val packagedPythonRuntime by lazy {
+        PackagedPythonRuntime(
+            File(appContext.applicationInfo.nativeLibraryDir),
+            File(appContext.noBackupFilesDir, "python-runtime"),
             appContext.assets::open
         )
+    }
+
+    internal suspend fun documentAdapter(
+        format: DocumentFormat,
+        previewRoot: File = File(appContext.cacheDir, "document-previews")
+    ): DocxDocumentAdapter = withContext(Dispatchers.IO) {
+        val script = BuiltInDocxScript(
+            File(appContext.noBackupFilesDir, "builtin-tools"), appContext.assets
+        ).install(format)
+        val runner = packagedPythonRuntime.open(listOf(script)) ?: TermuxPythonRunner()
+        DocxDocumentAdapter(previewRoot, script, runner, format)
+    }
+
+    private fun loadOrganizerPythonTools(): OrganizeController.PythonTools? {
         val scripts = BuiltInOrganizerScripts(
             File(appContext.noBackupFilesDir, "organizer-scripts"), appContext.assets
         ).install().associateBy(File::getName)
-        val runner = runtime.open(scripts.values) ?: return null
+        val runner = packagedPythonRuntime.open(scripts.values) ?: return null
         val database = appContext.getDatabasePath(ScheduleDbHelper.DATABASE_NAME)
         return OrganizeController.PythonTools(
             PythonCreateEventTool(scripts.getValue("organize_create_event.py"), runner),
