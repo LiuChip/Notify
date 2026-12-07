@@ -51,6 +51,10 @@ class RelearnToolAgentTest {
 
         assertEquals(stale.id, result.previousToolId)
         assertNotEquals(stale.id, result.pendingTool.id)
+        assertEquals(stale.id, result.pendingTool.predecessorId)
+        assertEquals(stale.name, result.pendingTool.name)
+        assertEquals(listOf(result.pendingTool, stale), repository.listByName(stale.name))
+        assertNull(repository.approvalFor(result.pendingTool.id))
         assertEquals(ToolRepository.STATUS_PENDING, result.pendingTool.status)
         assertFalse(result.pendingTool.builtin)
         assertEquals(result.pendingTool, repository.get(result.pendingTool.id))

@@ -74,7 +74,7 @@ class RelearnToolAgent(
         check(latest?.status == ToolRepository.STATUS_STALE && latest.scriptPath == old.scriptPath &&
             latest.extensions == old.extensions) { "Original tool changed while relearning" }
         currentCoroutineContext().ensureActive()
-        Proposal(old.id, repository.create(candidate.name, old.extensions, candidate.description, candidate.source, builtin = false))
+        Proposal(old.id, repository.createReplacement(old.id, old.extensions, candidate.description, candidate.source))
     }
 
     private data class Candidate(val name: String, val description: String, val source: String)
