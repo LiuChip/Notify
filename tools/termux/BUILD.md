@@ -58,4 +58,11 @@ The experimental upstream checkout `ee0f661dc396036e091e0c2b46d6bf7f0923c8e1` us
 
 A synthetic XZ tar archive with a `./data/data/probe` member reproduced the same error with GNU tar using the upstream extraction flags (exit 2). In the same container, `bsdtar -xf` unpacked the archive into a separate temporary directory (exit 0), and `cmp` confirmed that the extracted file matched the original. This isolates a difference in the extraction path; it does not prove a kernel root cause or establish that bsdtar preserves the dependency installation semantics. A follow-up in the same pinned image extracted the real `libandroid-support_29-1_aarch64.deb` (SHA-256 `f2f145d6135ad4843ac9670153be3e3944dc1e6f1736d46d2306c28f2b86f517`) with `bsdtar --no-same-owner -xf` into a temporary destination. The extracted `data/data/com.termux/files/usr/lib/libandroid-support.so` matched the archive member byte for byte; a preexisting `data/data` directory kept mode `0700` and its marker file. The real package contained no links, so a separate synthetic archive verified a relative symlink, a hard link, and their target contents.
 
-These probes did not execute package code, extract into the container root, or compare metadata preservation across the complete dependency set. Before using a replacement extractor in a full build, verify its behavior at the actual dependency install location and document the exact patch and dependency pins. No Termux payload was produced.
+A follow-up used the same verified `.deb` at the actual dependency install path in a disposable container without host mounts. With only the `./` member skipped, `bsdtar` preserved `/` but reset the modification times of `/data` and `/data/data` to the archive timestamps. After skipping the explicit entries for those two preexisting directories as well, all three parents retained their mode, UID, GID, and modification time. The extracted library still matched the archived bytes, and the preexisting marker was unchanged. The exact probe command was:
+
+```sh
+bsdtar --no-same-owner -s ',^\./$,,' -s ',^\./data/$,,' \
+  -s ',^\./data/data/$,,' -xf "$archive" -C /
+```
+
+This was a single-package probe with the target library directory already present. It did not execute package code or establish metadata preservation across the complete dependency set. Before retrying the full build, document the exact upstream patch and dependency pins. No Termux payload was produced.
