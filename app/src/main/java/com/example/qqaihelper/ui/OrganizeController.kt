@@ -148,7 +148,16 @@ internal class OrganizeController(
         if (transactions == null || request == null) {
             return store.rollback(id, now)
         }
-        return if (transactions.rollback(graph.databaseFile, request.transactionId, request.lifecycleId, now)) {
+        val acknowledged = try {
+            transactions.rollback(graph.databaseFile, request.transactionId, request.lifecycleId, now)
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            // The rollback can commit even when the interpreter's reply is lost.
+            if (!store.wasProposalRolledBack(request)) throw failure
+            true
+        }
+        return if (acknowledged || store.wasProposalRolledBack(request)) {
             ChangeTransactionStore.Status.ROLLED_BACK
         } else {
             ChangeTransactionStore.Status.STALE

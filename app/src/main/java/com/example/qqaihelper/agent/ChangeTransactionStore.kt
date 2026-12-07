@@ -81,6 +81,13 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         ).use { cursor -> if (!cursor.moveToFirst()) null else BeginRequest(cursor.getString(0), cursor.getString(1), cursor.getString(2)) }
     }
 
+    internal fun wasProposalRolledBack(request: BeginRequest): Boolean = synchronized(lock) {
+        helper.readableDatabase.rawQuery(
+            "SELECT 1 FROM change_transaction WHERE id=? AND lifecycle_id=? AND created_at=? AND kind='organizer' AND status='rolled_back'",
+            arrayOf(request.transactionId, request.lifecycleId, request.createdAt)
+        ).use { it.moveToFirst() }
+    }
+
     internal fun isCurrentPythonProposal(transactionId: String): Boolean = synchronized(lock) {
         helper.readableDatabase.rawQuery(
             "SELECT 1 FROM change_transaction WHERE id=? AND status='proposed' AND kind='organizer' AND lifecycle_id=?",

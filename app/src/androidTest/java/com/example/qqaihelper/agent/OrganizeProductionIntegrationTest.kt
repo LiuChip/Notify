@@ -747,6 +747,59 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun lostRollbackAcknowledgementStillCancelsPreviewAndAllowsNextProposal() = runBlocking {
+        org.junit.Assume.assumeTrue(
+            "Packaged Python runtime required",
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true"
+        )
+        val graph = AppGraph(context)
+        val runtimeRoot = File(context.noBackupFilesDir, "organizer-runtime-${UUID.randomUUID()}")
+        try {
+            graph.ensureColdStart()
+            val scripts = BuiltInOrganizerScripts(File(runtimeRoot, "scripts"), context.assets)
+                .install().associateBy(File::getName)
+            val begin = scripts.getValue("organize_begin_transaction.py")
+            val rollback = scripts.getValue("organize_rollback_transaction.py")
+            val runner = checkNotNull(PackagedPythonRuntime(
+                File(context.applicationInfo.nativeLibraryDir), File(runtimeRoot, "runtime"), context.assets::open
+            ).open(scripts.values))
+            var dropped = false
+            val faultRunner = object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    val actual = runner.run(argv, timeoutMs)
+                    if (!dropped && argv.getOrNull(1) == rollback.absolutePath) {
+                        assertTrue(actual is PythonResult.Completed && actual.exitCode == 0)
+                        graph.helper.readableDatabase.rawQuery(
+                            "SELECT status FROM change_transaction WHERE id=? AND lifecycle_id=?",
+                            arrayOf(argv[3], argv[4])
+                        ).use {
+                            assertTrue(it.moveToFirst())
+                            assertEquals("rolled_back", it.getString(0))
+                        }
+                        dropped = true
+                        return PythonResult.TimedOut
+                    }
+                    return actual
+                }
+            }
+            val responses = ArrayDeque(List(2) {
+                listOf("""{"tool":"create_event","args":{"title":"Quarterly review"}}""", """{"final":"preview-ready"}""")
+            }.flatten())
+            val flow = OrganizeController(graph, object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String = responses.removeFirst()
+            }, vault, loadTransactions = { PythonBeginTransaction(begin, rollback, faultRunner) })
+            val review = flow.propose("cancel this proposal")
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(review))
+            assertTrue(dropped)
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            val next = flow.propose("next proposal")
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(next))
+        } finally {
+            graph.close()
+            runtimeRoot.deleteRecursively()
+        }
+    }
+
     @Test fun lostCommitAcknowledgementRecoversAppliedTransactionAndUndoCredential() = runBlocking {
         checkWriterTimeout(WriterOperation.COMMIT, afterWrite = true)
     }
