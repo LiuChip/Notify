@@ -85,7 +85,15 @@ class OrganizeProductionIntegrationTest {
         }
         val second = AppGraph(context)
         try {
-            val flow = organizer(second)
+            val packaged = androidx.test.platform.app.InstrumentationRegistry.getArguments()
+                .getString("packagedPython") == "true"
+            val flow = if (packaged) {
+                context.assets.open("bootstrap-arm64-v8a.zip.sha256").use { assertTrue(it.read() != -1) }
+                second.createOrganizer(object : LlmClient {
+                    override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
+                        error("Undo must not call the model")
+                }, vault)
+            } else organizer(second)
             assertEquals(id, flow.latestUndo())
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(id).status)
             assertTrue(second.events.listWithSummary().isEmpty())

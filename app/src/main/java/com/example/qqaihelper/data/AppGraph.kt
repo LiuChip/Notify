@@ -74,9 +74,11 @@ class AppGraph(
         createOrganizer(DeferredLlmClient { OpenAiCompatibleClient.from(appContext) })
     }
 
-    internal fun createOrganizer(model: LlmClient): OrganizeController = OrganizeController(
-        this, model,
-        OrganizeUndoVault(File(appContext.noBackupFilesDir, "organizer-undo")),
+    internal fun createOrganizer(
+        model: LlmClient,
+        vault: OrganizeUndoVault = OrganizeUndoVault(File(appContext.noBackupFilesDir, "organizer-undo"))
+    ): OrganizeController = OrganizeController(
+        this, model, vault,
         loadPythonTools = ::loadOrganizerPythonTools,
         loadWriters = ::loadOrganizerWriters
     )
