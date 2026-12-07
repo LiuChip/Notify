@@ -55,6 +55,26 @@ class PackagedPythonIntegrationTest {
         }
     }
 
+    @Test fun apkRuntimePreviewsPdf() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("packagedPython") == "true")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val root = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "packaged-pdf-test-").toFile()
+        try {
+            val previews = File(root, "previews")
+            val adapter = AppGraph(context).documentAdapter(DocumentFormat.PDF, previews)
+            adapter.parse {
+                instrumentation.context.assets.open("packaged-two-pages.pdf")
+            }.use { preview ->
+                assertEquals("## Page 1\n\nFirst \\*meeting\\*\n\n## Page 2\n\nSecond reminder", preview.markdown)
+                assertTrue(preview.images.isEmpty())
+            }
+            assertTrue(checkNotNull(previews.list()).isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun assertScript(source: String, expected: String) = runBlocking {
         val registry = InstrumentationRegistry.getInstrumentation()
         assumeTrue(InstrumentationRegistry.getArguments().getString("packagedPython") == "true")
