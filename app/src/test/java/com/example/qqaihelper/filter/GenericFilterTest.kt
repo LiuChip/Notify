@@ -5,6 +5,7 @@ import com.example.qqaihelper.ai.LlmException
 import com.example.qqaihelper.data.CaptureRule
 import com.example.qqaihelper.data.KeywordMode
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -41,6 +42,33 @@ class GenericFilterTest {
     @Test fun transportFailureKeepsTheWholeBatch() = runBlocking {
         val filter = GenericFilter(client { _, _, _ -> throw LlmException("Connection failed") })
         assertEquals(listOf(true, true, true), filter.filter(rule, messages).map { it.keep })
+    }
+
+    @Test fun missingProviderConfigurationKeepsTheWholeBatch() = runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val deferred = com.example.qqaihelper.ai.DeferredLlmClient {
+            com.example.qqaihelper.ai.OpenAiCompatibleClient.from(context)
+        }
+        val kept = GenericFilter(deferred).filter(rule, messages)
+        assertEquals(messages.indices.toList(), kept.map { it.index })
+        assertEquals(listOf(true, true, true), kept.map { it.keep })
+    }
+
+    @Test fun callerCancellationIsNotConvertedToAKeepDecision() = runBlocking {
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val filter = GenericFilter(client { _, _, _ ->
+            entered.complete(Unit)
+            awaitCancellation()
+        })
+        var returned = false
+        val call = launch {
+            filter.filter(rule, messages)
+            returned = true
+        }
+        entered.await()
+        call.cancel()
+        call.join()
+        org.junit.Assert.assertFalse(returned)
     }
 
     private fun client(reply: suspend (String, String, Long) -> String): LlmClient = object : LlmClient {
