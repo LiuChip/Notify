@@ -12,7 +12,19 @@ Release gate: only complete, accepted batches are pushed to the fork. For each a
 | Batch 6 — tool management | Review isolated pending-replacement logic and approval boundaries independently. | Integrate approval/UI and verify real sample execution once the runtime contract is stable. |
 | Batch 7 — multimodal | Review offline OCR, audio confirmation, and document converter slices independently. | Package Android OCR and verify camera/gallery on device; run live audio only with an explicitly configured provider. |
 
-Use a new independent agent for each review or non-overlapping change. Restrict each implementation to its board write scope; the lead serializes Gradle, Docker and emulator work to avoid races and memory pressure, and shuts down its processes when done. If a shared interface changes, notify its consumers and rerun their affected acceptance checks before integrating. A host test, a mock integration, or a read-only review does not certify a physical-device criterion.
+Keep reviews independent of implementation. Resume an interrupted agent by messaging it to continue from its existing work; create a replacement only if it cannot resume. Restrict each implementation to its board write scope; the lead serializes Gradle, Docker and emulator work to avoid races and memory pressure, and shuts down its processes when done. If a shared interface changes, notify its consumers and rerun their affected acceptance checks before integrating. A host test, a mock integration, or a read-only review does not certify a physical-device criterion.
+
+## Implementation lanes — 2026-12-07
+
+The code is not feature-complete. Continue the following slices without waiting for physical-device sign-off:
+
+| Team task | Implementation | Integration dependency |
+| --- | --- | --- |
+| 25 | Stop a cancelled notification from writing after it waits for the SQLite writer. Prove a later notification still runs. | Notification candidate must be rebuilt from the corrected commit. |
+| 26 | Connect camera and gallery OCR to editable preview and explicit submission. | End-to-end offline Chinese OCR still requires a packaged Android engine and model. |
+| 27 | Persist pending tool replacements and record approval atomically before any execution wiring. | Runtime integration and explicit authorization remain separate; pending tools must not execute. |
+
+Physical notification delivery and the full-device regression are verification gates, not prerequisites for these implementation slices. Keep shared Gradle and emulator use serialized.
 
 ## Batch 3 checkpoint — 2026-12-07
 
