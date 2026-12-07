@@ -16,7 +16,13 @@ internal class BuiltInOrganizerScripts(private val root: File, private val asset
             "organize_create_event.py",
             "organize_begin_transaction.py",
             "organize_rollback_transaction.py",
-            "organize_stage_operation.py"
+            "organize_stage_operation.py",
+            "organize_commit.py",
+            "organize_undo.py",
+            "organize_apply_operations.py",
+            "organize_commit_guard.py",
+            "organize_refresh_event.py",
+            "organize_reminder_outbox.py"
         )
     }
 }
