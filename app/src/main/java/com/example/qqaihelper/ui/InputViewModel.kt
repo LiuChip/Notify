@@ -1,5 +1,6 @@
 package com.example.qqaihelper.ui
 
+import androidx.annotation.MainThread
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
@@ -32,13 +33,23 @@ class InputViewModel(
     private val _state = MutableLiveData<AnalysisState>(AnalysisState.Idle)
     val state: LiveData<AnalysisState> = _state
 
-    fun analyzeText(text: String) = analyze(InputSource.TEXT, text, null)
+    @MainThread
+    fun analyzeText(text: String) {
+        tryAnalyzeText(text)
+    }
 
-    fun analyzeConfirmedDocument(text: String, documentUri: String) =
-        analyze(InputSource.DOCUMENT, text, documentUri)
+    /** Returns true once the normal text analysis is admitted, not when it finishes. */
+    @MainThread
+    internal fun tryAnalyzeText(text: String): Boolean = tryAnalyze(InputSource.TEXT, text, null)
 
-    private fun analyze(source: InputSource, text: String, documentUri: String?) {
-        if (text.isBlank() || _state.value is AnalysisState.Loading) return
+    @MainThread
+    fun analyzeConfirmedDocument(text: String, documentUri: String) {
+        tryAnalyze(InputSource.DOCUMENT, text, documentUri)
+    }
+
+    @MainThread
+    private fun tryAnalyze(source: InputSource, text: String, documentUri: String?): Boolean {
+        if (text.isBlank() || _state.value is AnalysisState.Loading) return false
         val request = AnalysisRequest(source, text, null, null, documentUri)
         _state.value = AnalysisState.Loading
         viewModelScope.launch {
@@ -58,5 +69,6 @@ class InputViewModel(
                 _state.value = AnalysisState.Error(error.message ?: "分析失败，请重试")
             }
         }
+        return true
     }
 }
