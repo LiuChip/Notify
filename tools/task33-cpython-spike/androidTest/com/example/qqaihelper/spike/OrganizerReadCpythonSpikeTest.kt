@@ -79,13 +79,14 @@ class OrganizerReadCpythonSpikeTest {
             val scripts = listOf("organize_list_events.py", "organize_list_items.py", "organize_effective_items.py",
                 "organize_create_event.py")
                 .map { name -> root.resolve(name).also { copy("tools/$name", it) } }
-            val runners = scripts.associate { script ->
-                script.absolutePath to TermuxPythonRunner(native.resolve("libtask33_python_spike.so"), home, stdlib, script)
-            }
+            val runtime = TermuxPythonRunner(native.resolve("libtask33_python_spike.so"), home, stdlib, scripts)
+            val unlistedScript = root.resolve("unlisted.py").apply { writeText("print('unexpected')") }
+            assertEquals(com.example.qqaihelper.agent.PythonResult.Unavailable,
+                runtime.run(listOf("python3", unlistedScript.absolutePath), 5_000))
             val called = mutableListOf<String>()
             val runner = object : PythonRunner {
                 override suspend fun run(argv: List<String>, timeoutMs: Long) =
-                    runners.getValue(argv[1]).run(argv, timeoutMs).also { result ->
+                    runtime.run(argv, timeoutMs).also { result ->
                         called.add(argv[1])
                         check(result is com.example.qqaihelper.agent.PythonResult.Completed && result.exitCode == 0 &&
                             JSONObject(result.stdout).optBoolean("ok")) { "Fixture script ${File(argv[1]).name}: $result" }
