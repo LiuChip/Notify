@@ -9,6 +9,7 @@ import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
 import com.example.qqaihelper.agent.PythonStageOperation
 import com.example.qqaihelper.agent.PythonBeginTransaction
+import com.example.qqaihelper.agent.PythonOrganizerWriter
 import com.example.qqaihelper.agent.TermuxPythonRunner
 import com.example.qqaihelper.tools.BuiltInDocxScript
 import com.example.qqaihelper.tools.BuiltInOrganizerScripts
@@ -76,7 +77,8 @@ class AppGraph(
     internal fun createOrganizer(model: LlmClient): OrganizeController = OrganizeController(
         this, model,
         OrganizeUndoVault(File(appContext.noBackupFilesDir, "organizer-undo")),
-        loadPythonTools = ::loadOrganizerPythonTools
+        loadPythonTools = ::loadOrganizerPythonTools,
+        loadWriters = ::loadOrganizerWriters
     )
 
     private val packagedPythonRuntime by lazy {
@@ -109,6 +111,20 @@ class AppGraph(
                 scripts.getValue("organize_rollback_transaction.py"), it
             )
         }
+    }
+
+    private fun loadOrganizerWriters(): OrganizeController.Writers? {
+        val scripts = BuiltInOrganizerScripts(
+            File(appContext.noBackupFilesDir, "organizer-scripts"), appContext.assets
+        ).install().associateBy(File::getName)
+        val commit = scripts.getValue("organize_commit.py")
+        val undo = scripts.getValue("organize_undo.py")
+        val runner = packagedPythonRuntime.open(listOf(commit, undo)) ?: return null
+        val requests = File(appContext.cacheDir, "organizer-requests")
+        return OrganizeController.Writers(
+            PythonOrganizerWriter(commit, requests, runner),
+            PythonOrganizerWriter(undo, requests, runner)
+        )
     }
 
     private fun loadOrganizerPythonTools(): OrganizeController.PythonTools? {

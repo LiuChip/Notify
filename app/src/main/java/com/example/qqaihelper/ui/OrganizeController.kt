@@ -11,6 +11,8 @@ import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
 import com.example.qqaihelper.agent.PythonStageOperation
 import com.example.qqaihelper.agent.PythonBeginTransaction
+import com.example.qqaihelper.agent.PythonOrganizerWriter
+import org.json.JSONObject
 import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.RunStateStore
 import com.example.qqaihelper.ai.LlmClient
@@ -31,7 +33,8 @@ internal class OrganizeController(
     pythonCreateEvent: PythonCreateEventTool? = null,
     pythonEventReader: PythonEventReader? = null,
     pythonItemReader: PythonItemReader? = null,
-    loadPythonTools: () -> PythonTools? = { null }
+    loadPythonTools: () -> PythonTools? = { null },
+    private val loadWriters: () -> Writers? = { null }
 ) {
     internal data class PythonTools(
         val mutations: PythonCreateEventTool,
@@ -39,6 +42,8 @@ internal class OrganizeController(
         val items: PythonItemReader,
         val stage: PythonStageOperation
     )
+    internal data class Writers(val commit: PythonOrganizerWriter, val undo: PythonOrganizerWriter)
+    private val writers by lazy(loadWriters)
     private var transactionTools: PythonBeginTransaction? = null
     private val store = graph.changeTransactions
     private val permission = DefaultAgentPermission()
@@ -147,7 +152,16 @@ internal class OrganizeController(
             val result = try {
                 vault.prepare()
                 val authorization = store.confirmPreview(review.id, review.snapshot.snapshot)
-                store.apply(review.id, authorization, vault::save).also { store.consumeUndoAuthorization() }
+                val writer = writers?.commit
+                if (writer == null) {
+                    store.apply(review.id, authorization, vault::save).also { store.consumeUndoAuthorization() }
+                } else {
+                    val request = store.preparePythonCommit(review.id, authorization, graph.isoNow())
+                    vault.save(request.undo)
+                    val ids = executeWriter(writer, request.payload, review.id, ChangeTransactionStore.Status.APPLIED)
+                        ?: error("Organizer commit did not complete")
+                    ApplyResult(ChangeTransactionStore.Status.APPLIED, ids)
+                }
             } catch (failure: Exception) {
                 store.rollback(review.id)
                 runState.fail(review.runId, "Could not apply calendar proposal")
@@ -172,12 +186,44 @@ internal class OrganizeController(
             permission.require("rollback_transaction", RunPhase.ROLLBACK)
             val authorization = undoAuthorization(id)
                 ?: return@withLock ApplyResult(ChangeTransactionStore.Status.STALE)
-            store.rollbackApplied(authorization).also {
+            val writer = writers?.undo
+            val result = if (writer == null) {
+                store.rollbackApplied(authorization)
+            } else {
+                val payload = JSONObject()
+                    .put("transaction_id", authorization.transactionId)
+                    .put("token", authorization.token)
+                    .put("now", graph.isoNow())
+                val ids = executeWriter(writer, payload, id, ChangeTransactionStore.Status.ROLLED_BACK)
+                if (ids == null) ApplyResult(ChangeTransactionStore.Status.STALE)
+                else ApplyResult(ChangeTransactionStore.Status.ROLLED_BACK, ids)
+            }
+            result.also {
                 if (it.status == ChangeTransactionStore.Status.ROLLED_BACK) {
                     vault.remove(id)
                     scheduleReminderRecovery()
                 }
             }
+        }
+    }
+
+    private suspend fun executeWriter(
+        writer: PythonOrganizerWriter,
+        payload: JSONObject,
+        id: String,
+        committed: ChangeTransactionStore.Status
+    ): Set<Long>? = withContext(NonCancellable) {
+        // The SQLite commit can succeed even if the bounded process loses its reply.
+        val ids = try {
+            writer.execute(graph.databaseFile, payload)
+        } catch (failure: Exception) {
+            if (store.status(id) != committed) throw failure
+            null
+        }
+        if (store.status(id) == committed) ids ?: emptySet()
+        else {
+            check(ids == null) { "Unexpected organizer transaction state" }
+            null
         }
     }
 

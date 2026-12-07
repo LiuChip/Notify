@@ -101,7 +101,10 @@ class OrganizeProductionIntegrationTest {
         )
         // A missing payload must fail this opt-in test, not exercise the Kotlin fallback.
         context.assets.open("bootstrap-arm64-v8a.zip.sha256").use { assertTrue(it.read() != -1) }
-        val graph = AppGraph(context)
+        val now = "2035-01-02T03:04:05.000Z"
+        val graph = AppGraph(context, object : com.example.qqaihelper.data.Clock {
+            override fun now() = java.time.Instant.parse(now).toEpochMilli()
+        })
         try {
             val db = graph.helper.writableDatabase
             val ids = (1..40).map { index ->
@@ -156,6 +159,11 @@ class OrganizeProductionIntegrationTest {
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(review.id).status)
             assertTrue(graph.events.listWithSummary().isEmpty())
             assertEquals(before, graph.items.queryEffective(graph.clock.now()))
+            db.rawQuery("SELECT applied_at, rolled_back_at FROM change_transaction WHERE id=?", arrayOf(review.id)).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(now, it.getString(0))
+                assertEquals(now, it.getString(1))
+            }
         } finally {
             graph.close()
         }
