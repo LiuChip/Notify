@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="tools_catalog_spacing">12dp</dimen>
+    <string name="tools_catalog_empty">No tools in the catalog yet.</string>
+    <string name="tools_catalog_read_error">Could not load the tool catalog.</string>
+</resources>

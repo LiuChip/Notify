@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tools_catalog_empty">工具目录中暂无工具。</string>
+    <string name="tools_catalog_read_error">无法加载工具目录。</string>
+</resources>
