@@ -11,6 +11,10 @@ Commit `69c21ca` removes the former OCR script and app-specific preview code. Th
 - `ceb3fce`: test-only compilation failed on the missing `OpenAiImageRecognizer` and `ImageEndpoint`; the same source with the transport compiled and passed 12 tests in an isolated JDK 17 / Robolectric API 35 runner. The TLS loopback tests cover the outgoing payload, redirects, bounded responses, timeouts, and cancellation after response headers while the body is delayed. A separate interceptor-based first-read diagnostic timed out waiting for its test signal; it is not part of this passing suite. Gradle/Lint, the production UI path, and a live provider were not exercised in this check.
 - `d2ef462`: all seven gallery snapshot JVM tests failed with the placeholder and passed with the implementation. They cover bounded copying, one source open/close, and cleanup on errors or cancellation. The Android picker, provider behavior and UI file ownership were not exercised in this check.
 
+- `aaf3363`: test-only compilation failed on the missing `ImageModelSettings`; the independent Robolectric API 35 runner passed all nine resolver tests against the implemented settings and checked-in transport. This verifies preference resolution, not the Android settings entry point or backup/restore on device.
+
+- `3593f4d`: the standalone controller suite passed eight JVM tests. In the regression variant that consumed rejected submissions, one test failed: a busy analysis path must leave the same preview available for retry. The controller result is not yet a check of fragment or ViewModel wiring.
+
 ## Remaining image-path checks
 
 - [ ] Camera and gallery on a physical Android device: successful selection, cancellation, rotation and return, malformed and oversized input, and private temporary-file cleanup. Record device and Android version.
