@@ -92,7 +92,9 @@ internal class OrganizeController(
                     rollbackProposal(transactionId)
                 } finally { tools.finish(transactionId) }
             }
-        }, tools::dispatch)
+        }, tools::dispatch, readInitialContext = { id ->
+            tools.dispatch(id, "query_effective_items", JSONObject())
+        })
     }
 
     class Review internal constructor(

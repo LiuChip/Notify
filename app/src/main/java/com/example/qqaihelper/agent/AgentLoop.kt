@@ -36,7 +36,8 @@ class AgentLoop(
     private val catalog: ToolCatalog,
     private val runState: RunStateStore,
     private val proposals: ProposalLifecycle,
-    private val dispatcher: ProposalToolDispatcher
+    private val dispatcher: ProposalToolDispatcher,
+    private val readInitialContext: (suspend (String) -> JSONObject)? = null
 ) {
     suspend fun propose(input: String, onProgress: (RunProgress) -> Unit = {}): String =
         proposalMutex.withLock { runProposal(input, onProgress) }
@@ -55,6 +56,10 @@ class AgentLoop(
             val allowed = tools.mapTo(mutableSetOf()) { it.name }
             val system = systemPrompt(tools)
             val observations = JSONArray()
+            val effectiveItems = readInitialContext?.let { read ->
+                withTimeoutOrNull(ROUND_TIMEOUT_MS) { read(tid).getJSONArray("items") }
+                    ?: throw AgentLoopFailure("Calendar context read timed out")
+            }
             var round = 0
             var idleRounds = 0
             while (true) {
@@ -65,6 +70,7 @@ class AgentLoop(
                 val result = withTimeoutOrNull(ROUND_TIMEOUT_MS) {
                     onProgress(RunProgress(runId, RunStatus.PROPOSING, round, progress))
                     val request = JSONObject().put("request", input).put("observations", observations)
+                    effectiveItems?.let { request.put("effective_items", it) }
                     val reply = parse(model.complete(system, request.toString(), ROUND_TIMEOUT_MS))
                     currentCoroutineContext().ensureActive()
                     if (reply is Reply.Tool) {

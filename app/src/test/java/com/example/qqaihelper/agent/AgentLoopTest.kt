@@ -23,6 +23,32 @@ import kotlin.coroutines.CoroutineContext
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class AgentLoopTest {
+    @Test fun requiredContextReachesFirstModelRequestEvenIfModelNeverCallsReadTool() = runBlocking {
+        val h = Harness()
+        val model = Model(listOf(FINAL))
+        val rows = org.json.JSONArray((1..83).map { JSONObject().put("id", it) })
+        var reads = 0
+        val loop = h.loop(model, readInitialContext = { id ->
+            assertEquals(TID, id)
+            reads++
+            JSONObject().put("items", rows)
+        })
+        assertEquals(TID, loop.propose("organize"))
+        assertEquals(1, reads)
+        val sent = JSONObject(model.requests.single()).getJSONArray("effective_items")
+        assertEquals((1..83).toList(), (0 until sent.length()).map { sent.getJSONObject(it).getInt("id") })
+        assertTrue(h.calls.isEmpty())
+    }
+
+    @Test fun requiredContextFailureDiscardsStagingBeforeAnyModelRequest() = runBlocking {
+        val h = Harness()
+        val model = Model(listOf(FINAL))
+        expectFailure<IllegalStateException> {
+            h.loop(model, readInitialContext = { error("Read failed") }).propose("organize")
+        }
+        assertTrue(model.requests.isEmpty())
+        assertEquals(listOf(TID), h.discarded)
+    }
     @Test fun feedsToolObservationsBackAndReturnsTrustedPreviewId() = runBlocking {
         val h = Harness()
         val model = Model(listOf(CALL, FINAL))
@@ -195,14 +221,14 @@ class AgentLoopTest {
             }
         }, DefaultAgentPermission())
 
-        fun loop(model: LlmClient): AgentLoop = AgentLoop(model, catalog, state, object : ProposalLifecycle {
+        fun loop(model: LlmClient, readInitialContext: (suspend (String) -> JSONObject)? = null): AgentLoop = AgentLoop(model, catalog, state, object : ProposalLifecycle {
             override suspend fun begin(): String = TID
             override suspend fun discard(transactionId: String) { discarded += transactionId }
         }, ProposalToolDispatcher { tid, tool, args ->
             calls += tid to tool
             dispatch()
             catalog.dispatch(tool, args)
-        })
+        }, readInitialContext = readInitialContext)
     }
 
     private class Model(replies: List<String>, private val beforeReply: suspend () -> Unit = {}) : LlmClient {

@@ -131,7 +131,11 @@ class OrganizeProductionIntegrationTest {
             var rounds = 0
             val model = object : LlmClient {
                 override suspend fun complete(system: String, user: String, timeoutMs: Long): String = when (++rounds) {
-                    1 -> """{"tool":"query_effective_items","args":{}}"""
+                    1 -> {
+                        val initial = org.json.JSONObject(user).getJSONArray("effective_items")
+                        assertEquals(ids, (0 until initial.length()).map { initial.getJSONObject(it).getLong("id") })
+                        """{"tool":"query_effective_items","args":{}}"""
+                    }
                     2 -> {
                         val rows = org.json.JSONObject(user).getJSONArray("observations").getJSONObject(0)
                             .getJSONObject("result").getJSONArray("items")
@@ -614,7 +618,11 @@ class OrganizeProductionIntegrationTest {
             val flow = OrganizeController(graph, object : LlmClient {
                 override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
                     when (++calls) {
-                        1 -> """{"tool":"query_effective_items","args":{}}"""
+                        1 -> {
+                            val initial = org.json.JSONObject(user).getJSONArray("effective_items")
+                            assertEquals(42L, initial.getJSONObject(0).getLong("id"))
+                            """{"tool":"query_effective_items","args":{}}"""
+                        }
                         2 -> {
                             val observed = org.json.JSONObject(user).getJSONArray("observations")
                                 .getJSONObject(0).getJSONObject("result").getJSONArray("items")
