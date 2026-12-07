@@ -8,6 +8,7 @@ import com.example.qqaihelper.R
 import com.example.qqaihelper.ai.ImageEndpoint
 import com.example.qqaihelper.ai.ImagePayload
 import com.example.qqaihelper.ai.ImageRecognizer
+import com.example.qqaihelper.input.CameraInputController
 import com.example.qqaihelper.input.ImageInputController
 import com.example.qqaihelper.input.ImageInputState
 import com.example.qqaihelper.input.snapshotGalleryImage
@@ -26,7 +27,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Main-thread, view-owned bridge from one private gallery snapshot to the two UI confirmations. */
+/** Main-thread, view-owned bridge from one private image snapshot to the two UI confirmations. */
 internal class GalleryImageInput(
     private val context: Context,
     scope: CoroutineScope,
@@ -54,14 +55,38 @@ internal class GalleryImageInput(
         }
     }
 
-    fun select(uri: Uri) {
-        if (closed || uri.scheme != "content") return
-        resetSelection()
-        val endpoint = resolveEndpoint() ?: run {
-            showProblem(R.string.image_model_unavailable)
-            return
+    fun select(uri: Uri) = selectSource(uri, null)
+
+    /** Takes ownership even when the view is closed or configuration is unavailable. */
+    fun selectCapture(capture: CameraInputController.Result) = selectSource(capture.uri, capture)
+
+    private fun selectSource(uri: Uri, capture: CameraInputController.Result?) {
+        var jobOwnsCapture = false
+        try {
+            if (closed || uri.scheme != "content") return
+            resetSelection()
+            val endpoint = resolveEndpoint() ?: run {
+                showProblem(R.string.image_model_unavailable)
+                return
+            }
+            val job = acquire(uri, endpoint)
+            // A lazy job can be cancelled before its body starts. Keep the original until
+            // copying has returned (including cancellation), but never require body entry to clean it.
+            if (capture != null) job.invokeOnCompletion { capture.close() }
+            jobOwnsCapture = true
+            acquisition = job
+            job.start()
+        } finally {
+            if (!jobOwnsCapture) capture?.close()
         }
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+    }
+
+    fun cancelSelection() {
+        if (!closed) resetSelection()
+    }
+
+    private fun acquire(uri: Uri, endpoint: ImageEndpoint): Job =
+        scope.launch(start = CoroutineStart.LAZY) {
             var unstaged: File? = null
             try {
                 withContext(io) {
@@ -87,9 +112,6 @@ internal class GalleryImageInput(
                 unstaged?.delete()
             }
         }
-        acquisition = job
-        job.start()
-    }
 
     private fun render(state: ImageInputState) {
         dismissDialog()

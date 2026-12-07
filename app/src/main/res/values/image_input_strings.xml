@@ -10,4 +10,6 @@
     <string name="image_read_failed">无法读取这张图片，请重选或尝试较小的图片。</string>
     <string name="image_recognition_failed">图片识别失败或未返回文字，请检查模型设置。</string>
     <string name="image_open_settings">打开 AI 设置</string>
+    <string name="image_take_camera">拍照</string>
+    <string name="image_camera_failed">无法拍摄图片。</string>
 </resources>

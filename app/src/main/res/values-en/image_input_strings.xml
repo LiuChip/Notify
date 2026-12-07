@@ -10,4 +10,6 @@
     <string name="image_read_failed">Unable to read this image. Choose it again or try a smaller image.</string>
     <string name="image_recognition_failed">Image recognition failed or returned no text. Check the model settings.</string>
     <string name="image_open_settings">Open AI settings</string>
+    <string name="image_take_camera">Take a photo</string>
+    <string name="image_camera_failed">Unable to take a photo.</string>
 </resources>

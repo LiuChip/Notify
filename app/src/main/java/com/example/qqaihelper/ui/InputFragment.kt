@@ -1,6 +1,7 @@
 package com.example.qqaihelper.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -26,6 +27,7 @@ import com.example.qqaihelper.ai.OpenAiImageRecognizer
 import com.example.qqaihelper.input.AudioAnalysis
 import com.example.qqaihelper.input.AudioInputController
 import com.example.qqaihelper.input.AudioInputState
+import com.example.qqaihelper.input.CameraInputController
 import com.example.qqaihelper.input.CloudAudioTranscriber
 import com.example.qqaihelper.input.ImagePayloadPreparer
 import com.example.qqaihelper.tools.DocumentFormat
@@ -55,7 +57,26 @@ class InputFragment : Fragment() {
 
     private var galleryImageInput: GalleryImageInput? = null
     private val imagePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) galleryImageInput?.select(uri)
+        if (uri != null && cameraInput?.pendingName == null) galleryImageInput?.select(uri)
+    }
+    private var cameraInput: CameraInputController? = null
+    private val cameraPicker = registerForActivityResult(object : ActivityResultContracts.TakePicture() {
+        override fun createIntent(context: Context, input: Uri): Intent =
+            super.createIntent(context, input).apply {
+                clipData = ClipData.newRawUri("capture", input)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+    }) { saved ->
+        val camera = cameraInput ?: return@registerForActivityResult
+        if (camera.pendingName == null) return@registerForActivityResult
+        val capture = camera.complete(saved)
+        val flow = galleryImageInput
+        if (capture != null) {
+            if (flow != null) flow.selectCapture(capture) else capture.close()
+        } else if (saved) {
+            view?.findViewById<TextView>(R.id.analysisResult)?.setText(R.string.image_read_failed)
+        }
+        view?.let(::updateControls)
     }
 
     private var audioController: AudioInputController? = null
@@ -71,6 +92,16 @@ class InputFragment : Fragment() {
             super.createIntent(context, input).addCategory(Intent.CATEGORY_OPENABLE)
     }) { uri ->
         if (uri != null) openDocument(uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        cameraInput = CameraInputController(requireContext(), savedInstanceState?.getString(KEY_PENDING_CAPTURE))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        cameraInput?.pendingName?.let { outState.putString(KEY_PENDING_CAPTURE, it) }
     }
 
     override fun onCreateView(
@@ -108,6 +139,24 @@ class InputFragment : Fragment() {
             } catch (_: ActivityNotFoundException) {
                 result.setText(R.string.image_read_failed)
             }
+        }
+        view.findViewById<MaterialButton>(R.id.takeImageButton).setOnClickListener {
+            val camera = cameraInput ?: return@setOnClickListener
+            if (camera.pendingName != null) return@setOnClickListener
+            galleryImageInput?.cancelSelection()
+            try {
+                cameraPicker.launch(camera.prepare())
+            } catch (_: ActivityNotFoundException) {
+                camera.complete(false)
+                result.setText(R.string.image_camera_failed)
+            } catch (_: IOException) {
+                camera.complete(false)
+                result.setText(R.string.image_camera_failed)
+            } catch (_: SecurityException) {
+                camera.complete(false)
+                result.setText(R.string.image_camera_failed)
+            }
+            updateControls(view)
         }
         val pickDocx = view.findViewById<MaterialButton>(R.id.pickDocxButton)
         view.findViewById<MaterialButton>(R.id.pickAudioButton).setOnClickListener {
@@ -251,6 +300,9 @@ class InputFragment : Fragment() {
 
     private fun updateControls(root: View) {
         val loading = isLoading()
+        val cameraAvailable = cameraInput?.pendingName == null
+        root.findViewById<MaterialButton>(R.id.pickImageButton).isEnabled = cameraAvailable
+        root.findViewById<MaterialButton>(R.id.takeImageButton).isEnabled = cameraAvailable
         root.findViewById<ProgressBar>(R.id.analysisProgress).visibility = if (loading) View.VISIBLE else View.GONE
         root.findViewById<MaterialButton>(R.id.pickAudioButton).isEnabled = !loading
         root.findViewById<MaterialButton>(R.id.pickDocxButton).isEnabled = !loading
@@ -270,5 +322,17 @@ class InputFragment : Fragment() {
         documentDialog?.dismiss()
         documentDialog = null
         super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        // A recreated Fragment will restore the pending filename and its ActivityResult key.
+        // Only a permanently removed/finished owner may delete a still-pending capture here.
+        if (isRemoving || activity?.isFinishing == true) cameraInput?.complete(false)
+        cameraInput = null
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val KEY_PENDING_CAPTURE = "pending_camera_capture_name"
     }
 }
