@@ -7,6 +7,7 @@ import com.example.qqaihelper.agent.PackagedPythonRuntime
 import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
+import com.example.qqaihelper.agent.PythonStageOperation
 import com.example.qqaihelper.agent.PythonBeginTransaction
 import com.example.qqaihelper.agent.TermuxPythonRunner
 import com.example.qqaihelper.tools.BuiltInDocxScript
@@ -123,7 +124,8 @@ class AppGraph(
                 scripts.getValue("organize_list_items.py"),
                 scripts.getValue("organize_effective_items.py"), database, runner,
                 scripts.getValue("organize_similar_items.py")
-            )
+            ),
+            PythonStageOperation(scripts.getValue("organize_stage_operation.py"), runner)
         )
     }
 

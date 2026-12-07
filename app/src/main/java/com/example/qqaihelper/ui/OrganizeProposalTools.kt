@@ -9,6 +9,7 @@ import com.example.qqaihelper.agent.EventRef
 import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
+import com.example.qqaihelper.agent.PythonStageOperation
 import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.ToolCatalog
 import com.example.qqaihelper.data.AppGraph
@@ -25,7 +26,8 @@ internal class OrganizeProposalTools(
     private val permission: AgentPermission,
     private val pythonCreateEvent: PythonCreateEventTool? = null,
     private val pythonEventReader: PythonEventReader? = null,
-    private val pythonItemReader: PythonItemReader? = null
+    private val pythonItemReader: PythonItemReader? = null,
+    private val pythonStage: PythonStageOperation? = null
 ) {
     private enum class Tool(val wire: String, val arguments: String, val help: String) {
         EVENTS("list_events", "{}", "List events with IDs, titles, status, and child counts"),
@@ -57,9 +59,16 @@ internal class OrganizeProposalTools(
         }
     }, permission)
 
+    private suspend fun record(id: String, operation: ChangeOperation): EventRef? {
+        val store = graph.changeTransactions
+        val stage = pythonStage ?: return store.record(id, operation)
+        val request = store.prepareStage(id, operation)
+        stage.append(graph.databaseFile, request.transactionId, request.lifecycleId, request.sequence, request.payload)
+        return store.adoptStage(request, operation)
+    }
+
     suspend fun dispatch(id: String, name: String, args: JSONObject): JSONObject {
         permission.require(name, RunPhase.PROPOSE)
-        val store = graph.changeTransactions
         return when (Tool.entries.single { it.wire == name }) {
             Tool.EVENTS -> {
                 args.requireKeys()
@@ -97,7 +106,7 @@ internal class OrganizeProposalTools(
                 args.requireKeys("title")
                 val rawTitle = args.get("title") as? String ?: error("Invalid event title")
                 val title = pythonCreateEvent?.proposeTitle(rawTitle) ?: args.title()
-                val ref = checkNotNull(store.record(id, ChangeOperation.CreateEvent(title, ScheduleTime.iso(graph.clock.now()))))
+                val ref = checkNotNull(record(id, ChangeOperation.CreateEvent(title, ScheduleTime.iso(graph.clock.now()))))
                 JSONObject().put("event_ref", ref.value)
             }
             Tool.RENAME -> {
@@ -106,7 +115,7 @@ internal class OrganizeProposalTools(
                 require(graph.events.get(event) != null)
                 val title = args.title()
                 val proposedTitle = pythonCreateEvent?.proposeRename(event, title) ?: title
-                store.record(id, ChangeOperation.RenameEvent(event, proposedTitle))
+                record(id, ChangeOperation.RenameEvent(event, proposedTitle))
                 JSONObject().put("staged", true)
             }
             Tool.ATTACH -> {
@@ -125,14 +134,14 @@ internal class OrganizeProposalTools(
                     pythonCreateEvent?.validateGrouping("attach_item", mapOf("item_id" to item, "event_id" to event))
                     EventRef(event.toString())
                 }
-                store.record(id, ChangeOperation.Attach(item, ref))
+                record(id, ChangeOperation.Attach(item, ref))
                 JSONObject().put("staged", true)
             }
             Tool.DETACH -> {
                 args.requireKeys("item_id")
                 val item = args.validItemId()
                 pythonCreateEvent?.validateGrouping("detach_item", mapOf("item_id" to item))
-                store.record(id, ChangeOperation.Attach(item, null))
+                record(id, ChangeOperation.Attach(item, null))
                 JSONObject().put("staged", true)
             }
             Tool.DELETE -> {
@@ -140,7 +149,7 @@ internal class OrganizeProposalTools(
                 val items = args.availableItems(minimum = 1)
                 pythonCreateEvent?.validateDelete(items.map { it.id })
                 val deletedAt = ScheduleTime.iso(graph.clock.now())
-                items.forEach { store.record(id, ChangeOperation.SoftDelete(it.id, deletedAt)) }
+                items.forEach { record(id, ChangeOperation.SoftDelete(it.id, deletedAt)) }
                 JSONObject().put("staged_count", items.size)
             }
             Tool.MERGE_ITEMS -> {
@@ -154,7 +163,7 @@ internal class OrganizeProposalTools(
                 val title = args.title()
                 pythonCreateEvent?.validateMerge("merge_items", itemIds, title)
                 val createdAt = ScheduleTime.iso(graph.clock.now())
-                store.record(id, ChangeOperation.MergeItem(itemIds, title, items.first().due, createdAt))
+                record(id, ChangeOperation.MergeItem(itemIds, title, items.first().due, createdAt))
                 JSONObject().put("staged", true)
             }
             Tool.MERGE_EVENTS -> {
@@ -163,7 +172,7 @@ internal class OrganizeProposalTools(
                 require(ids.all { graph.events.get(it) != null }) { "Unavailable event ID" }
                 val title = args.title()
                 pythonCreateEvent?.validateMerge("merge_events", ids, title)
-                store.record(id, ChangeOperation.MergeEvent(ids, title, ScheduleTime.iso(graph.clock.now())))
+                record(id, ChangeOperation.MergeEvent(ids, title, ScheduleTime.iso(graph.clock.now())))
                 JSONObject().put("staged", true)
             }
             Tool.SPLIT_EVENT -> {
@@ -171,7 +180,7 @@ internal class OrganizeProposalTools(
                 val event = args.id("event_id")
                 require(graph.events.get(event)?.mergedFrom != null) { "Event has no merge history" }
                 pythonCreateEvent?.validateSplit(event)
-                store.record(id, ChangeOperation.SplitEvent(event))
+                record(id, ChangeOperation.SplitEvent(event))
                 JSONObject().put("staged", true)
             }
         }

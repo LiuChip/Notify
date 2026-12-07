@@ -142,6 +142,14 @@ class OrganizeProductionIntegrationTest {
             val review = flow.propose("Create a review event for the effective memos")
             assertEquals(4, rounds)
             assertTrue(review.changes.single().description.contains("Review 40 memos"))
+            // The private staging script must be installed as part of the production runner's allowlist.
+            assertTrue(context.noBackupFilesDir.resolve("organizer-scripts/organize_stage_operation.py").isFile)
+            db.rawQuery("SELECT seq, forward_args FROM change_operation WHERE transaction_id=?", arrayOf(review.id)).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(1, it.getInt(0))
+                assertEquals("Review 40 memos", org.json.JSONObject(it.getString(1)).getString("title"))
+                assertFalse(it.moveToNext())
+            }
             assertTrue(graph.events.listWithSummary().isEmpty())
             assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
             assertEquals("Review 40 memos", graph.events.listWithSummary().single().title)

@@ -9,6 +9,7 @@ import com.example.qqaihelper.agent.ProposalLifecycle
 import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
+import com.example.qqaihelper.agent.PythonStageOperation
 import com.example.qqaihelper.agent.PythonBeginTransaction
 import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.RunStateStore
@@ -35,7 +36,8 @@ internal class OrganizeController(
     internal data class PythonTools(
         val mutations: PythonCreateEventTool,
         val events: PythonEventReader,
-        val items: PythonItemReader
+        val items: PythonItemReader,
+        val stage: PythonStageOperation
     )
     private var transactionTools: PythonBeginTransaction? = null
     private val store = graph.changeTransactions
@@ -48,7 +50,8 @@ internal class OrganizeController(
             graph, permission,
             packaged?.mutations ?: pythonCreateEvent,
             packaged?.events ?: pythonEventReader,
-            packaged?.items ?: pythonItemReader
+            packaged?.items ?: pythonItemReader,
+            packaged?.stage
         )
     }
     private val loop by lazy {

@@ -15,7 +15,8 @@ class BuiltInDocxScriptTest {
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "organizer-scripts-").toFile()
         try {
             val expected = setOf("organize_list_events.py", "organize_list_items.py",
-                "organize_effective_items.py", "organize_similar_items.py", "organize_create_event.py")
+                "organize_effective_items.py", "organize_similar_items.py", "organize_create_event.py",
+                "organize_begin_transaction.py", "organize_rollback_transaction.py", "organize_stage_operation.py")
             root.resolve("organize_create_event.py").writeText("outdated")
             val installed = BuiltInOrganizerScripts(root, context.assets).install()
             assertEquals(expected, installed.map { it.name }.toSet())

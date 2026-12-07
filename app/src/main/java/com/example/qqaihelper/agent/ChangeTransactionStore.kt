@@ -117,6 +117,28 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         } finally { db.endTransaction() }
     }
 
+    internal data class StageRequest(val transactionId: String, val lifecycleId: String, val sequence: Int, val payload: String)
+
+    internal fun prepareStage(id: String, operation: ChangeOperation): StageRequest = synchronized(lock) {
+        require(isCurrentPythonProposal(id)) { "Transaction is not a current organizer proposal" }
+        val sequence = helper.readableDatabase.rawQuery(
+            "SELECT COALESCE(MAX(seq),0)+1 FROM change_operation WHERE transaction_id=?", arrayOf(id)
+        ).use { it.moveToFirst(); it.getInt(0) }
+        StageRequest(id, lifecycleId, sequence, encode(operation))
+    }
+
+    internal fun adoptStage(request: StageRequest, operation: ChangeOperation): EventRef? = synchronized(lock) {
+        require(isCurrentPythonProposal(request.transactionId) && request.lifecycleId == lifecycleId)
+        val stored = helper.readableDatabase.rawQuery(
+            "SELECT forward_args FROM change_operation WHERE transaction_id=? AND seq=?",
+            arrayOf(request.transactionId, request.sequence.toString())
+        ).use { if (it.moveToFirst()) it.getString(0) else null }
+        require(stored == request.payload && request.payload == encode(operation)) { "Staged operation does not match app request" }
+        shownPreviews.remove(request.transactionId)
+        authorizations.remove(request.transactionId)
+        if (operation is ChangeOperation.CreateEvent) EventRef("${request.transactionId}:${request.sequence}") else null
+    }
+
     data class Preview(val changes: List<Change>, internal val snapshot: ApplyAuthorization)
 
     fun preview(tid: String): Preview = synchronized(lock) {
