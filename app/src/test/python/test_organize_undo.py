@@ -27,7 +27,7 @@ class OrganizerUndoTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.executescript(';'.join(re.findall(
-            r'CREATE TABLE (?:event|item|audit_log|change_transaction|change_operation) \(.*?\n\s*\)',
+            r'CREATE TABLE (?:event|item|reminder|audit_log|change_transaction|change_operation) \(.*?\n\s*\)',
             re.sub(r'\$\{if \(version >= 3\) .*?\}', ', kind TEXT NOT NULL, undo_token_hash TEXT, lifecycle_id TEXT',
                    helper.read_text()), re.S)))
         self.db.execute("INSERT INTO event(id,title,created_at) VALUES(1,'old event',?)", (APPLIED,))
@@ -103,6 +103,16 @@ class OrganizerUndoTest(unittest.TestCase):
         self.assertIsNone(self.row('item', 3)['event_id'])
         new_generation, = self.db.execute('SELECT generation FROM reminder_recovery WHERE item_id=2').fetchone()
         self.assertNotEqual(generation, new_generation)
+
+    def test_undo_recreates_restored_reminders_using_undo_timestamp(self):
+        self.db.execute('UPDATE item SET event_id=NULL WHERE id=2')
+        self.db.execute("INSERT INTO item(id,title,type,due,created_at) VALUES(3,'overdue','task',?,?)", (APPLIED, APPLIED))
+        self.commit({'kind': 'SoftDelete', 'itemId': 2, 'deletedAt': APPLIED},
+                    {'kind': 'SoftDelete', 'itemId': 3, 'deletedAt': APPLIED})
+
+        self.assertEqual({2, 3}, self.undo())
+        self.assertEqual([(2, UNDONE, 2, 'scheduled')], self.db.execute('SELECT * FROM reminder').fetchall())
+        self.assertEqual([(2,), (3,)], self.db.execute('SELECT item_id FROM reminder_recovery ORDER BY item_id').fetchall())
 
     def test_undo_recomputes_archive_at_undo_time(self):
         self.db.execute('UPDATE item SET due=? WHERE id=2', (APPLIED,))
@@ -279,6 +289,7 @@ class OrganizerUndoTest(unittest.TestCase):
         with self.assertRaisesRegex(sqlite3.IntegrityError, 'outbox write failed'):
             self.undo()
         self.assertEqual(applied_event, self.row('event', 1))
+        self.assertEqual([], self.db.execute('SELECT * FROM reminder').fetchall())
         self.assert_unchanged(applied, outbox)
 
     def test_undo_reads_kotlin_apply_inverse_without_python_commit(self):

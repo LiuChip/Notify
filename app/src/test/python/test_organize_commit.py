@@ -23,7 +23,7 @@ class OrganizerCommitTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.executescript(';'.join(re.findall(
-            r'CREATE TABLE (?:event|item|audit_log|change_transaction|change_operation) \(.*?\n\s*\)',
+            r'CREATE TABLE (?:event|item|reminder|audit_log|change_transaction|change_operation) \(.*?\n\s*\)',
             re.sub(r'\$\{if \(version >= 3\) .*?\}', ', kind TEXT NOT NULL, undo_token_hash TEXT, lifecycle_id TEXT',
                    helper.read_text()), re.S)))
         self.db.execute("INSERT INTO event(id,title,created_at) VALUES(1,'old',?)", (NOW,))
@@ -60,6 +60,22 @@ class OrganizerCommitTest(unittest.TestCase):
         self.assertEqual(event, inverses[0]['eventUndo']['1']['after'])
         self.assertEqual(self.rows['item:2'], inverses[2]['beforeItem'])
         self.assertEqual(NOW, inverses[2]['afterItem']['deleted_at'])
+        self.assertEqual([(2,)], self.db.execute('SELECT item_id FROM reminder_recovery').fetchall())
+
+    def test_commit_records_newly_eligible_reminder_before_queueing(self):
+        self.db.execute("UPDATE event SET status='archived' WHERE id=1")
+        self.rows['event:1'] = self.row('event', 1)
+        self.db.execute('CREATE TABLE reminder_recovery(item_id INTEGER PRIMARY KEY, generation TEXT NOT NULL)')
+        self.db.execute(f"""
+            CREATE TRIGGER require_reminder BEFORE INSERT ON reminder_recovery
+            WHEN NEW.item_id = 2 AND NOT EXISTS (
+                SELECT 1 FROM reminder WHERE item_id=2 AND trigger_at='{NOW}' AND status='scheduled'
+            ) BEGIN SELECT RAISE(IGNORE); END
+        """)
+        operations = self.stage({'kind': 'Attach', 'itemId': 2, 'eventRef': None})
+
+        self.assertEqual({2}, commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH))
+        self.assertEqual([(2, NOW, 2, 'scheduled')], self.db.execute('SELECT * FROM reminder').fetchall())
         self.assertEqual([(2,)], self.db.execute('SELECT item_id FROM reminder_recovery').fetchall())
 
     def test_staged_event_membership_is_captured_for_undo(self):

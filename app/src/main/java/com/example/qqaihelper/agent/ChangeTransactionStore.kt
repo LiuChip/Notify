@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.example.qqaihelper.data.EventArchiveRefresher
 import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.reminder.ReminderRecoveryStore
+import com.example.qqaihelper.reminder.ReminderStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -406,7 +407,17 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 is ChangeOperation.CreateItem->{val id=inv.getLong("createdItemId");db.delete("item","id=?",arrayOf(id.toString()));affected+=id}
                 is ChangeOperation.Attach,is ChangeOperation.SoftDelete->{val b=inv.getJSONObject("beforeItem");replaceRow(db,"item",b);affected+=b.getLong("id")}
                 is ChangeOperation.RenameEvent->{val b=inv.getJSONObject("beforeEvent");replaceRow(db,"event",b)}
-                is ChangeOperation.MergeItem->{val id=inv.getLong("createdItemId");val b=inv.getJSONArray("beforeItems");for(i in 0 until b.length()) replaceRow(db,"item",b.getJSONObject(i));db.delete("item","id=?",arrayOf(id.toString()));affected+=id}
+                is ChangeOperation.MergeItem -> {
+                    val sources = inv.getJSONArray("beforeItems")
+                    for (i in 0 until sources.length()) {
+                        val row = sources.getJSONObject(i)
+                        replaceRow(db, "item", row)
+                        affected += row.getLong("id")
+                    }
+                    val id = inv.getLong("createdItemId")
+                    db.delete("item", "id=?", arrayOf(id.toString()))
+                    affected += id
+                }
                 is ChangeOperation.MergeEvent, is ChangeOperation.SplitEvent -> {
                     val items = inv.getJSONArray("beforeItems")
                     for (i in 0 until items.length()) {
@@ -419,7 +430,14 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                     }
                 }
             }
-            val eventIds=eventUndo.keys(); while(eventIds.hasNext()){val id=eventIds.next().toLong();if(id !in createdEventIds) replaceRow(db,"event",eventUndo.getJSONObject(id.toString()).getJSONObject("before"))}
+            val eventIds = eventUndo.keys()
+            while (eventIds.hasNext()) {
+                val id = eventIds.next().toLong()
+                if (id !in createdEventIds) {
+                    replaceRow(db, "event", eventUndo.getJSONObject(id.toString()).getJSONObject("before"))
+                    affected += taskIdsForEvent(db, id)
+                }
+            }
             refreshTouchedReminders(db,affected)
             check(db.update("change_transaction",ContentValues().apply{put("status","rolled_back");put("rolled_back_at",utcNow());putNull("undo_token_hash")},"id=? AND status='applied' AND undo_token_hash=?",arrayOf(tid,hash))==1)
             db.setTransactionSuccessful();ApplyResult(Status.ROLLED_BACK,affected)
@@ -604,7 +622,13 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
     private fun replaceRow(db:SQLiteDatabase,table:String,row:JSONObject){val values=ContentValues();val keys=row.keys();while(keys.hasNext()){val key=keys.next();val v=row.get(key);when(v){JSONObject.NULL->values.putNull(key);is Number->values.put(key,v.toLong());is Boolean->values.put(key,if(v)1 else 0);else->values.put(key,v.toString())}};check(db.update(table,values,"id=?",arrayOf(row.getLong("id").toString()))==1)}
     private fun itemIdsForEvent(db:SQLiteDatabase,eventId:Long):Set<Long> = db.rawQuery("SELECT id FROM item WHERE event_id=?",arrayOf(eventId.toString())).use{c->buildSet{while(c.moveToNext())add(c.getLong(0))}}
     private fun taskIdsForEvent(db:SQLiteDatabase,eventId:Long):Set<Long> = db.rawQuery("SELECT id FROM item WHERE event_id=? AND type='task'",arrayOf(eventId.toString())).use{c->buildSet{while(c.moveToNext())add(c.getLong(0))}}
-    private fun refreshTouchedReminders(db:SQLiteDatabase,ids:Set<Long>){ if(ids.isEmpty())return; ReminderRecoveryStore.recordRestore(db,ids) }
+    private fun refreshTouchedReminders(db: SQLiteDatabase, ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        check(db.inTransaction())
+        val now = System.currentTimeMillis()
+        ids.forEach { ReminderStore.record(db, it, now) }
+        ReminderRecoveryStore.recordRestore(db, ids)
+    }
     override fun close() { helper.close() }
 
     private companion object {

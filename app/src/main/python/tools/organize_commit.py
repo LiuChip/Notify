@@ -101,7 +101,7 @@ def commit_proposal(connection, transaction_id, lifecycle_id, operations, rows, 
                 inverse["eventUndo"] = event_undo
             connection.execute("UPDATE change_operation SET inverse_args=? WHERE transaction_id=? AND seq=?",
                                (json.dumps(inverse, ensure_ascii=False, separators=(",", ":")), transaction_id, seq))
-        record_reminder_recovery(connection, affected)
+        record_reminder_recovery(connection, affected, now)
         changed = connection.execute(
             "UPDATE change_transaction SET status='applied', applied_at=?, undo_token_hash=? "
             "WHERE id=? AND status='proposed' AND kind='organizer' AND lifecycle_id=?",

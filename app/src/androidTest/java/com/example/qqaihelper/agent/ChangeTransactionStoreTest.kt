@@ -137,6 +137,79 @@ class ChangeTransactionStoreTest {
         assertFalse(preview.changes.any { it.description.contains("SQL", ignoreCase = true) })
     }
 
+    @Test fun applyingNewTaskRecordsReminderAndRecoveryTogether() {
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.CreateItem("New task", null, futureDue, createdAt))
+        val result = store.apply(tid, confirmed(tid))
+
+        assertEquals(ChangeTransactionStore.Status.APPLIED, result.status)
+        val id = result.affectedItemIds.single()
+        assertEquals(setOf(id), recoveryItemIds())
+        assertEquals(futureDue, reminderTrigger(id))
+    }
+
+    @Test fun undoMergeRecreatesRemindersForRestoredSourceTasks() {
+        val a = insertTask("First task")
+        val b = insertTask("Second task")
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.MergeItem(listOf(a, b), "Merged memo", futureDue, createdAt))
+        val undo = applyAndCapture(tid, confirmed(tid))
+        val mergedId = helper.readableDatabase.rawQuery("SELECT id FROM item WHERE title='Merged memo'", null)
+            .use { assertTrue(it.moveToFirst()); it.getLong(0) }
+        helper.writableDatabase.delete("reminder_recovery", null, null)
+
+        val result = store.rollbackApplied(undo)
+
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, result.status)
+        assertEquals(setOf(a, b, mergedId), result.affectedItemIds)
+        assertEquals(result.affectedItemIds, recoveryItemIds())
+        assertEquals(futureDue, reminderTrigger(a))
+        assertEquals(futureDue, reminderTrigger(b))
+        assertNull(reminderTrigger(mergedId))
+    }
+
+    @Test fun undoEventChangeReconcilesUnchangedTaskChildren() {
+        val db = helper.writableDatabase
+        val eventId = db.insertOrThrow("event", null, ContentValues().apply {
+            put("title", "Original title")
+            put("created_at", createdAt)
+        })
+        val child = insertTask("Child task", eventId)
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.RenameEvent(eventId, "New title"))
+        val undo = applyAndCapture(tid, confirmed(tid))
+        db.delete("reminder_recovery", null, null)
+        db.delete("reminder", "item_id=?", arrayOf(child.toString()))
+
+        val result = store.rollbackApplied(undo)
+
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, result.status)
+        assertEquals(setOf(child), result.affectedItemIds)
+        assertEquals(setOf(child), recoveryItemIds())
+        assertEquals(futureDue, reminderTrigger(child))
+    }
+
+    private val createdAt = "2026-01-01T00:00:00.000Z"
+    private val futureDue = "2099-01-01T00:00:00.000Z"
+
+    private fun insertTask(title: String, eventId: Long? = null): Long =
+        helper.writableDatabase.insertOrThrow("item", null, ContentValues().apply {
+            put("title", title)
+            put("type", "task")
+            put("due", futureDue)
+            put("created_at", createdAt)
+            put("event_id", eventId)
+        })
+
+    private fun recoveryItemIds(): Set<Long> =
+        helper.readableDatabase.rawQuery("SELECT item_id FROM reminder_recovery", null).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getLong(0)) }
+        }
+
+    private fun reminderTrigger(itemId: Long): String? = helper.readableDatabase.rawQuery(
+        "SELECT trigger_at FROM reminder WHERE item_id=? AND status='scheduled'", arrayOf(itemId.toString())
+    ).use { if (it.moveToFirst()) it.getString(0) else null }
+
     @Test fun appliedAttachCanBeRolledBackAndRejectsConcurrentEdit() {
         val db = helper.writableDatabase
         val eventId = db.compileStatement("INSERT INTO event(title,status,created_at) VALUES('E','active','2026-01-01T00:00:00.000Z')").executeInsert()

@@ -210,7 +210,7 @@ def undo_applied(connection: sqlite3.Connection, transaction_id: str, token: str
             affected = _reverse(connection, operations, now)
         except (ValueError, KeyError, TypeError, RecursionError):
             return None
-        record_reminder_recovery(connection, affected)
+        record_reminder_recovery(connection, affected, now)
         _require(connection.execute(
             "UPDATE change_transaction SET status='rolled_back',rolled_back_at=?,undo_token_hash=NULL "
             "WHERE id=? AND kind='organizer' AND status='applied' AND undo_token_hash=?",
