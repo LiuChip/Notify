@@ -55,8 +55,14 @@ class OpenAiCompatibleClient(
                     .put(JSONObject().put("role", ROLE_SYSTEM).put("content", system))
                     .put(JSONObject().put("role", ROLE_USER).put("content", user))
             )
-        val request = Request.Builder()
-            .url(endpoint)
+        val requestBuilder = Request.Builder()
+        try {
+            requestBuilder.url(endpoint)
+        } catch (_: IllegalArgumentException) {
+            // Do not expose the configured URL or the parser's diagnostic.
+            throw LlmException("LLM 端点 URL 无效")
+        }
+        val request = requestBuilder
             .addHeader("Authorization", "Bearer $apiKey")
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()

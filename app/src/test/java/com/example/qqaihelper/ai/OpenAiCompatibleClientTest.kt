@@ -263,6 +263,20 @@ class OpenAiCompatibleClientTest {
     // ---------- 失败路径（受控 LlmException） ----------
 
     @Test
+    fun malformedEndpointSurfacesSanitizedLlmException() {
+        val malformedEndpoint = "ftp://user:$API_KEY@example.test/v1/chat/completions"
+
+        val error = assertThrows(LlmException::class.java) {
+            runBlocking {
+                OpenAiCompatibleClient(malformedEndpoint, API_KEY, MODEL).complete(SYSTEM, USER, 5000)
+            }
+        }
+
+        assertEquals("LLM 端点 URL 无效", error.message)
+        assertFalse(error.stackTraceToString().contains(API_KEY))
+    }
+
+    @Test
     fun http401SurfacesLlmException() {
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error": "bad key"}"""))
         assertLlmException(messagePart = "401")
