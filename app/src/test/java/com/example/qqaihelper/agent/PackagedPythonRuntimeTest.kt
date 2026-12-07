@@ -1,11 +1,18 @@
 package com.example.qqaihelper.agent
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -27,6 +34,41 @@ class PackagedPythonRuntimeTest {
             throw FileNotFoundException(name)
         }
         assertNull(runtime.open(emptyList()))
+    }
+
+    @Test fun verifiedArchiveProvidesLibraryToAllowlistedScript() = runBlocking {
+        val executable = files.newFile("libpython3.so").apply {
+            writeText("#!/bin/sh\n[ -f \"\$PYTHONHOME/lib/python3/python314.zip\" ] || exit 7\nprintf '%s' \"\$PYTHONPATH\"\n")
+        }
+        assertTrue(executable.setExecutable(true))
+        val script = files.newFile("organize.py")
+        val unlisted = files.newFile("other.py")
+        val root = File(files.root, "runtime")
+        val archiveName = "bootstrap-arm64-v8a.zip"
+        val bytes = ByteArrayOutputStream().also { output ->
+            ZipOutputStream(output).use { zip ->
+                for (entry in listOf("MANIFEST.sha256", "lib/python3/python314.zip")) {
+                    zip.putNextEntry(ZipEntry(entry))
+                    zip.write("test fixture".toByteArray())
+                    zip.closeEntry()
+                }
+            }
+        }.toByteArray()
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val loader = PackagedPythonRuntime(files.root, root) { name ->
+            when (name) {
+                "$archiveName.sha256" -> "$digest  $archiveName\n".byteInputStream()
+                archiveName -> bytes.inputStream()
+                else -> error("Unexpected asset read")
+            }
+        }
+        val runner = checkNotNull(loader.open(listOf(script)))
+        val libraryRoot = File(root, "$digest/lib/python3")
+        val expectedPath = listOf(File(libraryRoot, "python314.zip"), File(libraryRoot, "site-packages"))
+            .joinToString(File.pathSeparator) { it.absolutePath }
+        assertEquals(PythonResult.Completed(0, expectedPath, ""),
+            runner.run(listOf("python3", script.absolutePath), 5_000))
+        assertEquals(PythonResult.Unavailable, runner.run(listOf("python3", unlisted.absolutePath), 5_000))
     }
 
     @Test fun checksumMismatchAbortsBeforeRunnerCreation() {
