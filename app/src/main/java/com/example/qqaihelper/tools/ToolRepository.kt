@@ -23,7 +23,56 @@ class ToolRepository(
         val successCount: Int,
         val failureCount: Int,
         val builtin: Boolean,
+        val predecessorId: Long?,
     )
+
+    data class Approval(val approvedBy: String, val approvedAt: String)
+
+    private fun normalizeExtensions(extensions: List<String>): List<String> {
+        val normalized = extensions.map { it.trim().removePrefix(".").lowercase() }
+            .filter(String::isNotEmpty).distinct()
+        require(normalized.isNotEmpty()) { "At least one extension is required" }
+        require(normalized.all { it.matches(EXTENSION_PATTERN) }) { "Invalid file extension" }
+        return normalized
+    }
+
+    private fun insertTool(
+        db: android.database.sqlite.SQLiteDatabase,
+        name: String,
+        extensions: List<String>,
+        description: String,
+        source: String,
+        predecessorId: Long?,
+    ): Long {
+        val directory = ensurePrivateToolsDirectory()
+        val values = ContentValues().apply {
+            put("name", name.trim())
+            put("extensions_json", JSONArray(extensions).toString())
+            put("description", description.trim().lineSequence().firstOrNull().orEmpty())
+            put("script_path", "")
+            put("status", STATUS_PENDING)
+            put("builtin", 0)
+            if (predecessorId != null) put("predecessor_id", predecessorId)
+        }
+        var file: File? = null
+        var staging: File? = null
+        try {
+            val id = db.insertOrThrow("tool", null, values)
+            file = File(directory, "$id.py")
+            staging = File(directory, "$id.py.tmp")
+            staging.writeText(source, Charsets.UTF_8)
+            check(staging.renameTo(file)) { "Could not atomically store tool source" }
+            val canonical = file.canonicalFile
+            require(canonical.parentFile == directory) { "Tool source escaped private directory" }
+            file.setExecutable(false, false)
+            check(db.update("tool", ContentValues().apply { put("script_path", canonical.path) }, "id=?", arrayOf(id.toString())) == 1)
+            return id
+        } catch (error: Throwable) {
+            file?.delete()
+            staging?.delete()
+            throw error
+        }
+    }
 
     fun create(
         name: String,
@@ -35,10 +84,7 @@ class ToolRepository(
         require(name.isNotBlank()) { "Tool name must not be blank" }
         require(source.isNotBlank()) { "Tool source must not be blank" }
         require(description.isNotBlank()) { "Tool description must not be blank" }
-        val normalizedExtensions = extensions.map { it.trim().removePrefix(".").lowercase() }
-            .filter(String::isNotEmpty).distinct()
-        require(normalizedExtensions.isNotEmpty()) { "At least one extension is required" }
-        require(normalizedExtensions.all { it.matches(EXTENSION_PATTERN) }) { "Invalid file extension" }
+        val normalizedExtensions = normalizeExtensions(extensions)
 
         val directory = ensurePrivateToolsDirectory()
         val db = helper.writableDatabase
@@ -81,6 +127,79 @@ class ToolRepository(
         return checkNotNull(created)
     }
 
+    fun createReplacement(
+        predecessorId: Long,
+        extensions: List<String>,
+        description: String,
+        source: String,
+    ): Tool {
+        require(description.isNotBlank()) { "Tool description must not be blank" }
+        require(source.isNotBlank()) { "Tool source must not be blank" }
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            val predecessor = get(predecessorId) ?: throw NoSuchElementException("Unknown tool: $predecessorId")
+            check(predecessor.status == STATUS_STALE) { "Predecessor must be stale" }
+            val normalized = normalizeExtensions(extensions)
+            check(predecessor.extensions == normalized) { "Replacement extensions must match predecessor" }
+            check(db.rawQuery("SELECT 1 FROM tool WHERE predecessor_id=? AND approved_at IS NOT NULL AND approved_by IS NOT NULL LIMIT 1", arrayOf(predecessorId.toString())).use { !it.moveToFirst() }) {
+                "Predecessor already has an approved replacement"
+            }
+            check(db.rawQuery("SELECT 1 FROM tool WHERE name=? AND status=? LIMIT 1", arrayOf(predecessor.name, STATUS_NORMAL)).use { !it.moveToFirst() }) {
+                "Another version is already active"
+            }
+            val id = insertTool(db, predecessor.name, normalized, description, source, predecessorId)
+            val created = get(id) ?: error("Inserted replacement could not be loaded")
+            db.setTransactionSuccessful()
+            return created
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun approveReplacement(candidateId: Long, approvedBy: String, approvedAt: String) {
+        require(approvedBy.isNotBlank()) { "Approval actor must not be blank" }
+        require(approvedAt.matches(ISO_UTC_PATTERN) && runCatching { java.time.Instant.parse(approvedAt) }.isSuccess) {
+            "Approval timestamp must be normalized ISO UTC"
+        }
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            val candidate = get(candidateId) ?: throw NoSuchElementException("Unknown tool: $candidateId")
+            val predecessorId = candidate.predecessorId ?: throw IllegalArgumentException("Tool is not a replacement")
+            val predecessor = get(predecessorId) ?: throw IllegalStateException("Predecessor does not exist")
+            check(candidate.status == STATUS_PENDING && predecessor.status == STATUS_STALE) { "Replacement is no longer approvable" }
+            check(candidate.name == predecessor.name && candidate.extensions == predecessor.extensions) { "Replacement no longer matches predecessor" }
+            check(db.rawQuery("SELECT 1 FROM tool WHERE predecessor_id=? AND approved_at IS NOT NULL AND approved_by IS NOT NULL LIMIT 1", arrayOf(predecessorId.toString())).use { !it.moveToFirst() }) {
+                "Predecessor already has an approved replacement"
+            }
+            check(db.rawQuery("SELECT 1 FROM tool WHERE name=? AND status=? LIMIT 1", arrayOf(candidate.name, STATUS_NORMAL)).use { !it.moveToFirst() }) {
+                "Another version is already active"
+            }
+            check(db.update("tool", ContentValues().apply {
+                put("status", STATUS_NORMAL)
+                put("approved_by", approvedBy.trim())
+                put("approved_at", approvedAt)
+            }, "id=? AND status=? AND predecessor_id=?", arrayOf(candidateId.toString(), STATUS_PENDING, predecessorId.toString())) == 1) {
+                "Replacement changed concurrently"
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun approvalFor(id: Long): Approval? = helper.readableDatabase.query(
+        "tool", arrayOf("approved_by", "approved_at"), "id=?", arrayOf(id.toString()), null, null, null,
+    ).use { cursor ->
+        if (!cursor.moveToFirst() || cursor.isNull(0) || cursor.isNull(1)) null
+        else Approval(cursor.getString(0), cursor.getString(1))
+    }
+
+    fun listByName(name: String): List<Tool> = helper.readableDatabase.query(
+        "tool", TOOL_COLUMNS, "name=?", arrayOf(name.trim()), null, null, "id DESC",
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.toTool()) } }
+
     fun get(id: Long): Tool? = helper.readableDatabase.query(
         "tool", TOOL_COLUMNS, "id=?", arrayOf(id.toString()), null, null, null,
     ).use { cursor -> if (cursor.moveToFirst()) cursor.toTool() else null }
@@ -118,6 +237,15 @@ class ToolRepository(
                 else -> emptySet()
             }
             require(status in allowed) { "Invalid tool status transition: ${tool.status} -> $status" }
+            check(status != STATUS_NORMAL || tool.predecessorId == null) {
+                "Replacement tools require explicit approval"
+            }
+            check(status != STATUS_NORMAL || tool.status == STATUS_NORMAL || db.rawQuery(
+                "SELECT 1 FROM tool WHERE id=? AND approved_at IS NOT NULL AND approved_by IS NOT NULL",
+                arrayOf(id.toString()),
+            ).use { !it.moveToFirst() }) {
+                "Stale approved replacements cannot be reactivated"
+            }
             check(db.update(
                 "tool",
                 ContentValues().apply { put("status", status) },
@@ -215,6 +343,9 @@ class ToolRepository(
             successCount = getInt(getColumnIndexOrThrow("success_count")),
             failureCount = getInt(getColumnIndexOrThrow("failure_count")),
             builtin = getInt(getColumnIndexOrThrow("builtin")) != 0,
+            predecessorId = getLong(getColumnIndexOrThrow("predecessor_id")).takeIf {
+                !isNull(getColumnIndexOrThrow("predecessor_id"))
+            },
         )
     }
 
@@ -228,7 +359,7 @@ class ToolRepository(
         private val ISO_UTC_PATTERN = Regex("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z")
         private val TOOL_COLUMNS = arrayOf(
             "id", "name", "extensions_json", "description", "script_path", "status", "last_used",
-            "use_count", "success_count", "failure_count", "builtin",
+            "use_count", "success_count", "failure_count", "builtin", "predecessor_id",
         )
     }
 }

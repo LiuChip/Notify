@@ -18,6 +18,15 @@ class ScheduleDbHelper(
     override fun onCreate(db: SQLiteDatabase) = createSchema(db, DATABASE_VERSION)
 
     internal fun createSchema(db: SQLiteDatabase, version: Int) {
+        val hasCoreSchema = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='item'", null).use { it.moveToFirst() }
+        if (!hasCoreSchema) createCoreTables(db)
+        require(version in 2..DATABASE_VERSION)
+        createSupportTables(db, version)
+        if (version >= 4) db.execSQL("CREATE UNIQUE INDEX tool_one_normal_per_name ON tool(name) WHERE status='normal'")
+        createIndexesAndViews(db)
+    }
+
+    private fun createCoreTables(db: SQLiteDatabase) {
         db.execSQL(
             """
             CREATE TABLE event (
@@ -59,9 +68,6 @@ class ScheduleDbHelper(
             )
             """.trimIndent()
         )
-        require(version in 2..DATABASE_VERSION)
-        createSupportTables(db, version)
-        createIndexesAndViews(db)
     }
 
     private fun createSupportTables(db: SQLiteDatabase, version: Int) {
@@ -109,7 +115,7 @@ class ScheduleDbHelper(
             """
             CREATE TABLE tool (
               id              INTEGER PRIMARY KEY AUTOINCREMENT,
-              name            TEXT NOT NULL UNIQUE,
+              name            TEXT NOT NULL${if (version < 4) " UNIQUE" else ""},
               extensions_json TEXT NOT NULL DEFAULT '[]',
               description     TEXT NOT NULL,
               script_path     TEXT NOT NULL,
@@ -120,7 +126,7 @@ class ScheduleDbHelper(
               failure_count   INTEGER NOT NULL DEFAULT 0,
               sample_path     TEXT,
               expected_sha256 TEXT,
-              builtin         INTEGER NOT NULL DEFAULT 0
+              builtin         INTEGER NOT NULL DEFAULT 0${if (version >= 4) ",\n              predecessor_id INTEGER REFERENCES tool(id) ON DELETE SET NULL,\n              approved_at TEXT,\n              approved_by TEXT" else ""}
             )
             """.trimIndent()
         )
@@ -189,9 +195,19 @@ class ScheduleDbHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..2 && newVersion == DATABASE_VERSION) {
+        require(oldVersion in 1..3 && newVersion == DATABASE_VERSION) {
             "Unsupported schedule database upgrade: $oldVersion -> $newVersion"
         }
+        if (oldVersion < 3) upgradeOrganizerMetadata(db)
+        val toolExists = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool'", null).use { it.moveToFirst() }
+        if (toolExists) upgradeToolsToV4(db)
+        else {
+            db.execSQL("CREATE TABLE tool (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, extensions_json TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL, script_path TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', last_used TEXT, use_count INTEGER NOT NULL DEFAULT 0, success_count INTEGER NOT NULL DEFAULT 0, failure_count INTEGER NOT NULL DEFAULT 0, sample_path TEXT, expected_sha256 TEXT, builtin INTEGER NOT NULL DEFAULT 0, predecessor_id INTEGER REFERENCES tool(id) ON DELETE SET NULL, approved_at TEXT, approved_by TEXT)")
+            db.execSQL("CREATE UNIQUE INDEX tool_one_normal_per_name ON tool(name) WHERE status='normal'")
+        }
+    }
+
+    private fun upgradeOrganizerMetadata(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS change_transaction (id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'proposed', created_at TEXT NOT NULL, applied_at TEXT, rolled_back_at TEXT, kind TEXT NOT NULL DEFAULT 'legacy', undo_token_hash TEXT, lifecycle_id TEXT)")
         val transactionColumns = changeTransactionColumns(db)
         if ("rolled_back_at" !in transactionColumns) db.execSQL("ALTER TABLE change_transaction ADD COLUMN rolled_back_at TEXT")
@@ -205,6 +221,35 @@ class ScheduleDbHelper(
         db.execSQL("CREATE TABLE IF NOT EXISTS change_operation (id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id TEXT NOT NULL REFERENCES change_transaction(id) ON DELETE CASCADE, seq INTEGER NOT NULL, forward_sql TEXT NOT NULL, inverse_sql TEXT NOT NULL, forward_args TEXT, inverse_args TEXT, UNIQUE(transaction_id, seq))")
         db.execSQL("CREATE TABLE IF NOT EXISTS rule_stat (package_name TEXT NOT NULL REFERENCES capture_rule(package_name) ON DELETE CASCADE, day TEXT NOT NULL, captured INTEGER NOT NULL DEFAULT 0, keyword_hit INTEGER NOT NULL DEFAULT 0, generic_judged INTEGER NOT NULL DEFAULT 0, generic_kept INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (package_name, day))")
         db.execSQL("CREATE TABLE IF NOT EXISTS reminder (item_id INTEGER NOT NULL UNIQUE REFERENCES item(id) ON DELETE CASCADE, trigger_at TEXT NOT NULL, request_code INTEGER NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'scheduled')")
+    }
+
+    private fun upgradeToolsToV4(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE tool RENAME TO tool_v3")
+        db.execSQL(
+            """
+            CREATE TABLE tool (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL,
+              extensions_json TEXT NOT NULL DEFAULT '[]',
+              description TEXT NOT NULL,
+              script_path TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending',
+              last_used TEXT,
+              use_count INTEGER NOT NULL DEFAULT 0,
+              success_count INTEGER NOT NULL DEFAULT 0,
+              failure_count INTEGER NOT NULL DEFAULT 0,
+              sample_path TEXT,
+              expected_sha256 TEXT,
+              builtin INTEGER NOT NULL DEFAULT 0,
+              predecessor_id INTEGER REFERENCES tool(id) ON DELETE SET NULL,
+              approved_at TEXT,
+              approved_by TEXT
+            )
+            """.trimIndent()
+        )
+        db.execSQL("INSERT INTO tool(id,name,extensions_json,description,script_path,status,last_used,use_count,success_count,failure_count,sample_path,expected_sha256,builtin) SELECT id,name,extensions_json,description,script_path,status,last_used,use_count,success_count,failure_count,sample_path,expected_sha256,builtin FROM tool_v3")
+        db.execSQL("DROP TABLE tool_v3")
+        db.execSQL("CREATE UNIQUE INDEX tool_one_normal_per_name ON tool(name) WHERE status='normal'")
     }
 
     private fun changeTransactionColumns(db: SQLiteDatabase): Set<String> =
@@ -250,6 +295,6 @@ class ScheduleDbHelper(
 
     companion object {
         const val DATABASE_NAME = "schedule.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
     }
 }

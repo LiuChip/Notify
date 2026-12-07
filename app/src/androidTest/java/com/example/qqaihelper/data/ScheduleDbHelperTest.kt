@@ -185,12 +185,15 @@ class ScheduleDbHelperTest {
         try {
             context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { previous ->
                 helper.createSchema(previous, 2)
+                previous.execSQL("INSERT INTO tool(name,extensions_json,description,script_path,status) VALUES ('legacy','[\"csv\"]','Legacy','legacy.py','stale')")
                 previous.execSQL("INSERT INTO change_transaction(id,status,created_at) VALUES ('v2-tx','applied','2027-01-15T06:08:00.000Z')")
                 previous.version = 2
             }
             ScheduleDbHelper(context, name).use { current ->
                 val upgraded = current.writableDatabase
                 assertEquals(ScheduleDbHelper.DATABASE_VERSION, upgraded.version)
+                assertEquals("stale", DatabaseUtils.stringForQuery(upgraded, "SELECT status FROM tool WHERE name='legacy'", null))
+                assertEquals(1L, DatabaseUtils.longForQuery(upgraded, "SELECT COUNT(*) FROM pragma_table_info('tool') WHERE name='predecessor_id'", null))
                 upgraded.rawQuery("SELECT status,kind,undo_token_hash,lifecycle_id FROM change_transaction WHERE id='v2-tx'", null).use { row ->
                     assertTrue(row.moveToFirst())
                     assertEquals("applied", row.getString(0))
@@ -242,6 +245,66 @@ class ScheduleDbHelperTest {
         })
         upgraded.close()
         context.deleteDatabase("upgrade-test.db")
+    }
+
+    @Test
+    fun toolSchemaAllowsSameNameHistoryButOnlyOneNormalVersion() {
+        val predecessor = db.insertOrThrow("tool", null, ContentValues().apply {
+            put("name", "parser")
+            put("description", "old")
+            put("script_path", "old.py")
+            put("status", "stale")
+        })
+        db.insertOrThrow("tool", null, ContentValues().apply {
+            put("name", "parser")
+            put("description", "candidate")
+            put("script_path", "new.py")
+            put("status", "pending")
+            put("predecessor_id", predecessor)
+        })
+        db.insertOrThrow("tool", null, ContentValues().apply {
+            put("name", "parser")
+            put("description", "active")
+            put("script_path", "active.py")
+            put("status", "normal")
+        })
+
+        expectConstraintViolation {
+            db.insertOrThrow("tool", null, ContentValues().apply {
+                put("name", "parser")
+                put("description", "other active")
+                put("script_path", "other.py")
+                put("status", "normal")
+            })
+        }
+        assertEquals(3L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM tool WHERE name='parser'", null))
+    }
+
+    @Test
+    fun versionThreeUpgradeAllowsReplacementsAndPreservesTools() {
+        val name = "upgrade-v3-test.db"
+        context.deleteDatabase(name)
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { previous ->
+                helper.createSchema(previous, 3)
+                previous.execSQL("INSERT INTO tool(id,name,description,script_path,status) VALUES (31,'parser','old','31.py','stale')")
+                previous.version = 3
+            }
+            ScheduleDbHelper(context, name).use { current ->
+                val upgraded = current.writableDatabase
+                assertEquals(4, upgraded.version)
+                upgraded.insertOrThrow("tool", null, ContentValues().apply {
+                    put("name", "parser")
+                    put("description", "replacement")
+                    put("script_path", "32.py")
+                    put("status", "pending")
+                    put("predecessor_id", 31)
+                })
+                assertEquals(2L, DatabaseUtils.longForQuery(upgraded, "SELECT COUNT(*) FROM tool WHERE name='parser'", null))
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
     }
 
     @Test

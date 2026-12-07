@@ -8,8 +8,8 @@ import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,6 +73,108 @@ class ToolRepositoryTest {
 
         assertEquals("stale", tools.get(pending.id)?.status)
         assertTrue(File(pending.scriptPath).isFile)
+    }
+
+    @Test
+    fun replacementApprovalKeepsPredecessorAndRequiresExplicitApproval() {
+        val predecessor = tools.create("parser", listOf("txt"), "Read text", "old source", false)
+        tools.setStatus(predecessor.id, "normal")
+        tools.setStatus(predecessor.id, "stale")
+
+        val candidate = tools.createReplacement(predecessor.id, listOf("txt"), "Improved reader", "new source")
+
+        assertEquals("pending", candidate.status)
+        assertEquals(predecessor.id, tools.get(candidate.id)?.predecessorId)
+        assertTrue(File(predecessor.scriptPath).isFile)
+        assertThrows(IllegalStateException::class.java) { tools.setStatus(candidate.id, "normal") }
+
+        tools.approveReplacement(candidate.id, "user-7", "2026-12-07T12:00:00Z")
+
+        assertEquals("normal", tools.get(candidate.id)?.status)
+        assertEquals(ToolRepository.Approval("user-7", "2026-12-07T12:00:00Z"), tools.approvalFor(candidate.id))
+        assertEquals("stale", tools.get(predecessor.id)?.status)
+        assertEquals(1, tools.listByName("parser").count { it.status == "normal" })
+    }
+
+    @Test
+    fun replacementApprovalPersistsAcrossRepositoryInstances() {
+        val predecessor = tools.create("persisted", listOf("csv"), "Old", "old", false)
+        tools.setStatus(predecessor.id, "normal")
+        tools.setStatus(predecessor.id, "stale")
+        val candidate = tools.createReplacement(predecessor.id, listOf("csv"), "New", "new")
+        tools.approveReplacement(candidate.id, "reviewer", "2026-12-07T12:00:00Z")
+
+        val reloaded = ToolRepository(helper, scripts)
+
+        assertEquals(predecessor.id, reloaded.get(candidate.id)?.predecessorId)
+        assertEquals(ToolRepository.Approval("reviewer", "2026-12-07T12:00:00Z"), reloaded.approvalFor(candidate.id))
+    }
+
+    @Test
+    fun replacementLineageSupportsMultipleStaleRelearnCycles() {
+        val original = tools.create("parser", listOf("txt"), "Original", "v1", false)
+        tools.setStatus(original.id, "normal")
+        tools.setStatus(original.id, "stale")
+        val second = tools.createReplacement(original.id, listOf("txt"), "Second", "v2")
+        tools.approveReplacement(second.id, "reviewer-1", "2026-12-07T12:00:00Z")
+
+        tools.setStatus(second.id, "stale")
+        val third = tools.createReplacement(second.id, listOf("txt"), "Third", "v3")
+        assertEquals(second.id, third.predecessorId)
+        tools.approveReplacement(third.id, "reviewer-2", "2026-12-08T12:00:00Z")
+
+        assertEquals("normal", tools.get(third.id)?.status)
+        assertEquals(ToolRepository.Approval("reviewer-2", "2026-12-08T12:00:00Z"), tools.approvalFor(third.id))
+        assertEquals(1, tools.listByName("parser").count { it.status == "normal" })
+        assertEquals(ToolRepository.Approval("reviewer-1", "2026-12-07T12:00:00Z"), tools.approvalFor(second.id))
+    }
+
+    @Test
+    fun approvedReplacementCannotBeReapprovedAfterBeingStaled() {
+        val predecessor = tools.create("parser", listOf("txt"), "Original", "v1", false)
+        tools.setStatus(predecessor.id, "normal")
+        tools.setStatus(predecessor.id, "stale")
+        val candidate = tools.createReplacement(predecessor.id, listOf("txt"), "Second", "v2")
+        tools.approveReplacement(candidate.id, "reviewer", "2026-12-07T12:00:00Z")
+        tools.setStatus(candidate.id, "stale")
+
+        assertThrows(IllegalStateException::class.java) {
+            tools.approveReplacement(candidate.id, "reviewer-again", "2026-12-08T12:00:00Z")
+        }
+        assertEquals(ToolRepository.Approval("reviewer", "2026-12-07T12:00:00Z"), tools.approvalFor(candidate.id))
+        assertThrows(IllegalStateException::class.java) { tools.setStatus(candidate.id, "normal") }
+    }
+
+    @Test
+    fun replacementCannotApproveAfterItsPredecessorIsNoLongerStale() {
+        val predecessor = tools.create("parser", listOf("txt"), "Read text", "old source", false)
+        tools.setStatus(predecessor.id, "normal")
+        tools.setStatus(predecessor.id, "stale")
+        val candidate = tools.createReplacement(predecessor.id, listOf("txt"), "Improved reader", "new source")
+        tools.setStatus(predecessor.id, "normal")
+
+        assertThrows(IllegalStateException::class.java) {
+            tools.approveReplacement(candidate.id, "user-7", "2026-12-07T12:00:00Z")
+        }
+        assertEquals("pending", tools.get(candidate.id)?.status)
+        assertEquals(null, tools.approvalFor(candidate.id))
+    }
+
+    @Test
+    fun oldPendingSiblingCannotApproveAfterAnotherSiblingIsApprovedAndStaled() {
+        val predecessor = tools.create("parser", listOf("txt"), "Original", "v1", false)
+        tools.setStatus(predecessor.id, "normal")
+        tools.setStatus(predecessor.id, "stale")
+        val first = tools.createReplacement(predecessor.id, listOf("txt"), "First", "v2")
+        val sibling = tools.createReplacement(predecessor.id, listOf("txt"), "Sibling", "v2b")
+        tools.approveReplacement(first.id, "reviewer", "2026-12-07T12:00:00Z")
+        tools.setStatus(first.id, "stale")
+
+        assertThrows(IllegalStateException::class.java) {
+            tools.approveReplacement(sibling.id, "reviewer", "2026-12-08T12:00:00Z")
+        }
+        assertEquals("pending", tools.get(sibling.id)?.status)
+        assertNull(tools.approvalFor(sibling.id))
     }
 
     @Test

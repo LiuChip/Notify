@@ -89,6 +89,57 @@ class SqliteBackupTest {
     }
 
     @Test
+    fun roundTripPreservesReplacementLineageButClearsApprovalTrust() {
+        val predecessorId = db.insertOrThrow("tool", null, ContentValues().apply {
+            put("name", "parser")
+            put("description", "old")
+            put("script_path", "old.py")
+            put("status", "stale")
+            put("builtin", 1)
+        })
+        val replacementId = db.insertOrThrow("tool", null, ContentValues().apply {
+            put("name", "parser")
+            put("description", "new")
+            put("script_path", "new.py")
+            put("status", "normal")
+            put("builtin", 0)
+            put("predecessor_id", predecessorId)
+            put("approved_at", "2026-12-07T12:00:00Z")
+            put("approved_by", "reviewer")
+        })
+        val bytes = ByteArrayOutputStream().also { SqliteBackup(context, helper).export(it) }.toByteArray()
+
+        SqliteBackup(context, helper).restore(ByteArrayInputStream(bytes))
+
+        assertEquals(2L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM tool WHERE name='parser'", null))
+        assertEquals(predecessorId, DatabaseUtils.longForQuery(db, "SELECT predecessor_id FROM tool WHERE id=$replacementId", null))
+        assertEquals("pending", DatabaseUtils.stringForQuery(db, "SELECT status FROM tool WHERE id=$replacementId", null))
+        assertEquals(0L, DatabaseUtils.longForQuery(db, "SELECT builtin FROM tool WHERE id=$replacementId", null))
+        assertEquals(0L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM tool WHERE id=$replacementId AND approved_at IS NOT NULL", null))
+    }
+
+    @Test
+    fun restoresVersionThreeBackupAndClearsReplacementApproval() {
+        val file = java.io.File.createTempFile("backup-v3-", ".db", context.cacheDir)
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
+                helper.createSchema(old, 3)
+                old.version = 3
+                old.execSQL("INSERT INTO tool(id,name,extensions_json,description,script_path,status,builtin) VALUES(51,'parser','[\"csv\"]','old','old.py','stale',0)")
+            }
+            val oldManifest = manifest(3)
+            SqliteBackup(context, helper).restore(ByteArrayInputStream(zipOf(
+                "manifest.json" to oldManifest,
+                "schedule.db" to file.readBytes(),
+                "prefs.json" to "{}".toByteArray()
+            )))
+            assertEquals("stale", DatabaseUtils.stringForQuery(db, "SELECT status FROM tool WHERE id=51", null))
+        } finally {
+            SQLiteDatabase.deleteDatabase(file)
+        }
+    }
+
+    @Test
     fun restoresVersionTwoBackupWithLegacyTransactionDefaults() {
         val file = java.io.File.createTempFile("backup-v2-", ".db", context.cacheDir)
         try {
