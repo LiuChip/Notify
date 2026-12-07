@@ -51,3 +51,9 @@ Confirm that the report shows one passing test and zero skips. The test opens th
 ## Current status
 
 No payload is checked in yet. `build_bootstrap.sh` intentionally fails until an independently reviewed, pinned STAGE exists. A real NDK build can be performed once the source/patch pins and license bundle are approved.
+
+### Upstream builder extraction probe
+
+The experimental upstream checkout `ee0f661dc396036e091e0c2b46d6bf7f0923c8e1` uses NDK r30 and is not a replacement for the release pins above. In the disposable `linux/amd64` builder pinned to `sha256:8ccc8295d548427a202f81e798badf4a2b55193f91887c0cfa06ef5542da80aa`, the upstream build downloaded `libandroid-support_29-1_aarch64.deb` but failed before compilation: GNU tar reported `Cannot mkdir: Function not implemented` for `./data/data` while extracting the dependency.
+
+A synthetic XZ tar archive with a `./data/data/probe` member reproduced the same error with GNU tar using the upstream extraction flags (exit 2). In the same container, `bsdtar -xf` unpacked the archive into a separate temporary directory (exit 0), and `cmp` confirmed that the extracted file matched the original. This isolates a difference in the extraction path; it does not prove a kernel root cause or establish that bsdtar preserves the dependency installation semantics. Before retrying a full build with a different extractor, verify dependency layout, symlinks and directory preservation against a real package in a disposable container. No Termux payload was produced by this probe.
