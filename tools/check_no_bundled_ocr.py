@@ -6,6 +6,8 @@ import sys
 from zipfile import BadZipFile, ZipFile
 
 
+# Match source, legacy bytecode and tagged __pycache__ files.
+OCR_SCRIPT = re.compile(r"image_ocr(?:\.pyc?|\.[a-z0-9_-]+(?:\.opt-[0-9]+)?\.pyc)")
 # Match the former native engine and its Leptonica dependency, including
 # versioned shared libraries and Android-packaged executable wrappers.
 NATIVE_OCR = re.compile(r"(?:lib)?(?:tesseract|leptonica|lept)(?:[-_.].*)?")
@@ -17,7 +19,7 @@ def is_ocr_member(path):
     parts = path.lower().split("/")
     name = parts[-1]
     return (
-        name == "image_ocr.py"
+        OCR_SCRIPT.fullmatch(name) is not None
         or name.endswith(".traineddata")
         or "tessdata" in parts[:-1]
         or NATIVE_OCR.fullmatch(name) is not None
