@@ -24,10 +24,15 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
             arguments.any { '\u0000' in it }
         ) return PythonResult.Unavailable
 
+        val nativeDirectory = configured.executable.parentFile!!
+        val entryPoint = if (EXTENSION_FILES.any { File(nativeDirectory, it).isFile }) {
+            listOf("-c", EXTENSION_ENTRY_POINT, nativeDirectory.absolutePath, script)
+        } else {
+            listOf(script)
+        }
         return process.run(timeoutMs) {
             ProcessBuilder(
-                listOf(configured.executable.absolutePath, "-S", "-B", script) +
-                    arguments.drop(2)
+                listOf(configured.executable.absolutePath, "-S", "-B") + entryPoint + arguments.drop(2)
             ).directory(configured.home).apply {
                 environment().apply {
                     clear()
@@ -50,5 +55,41 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
 
     private companion object {
         val process = BoundedProcess()
+        val EXTENSION_FILES = listOf("libpython_ext__ssl.so", "libpython_ext__sqlite3.so", "libpython_ext_zlib.so")
+        val EXTENSION_ENTRY_POINT = """
+            import sys
+            from importlib.machinery import ExtensionFileLoader, ModuleSpec
+            from os.path import isfile, join, dirname
+
+            native_dir, script = sys.argv[1:3]
+            extensions = {
+                '_ssl': 'libpython_ext__ssl.so',
+                '_socket': 'libpython_ext__socket.so',
+                '_struct': 'libpython_ext__struct.so',
+                'binascii': 'libpython_ext_binascii.so',
+                '_sqlite3': 'libpython_ext__sqlite3.so',
+                'zlib': 'libpython_ext_zlib.so',
+            }
+
+            class ApkExtensions:
+                def find_spec(self, fullname, path=None, target=None):
+                    name = extensions.get(fullname)
+                    if name is None:
+                        return None
+                    filename = join(native_dir, name)
+                    if not isfile(filename):
+                        return None
+                    loader = ExtensionFileLoader(fullname, filename)
+                    spec = ModuleSpec(fullname, loader, origin=filename)
+                    spec.has_location = True
+                    return spec
+
+            sys.meta_path.insert(0, ApkExtensions())
+            sys.argv[:] = sys.argv[2:]
+            if not sys.flags.safe_path:
+                sys.path[0] = dirname(script)
+            import runpy
+            runpy.run_path(script, run_name='__main__')
+        """.trimIndent()
     }
 }
