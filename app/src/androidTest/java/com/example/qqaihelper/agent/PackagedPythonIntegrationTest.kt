@@ -28,7 +28,7 @@ class PackagedPythonIntegrationTest {
             val result = transactions.begin(graph.databaseFile, request)
             assertEquals(request.transactionId, result)
             assertEquals(true, graph.changeTransactions.isCurrentPythonProposal(result))
-            assertEquals(true, transactions.rollback(graph.databaseFile, result, graph.isoNow()))
+            assertEquals(true, transactions.rollback(graph.databaseFile, result, request.lifecycleId, graph.isoNow()))
             assertEquals(false, graph.changeTransactions.isCurrentPythonProposal(result))
             val status = graph.helper.readableDatabase.rawQuery(
                 "SELECT status FROM change_transaction WHERE id=?", arrayOf(request.transactionId)

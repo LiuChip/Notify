@@ -37,10 +37,10 @@ internal class PythonBeginTransaction(
         return transactionId
     }
 
-    suspend fun rollback(database: File, transactionId: String, rolledBackAt: String): Boolean {
-        if (!UUID.matches(transactionId) || !validUtc(rolledBackAt)) rejectRollback()
+    suspend fun rollback(database: File, transactionId: String, lifecycleId: String, rolledBackAt: String): Boolean {
+        if (!UUID.matches(transactionId) || !UUID.matches(lifecycleId) || !validUtc(rolledBackAt)) rejectRollback()
         val result = runner.run(
-            listOf("python3", rollbackScript.absolutePath, database.absolutePath, transactionId, rolledBackAt),
+            listOf("python3", rollbackScript.absolutePath, database.absolutePath, transactionId, lifecycleId, rolledBackAt),
             TIMEOUT_MS
         )
         currentCoroutineContext().ensureActive()

@@ -74,6 +74,13 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
 
     private fun utcNow(): String = ScheduleTime.iso(System.currentTimeMillis())
 
+    internal fun currentProposalRequest(transactionId: String): BeginRequest? = synchronized(lock) {
+        helper.readableDatabase.rawQuery(
+            "SELECT id, lifecycle_id, created_at FROM change_transaction WHERE id=? AND status='proposed' AND kind='organizer' AND lifecycle_id=?",
+            arrayOf(transactionId, lifecycleId)
+        ).use { cursor -> if (!cursor.moveToFirst()) null else BeginRequest(cursor.getString(0), cursor.getString(1), cursor.getString(2)) }
+    }
+
     internal fun isCurrentPythonProposal(transactionId: String): Boolean = synchronized(lock) {
         helper.readableDatabase.rawQuery(
             "SELECT 1 FROM change_transaction WHERE id=? AND status='proposed' AND kind='organizer' AND lifecycle_id=?",

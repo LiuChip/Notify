@@ -7,6 +7,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.qqaihelper.ai.LlmClient
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.tools.BuiltInOrganizerScripts
 import com.example.qqaihelper.ui.OrganizeController
 import com.example.qqaihelper.ui.OrganizeUndoVault
 import java.io.File
@@ -632,6 +633,87 @@ class OrganizeProductionIntegrationTest {
             assertEquals("Trip", graph.events.listWithSummary().single().title)
         } finally {
             graph.close()
+        }
+    }
+
+
+    @Test fun lostBeginAcknowledgementCleansExactRequestAndNextBeginWorks() = runBlocking {
+        org.junit.Assume.assumeTrue(
+            "Packaged Python runtime required",
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true"
+        )
+        val graph = AppGraph(context)
+        val runtimeRoot = File(context.noBackupFilesDir, "organizer-runtime-${UUID.randomUUID()}")
+        try {
+            // Seed after cold-start recovery, which intentionally rolls back persisted proposals.
+            graph.ensureColdStart()
+            val unrelatedId = UUID.randomUUID().toString()
+            val unrelatedLifecycle = UUID.randomUUID().toString()
+            graph.helper.writableDatabase.execSQL(
+                "INSERT INTO change_transaction(id,status,created_at,kind,lifecycle_id) VALUES(?, 'proposed', ?, 'organizer', ?)",
+                arrayOf(unrelatedId, graph.isoNow(), unrelatedLifecycle)
+            )
+            val scripts = BuiltInOrganizerScripts(File(context.noBackupFilesDir, "organizer-scripts"), context.assets)
+                .install().associateBy(File::getName)
+            val beginScript = scripts.getValue("organize_begin_transaction.py")
+            val runner = checkNotNull(PackagedPythonRuntime(
+                File(context.applicationInfo.nativeLibraryDir), File(runtimeRoot, "runtime"), context.assets::open
+            ).open(scripts.values))
+            var lostBeginId: String? = null
+            var dropped = false
+            val faultRunner = object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    val isBegin = argv.getOrNull(1) == beginScript.absolutePath
+                    val actual = runner.run(argv, timeoutMs)
+                    if (!dropped && isBegin) {
+                        assertTrue(actual is PythonResult.Completed && actual.exitCode == 0)
+                        val transactionId = argv[3]
+                        lostBeginId = transactionId
+                        graph.helper.readableDatabase.rawQuery(
+                            "SELECT status,kind,lifecycle_id FROM change_transaction WHERE id=?", arrayOf(transactionId)
+                        ).use {
+                            assertTrue("begin row must be committed before its acknowledgement is dropped", it.moveToFirst())
+                            assertEquals("proposed", it.getString(0))
+                            assertEquals("organizer", it.getString(1))
+                            assertEquals(argv[4], it.getString(2))
+                        }
+                        dropped = true
+                        return PythonResult.TimedOut
+                    }
+                    return actual
+                }
+            }
+            val transactions = PythonBeginTransaction(beginScript,
+                scripts.getValue("organize_rollback_transaction.py"), faultRunner)
+            val replies = ArrayDeque(listOf(
+                """{"tool":"create_event","args":{"title":"Quarterly review"}}""",
+                """{"final":"preview-ready"}"""
+            ))
+            val flow = OrganizeController(graph, object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String = replies.removeFirst()
+            }, vault, loadTransactions = { transactions })
+            assertTrue(runCatching { flow.propose("lost ack") }.exceptionOrNull() is AgentLoopFailure)
+            assertTrue(dropped)
+            val targetId = requireNotNull(lostBeginId)
+            graph.helper.readableDatabase.rawQuery(
+                "SELECT status,kind,lifecycle_id FROM change_transaction WHERE id=?", arrayOf(targetId)
+            ).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("rolled_back", it.getString(0))
+                assertEquals("organizer", it.getString(1))
+            }
+            graph.helper.readableDatabase.rawQuery(
+                "SELECT COUNT(*) FROM change_operation WHERE transaction_id=?", arrayOf(targetId)
+            ).use { assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0)) }
+            graph.helper.readableDatabase.rawQuery(
+                "SELECT status FROM change_transaction WHERE id=?", arrayOf(unrelatedId)
+            ).use { assertTrue(it.moveToFirst()); assertEquals("proposed", it.getString(0)) }
+            val next = flow.propose("next proposal")
+            assertEquals(1, next.changes.size)
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(next))
+        } finally {
+            graph.close()
+            runtimeRoot.deleteRecursively()
         }
     }
 

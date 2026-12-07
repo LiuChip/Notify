@@ -41,18 +41,25 @@ class PythonBeginTransactionTest {
     @Test fun rollbackUsesOnlyFixedScriptAndValidatesTheResult() = runBlocking {
         val adapter = adapter { argv, timeout ->
             assertEquals(listOf("python3", rollbackScript.absolutePath), argv.take(2))
-            assertEquals(listOf(database.absolutePath, transactionId, timestamp), argv.drop(2))
+            assertEquals(listOf(database.absolutePath, transactionId, lifecycleId, timestamp), argv.drop(2))
             assertEquals(5_000L, timeout)
             PythonResult.Completed(0, """{"rolled_back":true}""", "")
         }
-        assertEquals(true, adapter.rollback(database, transactionId, timestamp))
+        assertEquals(true, adapter.rollback(database, transactionId, lifecycleId, timestamp))
+    }
+
+    @Test fun rejectsInvalidLifecycleBeforeRunningRollback() = runBlocking {
+        var invoked = false
+        val result = runCatching { adapter { _, _ -> invoked = true; PythonResult.Completed(0, """{"rolled_back":true}""", "") }.rollback(database, transactionId, "not-a-uuid", timestamp) }
+        assertEquals(AgentLoopFailure::class.java, result.exceptionOrNull()?.javaClass)
+        assertEquals(false, invoked)
     }
 
     @Test fun rejectsMalformedRollbackResults() = runBlocking {
         for (output in listOf("not json", """{"rolled_back":"true"}""", """{"rolled_back":false,"extra":1}""", """{"rolled_back":true} trailing""")) {
             try {
                 adapter { _, _ -> PythonResult.Completed(0, output, "") }
-                    .rollback(database, transactionId, timestamp)
+                    .rollback(database, transactionId, lifecycleId, timestamp)
                 fail("Expected malformed rollback result rejection")
             } catch (_: AgentLoopFailure) { }
         }

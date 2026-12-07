@@ -34,7 +34,8 @@ internal class OrganizeController(
     pythonEventReader: PythonEventReader? = null,
     pythonItemReader: PythonItemReader? = null,
     loadPythonTools: () -> PythonTools? = { null },
-    private val loadWriters: () -> Writers? = { null }
+    private val loadWriters: () -> Writers? = { null },
+    private val loadTransactions: suspend () -> PythonBeginTransaction? = { graph.loadOrganizerTransactions() }
 ) {
     internal data class PythonTools(
         val mutations: PythonCreateEventTool,
@@ -62,16 +63,29 @@ internal class OrganizeController(
     private val loop by lazy {
         AgentLoop(model, tools.catalog, runState, object : ProposalLifecycle {
             override suspend fun begin(): String {
-                val transactions = transactionTools ?: graph.loadOrganizerTransactions().also { transactionTools = it }
+                val transactions = transactionTools ?: loadTransactions().also { transactionTools = it }
                 val request = store.newBeginRequest(graph.isoNow())
-                val id = if (transactions != null) {
-                    transactions.begin(graph.databaseFile, request)
-                    store.adoptBegun(request)
-                } else {
-                    store.begin(request)
+                if (transactions == null) {
+                    val id = store.begin(request)
+                    tools.begin(id)
+                    return id
                 }
-                tools.begin(id)
-                return id
+                try {
+                    transactions.begin(graph.databaseFile, request)
+                    val id = store.adoptBegun(request)
+                    tools.begin(id)
+                    return id
+                } catch (failure: Exception) {
+                    try {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            transactions.rollback(graph.databaseFile, request.transactionId, request.lifecycleId, graph.isoNow())
+                        }
+                    } catch (cleanup: Exception) {
+                        failure.addSuppressed(cleanup)
+                        throw failure
+                    }
+                    throw failure
+                }
             }
             override suspend fun discard(transactionId: String) {
                 try {
@@ -126,10 +140,11 @@ internal class OrganizeController(
     private suspend fun rollbackProposal(id: String): ChangeTransactionStore.Status {
         val now = graph.isoNow()
         val transactions = transactionTools
-        if (transactions == null || !store.isCurrentPythonProposal(id)) {
+        val request = store.currentProposalRequest(id)
+        if (transactions == null || request == null) {
             return store.rollback(id, now)
         }
-        return if (transactions.rollback(graph.databaseFile, id, now)) {
+        return if (transactions.rollback(graph.databaseFile, request.transactionId, request.lifecycleId, now)) {
             ChangeTransactionStore.Status.ROLLED_BACK
         } else {
             ChangeTransactionStore.Status.STALE
