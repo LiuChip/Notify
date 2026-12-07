@@ -32,6 +32,9 @@ internal class CameraCaptureStore(context: Context) {
 
     fun restore(name: String): Capture? = captureFile(name)?.let(::capture)
 
+    fun restoreNonEmpty(name: String): Capture? =
+        captureFile(name)?.takeIf { it.length() > 0L }?.let(::capture)
+
     fun discard(name: String) {
         captureFile(name)?.delete()
     }

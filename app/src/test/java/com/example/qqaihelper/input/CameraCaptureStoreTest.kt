@@ -1,7 +1,10 @@
 package com.example.qqaihelper.input
 
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Before
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -12,6 +15,13 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class CameraCaptureStoreTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    @Before
+    fun bindProviderToThisSandbox() {
+        val authority = "${context.packageName}.fileprovider"
+        val info = requireNotNull(context.packageManager.resolveContentProvider(authority, PackageManager.GET_META_DATA))
+        FileProvider().attachInfo(context, info)
+    }
 
     @Test
     fun restoresPrivateCaptureByNameAndRemovesItOnDiscard() {
