@@ -111,10 +111,10 @@ class TextInputIntegrationTest {
                 override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
                     genericCalls++
                     val payload = org.json.JSONObject(user).getJSONArray("messages")
-                    return when (payload.getJSONObject(0).getString("text")) {
+                    return when (payload.getJSONObject(0).getString("content")) {
                         "sale" -> {
                             assertEquals(2, payload.length())
-                            assertEquals("interview", payload.getJSONObject(1).getString("text"))
+                            assertEquals("interview", payload.getJSONObject(1).getString("content"))
                             """{"results":[{"i":1,"keep":true,"reason":"interview"},{"i":0,"keep":false,"reason":"sale"}]}"""
                         }
                         "connection failure" -> throw LlmException("offline")

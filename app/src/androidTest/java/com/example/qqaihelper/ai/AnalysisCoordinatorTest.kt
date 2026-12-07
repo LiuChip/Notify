@@ -118,7 +118,7 @@ class AnalysisCoordinatorTest {
         val processor = NotificationBatchProcessor(GenericFilter(object : LlmClient {
             override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
                 val messages = JSONObject(user).getJSONArray("messages")
-                val contents = (0 until messages.length()).map { messages.getJSONObject(it).getString("text") }
+                val contents = (0 until messages.length()).map { messages.getJSONObject(it).getString("content") }
                 genericRequests.add(contents)
                 return if (contents == listOf("unparseable reply case")) "not JSON" else
                     """{"results":[{"i":1,"keep":true,"reason":"interview"},{"i":0,"keep":false,"reason":"promotion"}]}"""

@@ -30,7 +30,7 @@ internal class NotificationBatchProcessor(private val genericFilter: GenericFilt
                 }
             }
         }
-        val decisions = genericFilter.filter(current, pending.map { it.message })
+        val decisions = genericFilter.filter(current, pending)
         pending.forEachIndexed { index, entry ->
             currentCoroutineContext().ensureActive()
             val keep = decisions.getOrNull(index)?.keep != false

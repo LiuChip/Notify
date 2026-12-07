@@ -17,7 +17,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class GenericFilterTest {
     private val rule = CaptureRule("example.chat", true, emptyList(), KeywordMode.OR, true, "Keep appointments")
-    private val messages = listOf("Sale", "Appointment", "Unanswered")
+    private val messages = listOf("Sale", "Appointment", "Unanswered").map {
+        CapturedNotification("Chat", "Sender", it, java.time.LocalDate.of(2026, 12, 6))
+    }
 
     @Test fun partialReplyDropsOnlyTheExplicitlyRejectedMessage() = runBlocking {
         val filter = GenericFilter(client { _, user, timeout ->
@@ -25,7 +27,7 @@ class GenericFilterTest {
             val body = JSONObject(user)
             assertEquals("Keep appointments", body.getString("rule"))
             val entries = body.getJSONArray("messages")
-            assertEquals(messages, messages.indices.map { entries.getJSONObject(it).getString("text") })
+            assertEquals(messages.map { it.message }, messages.indices.map { entries.getJSONObject(it).getString("content") })
             """{"results":[{"i":1,"keep":true,"reason":"appointment"},{"i":0,"keep":false,"reason":"promotion"}]}"""
         })
         assertEquals(listOf(false, true, true), filter.filter(rule, messages).map { it.keep })
