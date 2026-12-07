@@ -23,6 +23,7 @@ import com.example.qqaihelper.agent.TermuxPythonRunner
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.Clock
 import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.tools.BuiltInOrganizerScripts
 import com.example.qqaihelper.ui.OrganizeProposalTools
 import java.io.File
 import java.nio.file.Files
@@ -76,10 +77,13 @@ class OrganizerReadCpythonSpikeTest {
                 check(installed.isFile)
                 Files.createSymbolicLink(modules.resolve("$name.so").toPath(), installed.toPath())
             }
-            val scripts = listOf("organize_list_events.py", "organize_list_items.py", "organize_effective_items.py",
-                "organize_create_event.py")
-                .map { name -> root.resolve(name).also { copy("tools/$name", it) } }
-            val runtime = TermuxPythonRunner(native.resolve("libtask33_python_spike.so"), home, stdlib, scripts)
+            val scripts = BuiltInOrganizerScripts(root.resolve("scripts"), context.assets).install()
+                .associateBy(File::getName)
+            val listEvents = scripts.getValue("organize_list_events.py")
+            val listItems = scripts.getValue("organize_list_items.py")
+            val effectiveItems = scripts.getValue("organize_effective_items.py")
+            val createEvent = scripts.getValue("organize_create_event.py")
+            val runtime = TermuxPythonRunner(native.resolve("libtask33_python_spike.so"), home, stdlib, scripts.values)
             val unlistedScript = root.resolve("unlisted.py").apply { writeText("print('unexpected')") }
             assertEquals(com.example.qqaihelper.agent.PythonResult.Unavailable,
                 runtime.run(listOf("python3", unlistedScript.absolutePath), 5_000))
@@ -95,8 +99,8 @@ class OrganizerReadCpythonSpikeTest {
             val database = context.getDatabasePath(ScheduleDbHelper.DATABASE_NAME)
             val kotlin = OrganizeProposalTools(graph, DefaultAgentPermission())
             val python = OrganizeProposalTools(graph, DefaultAgentPermission(),
-                pythonEventReader = PythonEventReader(scripts[0], database, runner),
-                pythonItemReader = PythonItemReader(scripts[1], scripts[2], database, runner))
+                pythonEventReader = PythonEventReader(listEvents, database, runner),
+                pythonItemReader = PythonItemReader(listItems, effectiveItems, database, runner))
 
             suspend fun compare(name: String, args: JSONObject, key: String): List<Long> {
                 val expected = kotlin.dispatch("read", name, args).getJSONArray(key)
@@ -117,7 +121,7 @@ class OrganizerReadCpythonSpikeTest {
             assertEquals(listOf(5L), compare("list_items", JSONObject("""{"event_id":null,"type":"task","done":false}"""), "items"))
             assertEquals(listOf(4L), compare("list_items", JSONObject("""{"event_id":1,"done":true}"""), "items"))
             assertEquals(listOf(1L, 2L), compare("query_effective_items", JSONObject(), "items"))
-            assertEquals(listOf(scripts[0], scripts[1], scripts[1], scripts[2]).map { it.absolutePath }, called)
+            assertEquals(listOf(listEvents, listItems, listItems, effectiveItems).map { it.absolutePath }, called)
 
             val workers = Configuration.Builder().setWorkerFactory(object : WorkerFactory() {
                 override fun createWorker(
@@ -154,13 +158,13 @@ class OrganizerReadCpythonSpikeTest {
                     }
                 }
             }, OrganizeUndoVault(root.resolve("undo")),
-                pythonCreateEvent = PythonCreateEventTool(scripts[3], runner),
-                pythonEventReader = PythonEventReader(scripts[0], database, runner),
-                pythonItemReader = PythonItemReader(scripts[1], scripts[2], database, runner))
+                pythonCreateEvent = PythonCreateEventTool(createEvent, runner),
+                pythonEventReader = PythonEventReader(listEvents, database, runner),
+                pythonItemReader = PythonItemReader(listItems, effectiveItems, database, runner))
             val before = graph.events.listWithSummary()
             val preview = flow.propose("Create a follow-up event from the earliest effective item")
             assertEquals(3, rounds)
-            assertEquals(listOf(scripts[2].absolutePath, scripts[3].absolutePath), called.takeLast(2))
+            assertEquals(listOf(effectiveItems.absolutePath, createEvent.absolutePath), called.takeLast(2))
             assertTrue(preview.changes.single().description.contains(expectedTitle))
             assertEquals(before, graph.events.listWithSummary())
             assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(preview).status)
