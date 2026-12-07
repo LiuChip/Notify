@@ -13,7 +13,9 @@ internal class BuiltInOrganizerScripts(private val root: File, private val asset
             "organize_list_items.py",
             "organize_effective_items.py",
             "organize_similar_items.py",
-            "organize_create_event.py"
+            "organize_create_event.py",
+            "organize_begin_transaction.py",
+            "organize_rollback_transaction.py"
         )
     }
 }

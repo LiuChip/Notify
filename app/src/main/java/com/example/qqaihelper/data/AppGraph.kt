@@ -7,6 +7,7 @@ import com.example.qqaihelper.agent.PackagedPythonRuntime
 import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
+import com.example.qqaihelper.agent.PythonBeginTransaction
 import com.example.qqaihelper.agent.TermuxPythonRunner
 import com.example.qqaihelper.tools.BuiltInDocxScript
 import com.example.qqaihelper.tools.BuiltInOrganizerScripts
@@ -57,6 +58,8 @@ class AppGraph(
 
     /** 单一数据库助手：全应用共享，避免多连接 WAL 竞争。 */
     val helper: ScheduleDbHelper = ScheduleDbHelper(appContext)
+    internal val databaseFile: File get() = appContext.getDatabasePath(ScheduleDbHelper.DATABASE_NAME)
+    internal fun isoNow(): String = ScheduleTime.iso(clock.now())
 
     val items: ItemRepository = ItemRepository(helper)
     val events: EventRepository = EventRepository(helper)
@@ -92,6 +95,19 @@ class AppGraph(
         ).install(format)
         val runner = packagedPythonRuntime.open(listOf(script)) ?: TermuxPythonRunner()
         DocxDocumentAdapter(previewRoot, script, runner, format)
+    }
+
+    internal suspend fun loadOrganizerTransactions(): PythonBeginTransaction? = withContext(Dispatchers.IO) {
+        val scripts = BuiltInOrganizerScripts(
+            File(appContext.noBackupFilesDir, "organizer-scripts"), appContext.assets
+        ).install().associateBy(File::getName)
+        val runner = packagedPythonRuntime.open(scripts.values)
+        runner?.let {
+            PythonBeginTransaction(
+                scripts.getValue("organize_begin_transaction.py"),
+                scripts.getValue("organize_rollback_transaction.py"), it
+            )
+        }
     }
 
     private fun loadOrganizerPythonTools(): OrganizeController.PythonTools? {

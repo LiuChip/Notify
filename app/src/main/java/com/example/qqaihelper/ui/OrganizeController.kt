@@ -9,6 +9,7 @@ import com.example.qqaihelper.agent.ProposalLifecycle
 import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
+import com.example.qqaihelper.agent.PythonBeginTransaction
 import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.RunStateStore
 import com.example.qqaihelper.ai.LlmClient
@@ -36,6 +37,7 @@ internal class OrganizeController(
         val events: PythonEventReader,
         val items: PythonItemReader
     )
+    private var transactionTools: PythonBeginTransaction? = null
     private val store = graph.changeTransactions
     private val permission = DefaultAgentPermission()
     private val runState = RunStateStore()
@@ -51,9 +53,27 @@ internal class OrganizeController(
     }
     private val loop by lazy {
         AgentLoop(model, tools.catalog, runState, object : ProposalLifecycle {
-            override fun begin(): String = store.begin().also(tools::begin)
+            override suspend fun begin(): String {
+                val transactions = transactionTools ?: graph.loadOrganizerTransactions().also { transactionTools = it }
+                val request = store.newBeginRequest(graph.isoNow())
+                val id = if (transactions != null) {
+                    transactions.begin(graph.databaseFile, request)
+                    store.adoptBegun(request)
+                } else {
+                    store.begin(request)
+                }
+                tools.begin(id)
+                return id
+            }
             override suspend fun discard(transactionId: String) {
-                try { store.rollback(transactionId) } finally { tools.finish(transactionId) }
+                try {
+                    val transactions = transactionTools ?: graph.loadOrganizerTransactions().also { transactionTools = it }
+                    if (transactions != null && store.isCurrentPythonProposal(transactionId)) {
+                        transactions.rollback(graph.databaseFile, transactionId, graph.isoNow())
+                    } else {
+                        store.rollback(transactionId, graph.isoNow())
+                    }
+                } finally { tools.finish(transactionId) }
             }
         }, tools::dispatch)
     }

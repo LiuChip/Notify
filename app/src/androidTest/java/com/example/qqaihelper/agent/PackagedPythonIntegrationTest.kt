@@ -16,6 +16,29 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PackagedPythonIntegrationTest {
+    @Test fun appGraphBeginsAndRollsBackOrganizerTransactionsThroughPackagedPython() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val graph = AppGraph(context)
+        try {
+            graph.ensureColdStart()
+            val tool = graph.loadOrganizerTransactions()
+            assumeTrue("Packaged Termux runtime is not in this APK", tool != null)
+            val transactions = requireNotNull(tool)
+            val request = graph.changeTransactions.newBeginRequest(graph.isoNow())
+            val result = transactions.begin(graph.databaseFile, request)
+            assertEquals(request.transactionId, result)
+            assertEquals(true, graph.changeTransactions.isCurrentPythonProposal(result))
+            assertEquals(true, transactions.rollback(graph.databaseFile, result, graph.isoNow()))
+            assertEquals(false, graph.changeTransactions.isCurrentPythonProposal(result))
+            val status = graph.helper.readableDatabase.rawQuery(
+                "SELECT status FROM change_transaction WHERE id=?", arrayOf(request.transactionId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            assertEquals("rolled_back", status)
+        } finally {
+            graph.close()
+        }
+    }
+
     @Test fun apkRuntimeInstallsAndExecutesScript() = assertScript(
         "import json\nprint(json.dumps({'status': 'runtime started'}))\n",
         "{\"status\": \"runtime started\"}",

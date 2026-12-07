@@ -42,6 +42,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
     private val authorizations = mutableMapOf<String, ApplyAuthorization>()
     private val lifecycleId = PROCESS_LIFECYCLE_ID
 
+
     /** Closes staging left by a process-dead lifecycle; live lifecycles are unaffected. */
     fun recoverInterruptedProposals() = synchronized(lock) {
         val db=helper.writableDatabase
@@ -52,11 +53,47 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         } finally { db.endTransaction() }
     }
 
-    fun begin(): String = synchronized(lock) {
-        val tid = UUID.randomUUID().toString()
-        helper.writableDatabase.execSQL("INSERT INTO change_transaction(id,status,created_at,kind,lifecycle_id) VALUES(?, 'proposed', ?, 'organizer', ?)", arrayOf(tid, utcNow(), lifecycleId))
-        tid
+    fun begin(): String = begin(newBeginRequest())
+
+    internal fun begin(request: BeginRequest): String = synchronized(lock) {
+        require(request.lifecycleId == lifecycleId)
+        helper.writableDatabase.execSQL(
+            "INSERT INTO change_transaction(id,status,created_at,kind,lifecycle_id) VALUES(?, 'proposed', ?, 'organizer', ?)",
+            arrayOf(request.transactionId, request.createdAt, request.lifecycleId)
+        )
+        request.transactionId
     }
+
+    /** Returns app-owned identity/time inputs for the fixed Python begin script. */
+    internal data class BeginRequest(val transactionId: String, val lifecycleId: String, val createdAt: String)
+
+    internal fun newBeginRequest(now: String = ScheduleTime.iso(System.currentTimeMillis())): BeginRequest = synchronized(lock) {
+        BeginRequest(UUID.randomUUID().toString(), lifecycleId, now)
+    }
+
+    private fun utcNow(): String = ScheduleTime.iso(System.currentTimeMillis())
+
+    internal fun isCurrentPythonProposal(transactionId: String): Boolean = synchronized(lock) {
+        helper.readableDatabase.rawQuery(
+            "SELECT 1 FROM change_transaction WHERE id=? AND status='proposed' AND kind='organizer' AND lifecycle_id=?",
+            arrayOf(transactionId, lifecycleId)
+        ).use { it.moveToFirst() }
+    }
+
+    /** Verifies the exact persisted row before admitting a Python-created proposal to the workflow. */
+    internal fun adoptBegun(request: BeginRequest): String = synchronized(lock) {
+        val row = helper.readableDatabase.rawQuery(
+            "SELECT status, created_at, kind, lifecycle_id FROM change_transaction WHERE id=?",
+            arrayOf(request.transactionId)
+        ).use { cursor ->
+            require(cursor.moveToFirst()) { "Python transaction was not persisted" }
+            listOf(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getString(3))
+        }
+        require(row == listOf("proposed", request.createdAt, "organizer", request.lifecycleId) &&
+            request.lifecycleId == lifecycleId) { "Python transaction does not match the app request" }
+        request.transactionId
+    }
+
 
     fun record(transactionId: String, operation: ChangeOperation): EventRef? = synchronized(lock) {
         val db = helper.writableDatabase
@@ -241,11 +278,13 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         if(stored!=null && stored==sha256(token)) UndoAuthorization(tid,token) else null
     }
 
-    fun rollback(tid: String): Status = synchronized(lock) {
+    fun rollback(tid: String): Status = rollback(tid, utcNow())
+
+    internal fun rollback(tid: String, rolledBackAt: String): Status = synchronized(lock) {
         val db=helper.writableDatabase; db.beginTransaction()
         try {
             if(statusOf(db,tid)!=Status.PROPOSED) return@synchronized Status.STALE
-            check(db.update("change_transaction",ContentValues().apply { put("status","rolled_back"); put("rolled_back_at",utcNow()) },"id=? AND status='proposed'",arrayOf(tid))==1)
+            check(db.update("change_transaction",ContentValues().apply { put("status","rolled_back"); put("rolled_back_at",rolledBackAt) },"id=? AND status='proposed'",arrayOf(tid))==1)
             db.setTransactionSuccessful(); authorizations.remove(tid); Status.ROLLED_BACK
         } finally { db.endTransaction() }
     }
@@ -492,7 +531,6 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             }
         }
     }
-    private fun utcNow(): String = ScheduleTime.iso(System.currentTimeMillis())
     private fun sha256(value:String):String=MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
     private fun rowJson(db:SQLiteDatabase,table:String,id:Long):JSONObject?=db.rawQuery("SELECT * FROM $table WHERE id=?",arrayOf(id.toString())).use{if(it.moveToFirst()) cursorJson(it) else null}
     private fun cursorJson(c:Cursor):JSONObject=JSONObject().also{j->for(i in 0 until c.columnCount) when(c.getType(i)){Cursor.FIELD_TYPE_NULL->j.put(c.getColumnName(i),JSONObject.NULL);Cursor.FIELD_TYPE_INTEGER->j.put(c.getColumnName(i),c.getLong(i));Cursor.FIELD_TYPE_FLOAT->j.put(c.getColumnName(i),c.getDouble(i));else->j.put(c.getColumnName(i),c.getString(i))}}

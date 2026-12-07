@@ -19,7 +19,7 @@ import org.json.JSONObject
 
 /** Trusted proposal lifecycle. Discard only staging; applying or undoing live changes is separate. */
 interface ProposalLifecycle {
-    fun begin(): String
+    suspend fun begin(): String
     suspend fun discard(transactionId: String)
 }
 

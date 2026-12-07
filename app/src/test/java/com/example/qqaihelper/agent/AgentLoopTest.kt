@@ -105,7 +105,7 @@ class AgentLoopTest {
         }
         val catalog = ToolCatalog(emptyList(), DefaultAgentPermission())
         val lifecycle = object : ProposalLifecycle {
-            override fun begin(): String = "tid-${++begun}".also { events += "begin $it" }
+            override suspend fun begin(): String = "tid-${++begun}".also { events += "begin $it" }
             override suspend fun discard(transactionId: String) {
                 discardStarted.complete(Unit)
                 releaseDiscard.await()
@@ -196,7 +196,7 @@ class AgentLoopTest {
         }, DefaultAgentPermission())
 
         fun loop(model: LlmClient): AgentLoop = AgentLoop(model, catalog, state, object : ProposalLifecycle {
-            override fun begin(): String = TID
+            override suspend fun begin(): String = TID
             override suspend fun discard(transactionId: String) { discarded += transactionId }
         }, ProposalToolDispatcher { tid, tool, args ->
             calls += tid to tool

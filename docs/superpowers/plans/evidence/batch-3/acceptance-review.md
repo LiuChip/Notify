@@ -20,8 +20,14 @@
 - No CPython probe was treated as acceptance. No physical device, emulator, Docker, or Termux was operated.
 - Formal Termux and 40-item device acceptance remain outstanding; plan explicitly defers batch closure until batch 5 runtime and asks for 40-item logs/checksums (`docs/superpowers/plans/2026-11-29-ai-schedule-rework.md:275-280`).
 
-## Recommended next steps
+## Follow-up audit after `efce795`
 
-1. Add organizer-named test(s) within allowed organizer-specific contract test scope that try model-issued begin/commit/rollback dispatch and assert denial/no正式库 mutation, plus successful transaction creation only via workflow and separate user confirmation.
-2. Run targeted Gradle organizer JVM/instrumented contract tests on the intended host/device only when authorized; preserve logs under this evidence directory. Do not claim connected acceptance absent a connected device.
-3. Coordinate any production change with lead; no production files, shared Gradle configuration, AppGraph, termux, ingestion code, or commits were changed here.
+The Python lifecycle checkpoint passed 10 host Python tests, 292 JVM tests, Android test compilation, Lint, and the Debug APK build. With the experimental `termux-bootstrap-xlsx` payload, the focused `PackagedPythonIntegrationTest.appGraphBeginsAndRollsBackOrganizerTransactionsThroughPackagedPython` passed on the ARM64 Android 15 (API 35) emulator (1 test, 0 failures, 0 errors, 0 skips). It verified the AppGraph adapter's SQLite round trip, not the complete controller workflow or physical-device acceptance.
+
+| Acceptance item | Evidence and remaining work |
+| --- | --- |
+| Model tool coverage | The 12 tools exposed by `OrganizeProposalTools` have Python paths when a payload is installed. Four tools run read-only SQLite queries in Python (`list_events`, `query_effective_items`, `list_items`, `get_similar_items`). The other eight validate proposed mutations in Python before Kotlin stages them. |
+| Python SQL writes and transaction lifecycle | DESIGN.md lines 1483–1511 specify Python SQL for the toolbox. The packaged runtime now opens and discards Agent-loop proposals via fixed app-owned Python scripts that update SQLite; the host checks the persisted begin record. Staged mutation writes, confirmation/commit, explicit preview cancellation and undo still have Kotlin paths. These remaining paths must preserve app-owned authorization and the confirmation boundary. |
+| Model authority | `4a850c1` denies all three lifecycle operations in the model's proposal phase, including `begin_transaction` if registered accidentally. `efce795` adds an API 35 integration test that stages an event, rejects the model's commit attempt, confirms the transaction was rolled back and no event was written, then confirms a new proposal successfully. The focused run recorded one pass, zero failures, zero errors and zero skips. This supersedes the earlier finding about `begin_transaction` being allowed in PROPOSE. |
+| Packaged interpreter | `3c693ab` exercised the production AppGraph against an experimental APK-packaged Termux on an ARM64 API 35 emulator. A scripted model saw all 40 effective rows, then exercised create, preview, confirm and undo. `d61d2fc` also exercised Chinese similarity ranking. |
+| Remaining acceptance | Validate the full mixed-item workflow against the release-candidate payload on a physical ARM64 device. The existing emulator workflow does not cover the planned combined merge, create, attach, cancel, confirm and undo scenario. Capture the matching payload checksum and regression results as specified by task 25. |
