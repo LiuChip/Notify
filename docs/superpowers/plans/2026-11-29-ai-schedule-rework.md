@@ -344,6 +344,10 @@
 - [ ] **双审查：** 验收批 4 ⑲–㉒；质量审查隐私、默认保守、批处理索引、画像过期、旧规则迁移，保存结果矩阵。
 - [ ] **COMMIT：** 提交 `test: deliver verified rules and profile pipeline`。
 
+### 任务 31A：通知串行归档与失效重判
+
+2026-12-07 补充：过滤留在队列之外；全量上下文读取、逐条模型判断与落库在同一通知队列槽位，提交事务内校验快照；一次重判后仍失效仅留草稿。通知不引入多轮 Agent。详见[实施计划](<2026-12-07-notification-serialization.md>)与[真机验收清单](<evidence/batch-4/notification-device-acceptance.md>)。完成本任务的自动化验证后再交付真机候选，不替代任务 31 的系统通知验收。
+
 ---
 
 ## 批 5：Termux、工具目录、docx 与体检（任务 32–37）
