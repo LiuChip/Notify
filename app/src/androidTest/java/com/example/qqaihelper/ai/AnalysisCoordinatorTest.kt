@@ -29,12 +29,14 @@ import com.example.qqaihelper.filter.GenericFilter
 import com.example.qqaihelper.filter.NotificationBatchProcessor
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -140,6 +142,7 @@ class AnalysisCoordinatorTest {
 
         assertEquals(listOf(listOf("sale promotion", "interview invitation"), listOf(malformed.message)), genericRequests)
         assertEquals(listOf(mixed[0], mixed[2], malformed), delivered)
+        assertTrue(profiles.listForManagement(NOW).all { it.useCount == 0L && it.lastUsed == null })
         for (entry in delivered) {
             coordinator.analyze(request(InputSource.NOTIFICATION, entry.message, entry.app, entry.title))
         }
@@ -153,6 +156,13 @@ class AnalysisCoordinatorTest {
             val profile = profileArray(call.user)
             assertEquals(30, profile.length())
             assertEquals((2..31).map { "Fact $it" }.toSet(), (0 until profile.length()).map { profile.getJSONObject(it).getString("fact") }.toSet())
+        }
+        val profileEntries = profiles.listForManagement(NOW).associateBy { it.fact }
+        assertEquals(0L, profileEntries.getValue("Fact 1").useCount)
+        for (i in 2..31) {
+            val entry = profileEntries.getValue("Fact $i")
+            assertEquals(3L, entry.useCount)
+            assertEquals(NOW, entry.lastUsed)
         }
         assertEquals(RuleStats(4, 1, 3, 2), stats.lastSevenDays(packageName, day))
     }
@@ -344,6 +354,70 @@ class AnalysisCoordinatorTest {
         assertFalse(facts.contains("fact-expired"))
         assertFalse(facts.contains("fact-inactive"))
         assertTrue(logText().contains("注入日程 0 条 + 画像 30 条"))
+
+        val selected = facts.toSet()
+        for (entry in profiles.listForManagement(NOW)) {
+            val exposed = entry.fact in selected
+            assertEquals(entry.fact, if (exposed) 1L else 0L, entry.useCount)
+            assertEquals(entry.fact, if (exposed) NOW else null, entry.lastUsed)
+        }
+    }
+
+    @Test
+    fun invalidDecisionStillCountsSuccessfulCompletion() {
+        insertProfile("selected", createdAt = NOW - MINUTE)
+        val invalidReply = RecordingLlmClient("not JSON")
+        val analysis = AnalysisCoordinator(items, profiles, invalidReply, FixedClock(NOW))
+
+        assertThrows(DecisionParseException::class.java) {
+            runBlocking { analysis.analyze(request(InputSource.DOCUMENT, "input")) }
+        }
+
+        assertEquals(1, invalidReply.calls.size)
+        val entry = profiles.listForManagement(NOW).single()
+        assertEquals(1L, entry.useCount)
+        assertEquals(NOW, entry.lastUsed)
+    }
+
+    @Test
+    fun failedOrCancelledCompletionLeavesExposureUnchanged() {
+        val id = insertProfile("selected", createdAt = NOW - 2 * MINUTE)
+        profiles.markUsed(id, NOW - MINUTE)
+        val before = profiles.listForManagement(NOW).single()
+        val failures = listOf(LlmException("transport failed"), CancellationException("cancelled"))
+
+        for (failure in failures) {
+            val client = object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                    assertEquals(1, profileArray(user).length())
+                    throw failure
+                }
+            }
+            val analysis = AnalysisCoordinator(items, profiles, client, FixedClock(NOW))
+            val thrown = assertThrows(failure.javaClass) {
+                runBlocking { analysis.analyze(request(InputSource.TEXT, "input")) }
+            }
+            assertEquals(failure.javaClass, thrown.javaClass)
+            assertEquals(failure.message, thrown.message)
+            assertEquals(before, profiles.listForManagement(NOW).single())
+        }
+    }
+
+    @Test
+    fun exposureWriteFailurePreservesDecisionAndKeepsDetailsOutOfAppLog() {
+        val sensitiveDetail = "synthetic private fact"
+        insertProfile(sensitiveDetail, createdAt = NOW - MINUTE)
+        db.execSQL(
+            """CREATE TRIGGER reject_profile_exposure BEFORE UPDATE OF use_count ON profile
+                BEGIN SELECT RAISE(ABORT, '$sensitiveDetail'); END"""
+        )
+
+        val result = runBlocking { coordinator.analyze(request(InputSource.TEXT, "input")) }
+
+        assertEquals(AnalysisResult(cannedDecision, emptyList(), null), result)
+        assertEquals(0L, profiles.listForManagement(NOW).single().useCount)
+        assertTrue(logText().contains("画像使用统计写入失败"))
+        assertFalse(logText().contains(sensitiveDetail))
     }
 
     @Test

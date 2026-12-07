@@ -29,7 +29,7 @@ data class ProfileEntry(
 /**
  * 用户画像仓库。以 ISO-8601 UTC 文本持久化时间，API 边界使用 epoch milliseconds。
  * 仅已确认、未过期事实可进入 prompt；按最近使用时间倒序、未使用时回退到创建时间。
- * 单纯选入 prompt 不代表模型实际使用过事实，调用方应在已知命中时调用 [markUsed]。
+ * 分析请求收到模型响应后，通过 [recordExposure] 记录实际发送的事实。
  */
 class ProfileRepository(private val helper: SQLiteOpenHelper) {
 
@@ -133,10 +133,25 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
         helper.writableDatabase.execSQL(
             """
             UPDATE profile
-            SET last_used = MAX(COALESCE(last_used, ?), ?), use_count = use_count + 1
+            SET $INCREMENT_USAGE
             WHERE id = ? AND $EFFECTIVE
             """.trimIndent(),
             arrayOf(nowIso, nowIso, id.toString(), nowIso)
+        )
+    }
+
+    /** 原子记录一次响应对应的发送记录，即使某条事实在请求期间失效。 */
+    internal fun recordExposure(ids: List<Long>, now: Long) {
+        if (ids.isEmpty()) return
+        val nowIso = ScheduleTime.iso(now)
+        val placeholders = ids.joinToString(",") { "?" }
+        helper.writableDatabase.execSQL(
+            """
+            UPDATE profile
+            SET $INCREMENT_USAGE
+            WHERE id IN ($placeholders)
+            """.trimIndent(),
+            (listOf(nowIso, nowIso) + ids.map(Long::toString)).toTypedArray()
         )
     }
 
@@ -202,5 +217,6 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
         const val USER_FACT = "(source IS NULL OR source != 'internal:capture-rule-migration-v1')"
         const val EFFECTIVE = "status = 'active' AND $USER_FACT AND (expires_at IS NULL OR expires_at >= ?)"
         const val LRU_ORDER = "COALESCE(last_used, created_at) DESC, id ASC"
+        const val INCREMENT_USAGE = "last_used = MAX(COALESCE(last_used, ?), ?), use_count = use_count + 1"
     }
 }

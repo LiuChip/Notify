@@ -6,6 +6,7 @@ import com.example.qqaihelper.data.AnalysisResult
 import com.example.qqaihelper.data.Clock
 import com.example.qqaihelper.data.ItemRepository
 import com.example.qqaihelper.data.ProfileRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -18,7 +19,7 @@ import kotlinx.coroutines.withContext
  * 批量大小的取舍：一次 analyze 恰好查一次 queryEffective + 一次画像 top30，
  * 约 1ms 的查询换「永远不漏」；120 条紧凑 JSON ≈ 14–15KB ≈ 4–5k token，安全区。
  *
- * 本任务边界：查询 → 组装提示词 → 单次 LLM 调用 → [DecisionParser] 严格解析 →
+ * 本任务边界：查询 → 组装提示词 → 单次 LLM 调用 → 记录画像使用 → [DecisionParser] 严格解析 →
  * 返回 AnalysisResult(decision, emptyList(), null)。代码侧判定（confidence<0.7
  * 进草稿、target 不存在降级、过去时间拒绝、重叠标冲突）是任务 11
  * DecisionApplier 的职责，协调器保持纯粹、不写草稿。
@@ -48,6 +49,15 @@ class AnalysisCoordinator(
             AppLogger.d("Analyze[${request.source}] 注入日程 ${effective.size} 条 + 画像 ${profile.size} 条")
             val user = AnalysisPrompt.user(request, effective, profile)
             val raw = llmClient.complete(AnalysisPrompt.SYSTEM, user, TIMEOUT_MS)
+            if (profile.isNotEmpty()) {
+                try {
+                    profileRepository.recordExposure(profile.map { it.id }, clock.now())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    AppLogger.e("画像使用统计写入失败")
+                }
+            }
             AnalysisResult(DecisionParser.parse(raw), emptyList(), null)
         }
 
