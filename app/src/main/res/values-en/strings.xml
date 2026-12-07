@@ -343,4 +343,13 @@
     <string name="keepalive_channel_desc">Keeps the message monitoring service running</string>
     <string name="keepalive_notif_title">messageAIHelper Running</string>
     <string name="keepalive_notif_content">Processed: %1$d messages</string>
+
+    <string name="ai_image_model_title">Image entry model</string>
+    <string name="ai_image_model_explicit">Use a separate image model</string>
+    <string name="ai_image_model_inherit_hint">Uses the saved cloud text model by default. Local text mode requires a separate HTTPS image model.</string>
+    <string name="ai_image_model_endpoint">Full HTTPS endpoint URL</string>
+    <string name="ai_image_model_key">API key</string>
+    <string name="ai_image_model_key_saved">Leave blank to keep the key for the same site</string>
+    <string name="ai_image_model_name">Model name</string>
+    <string name="ai_image_model_invalid">Check the HTTPS endpoint, API key, and model name. Enter a key when changing sites.</string>
 </resources>

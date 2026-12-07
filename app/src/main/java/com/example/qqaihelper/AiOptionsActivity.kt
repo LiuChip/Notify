@@ -16,9 +16,11 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import com.example.qqaihelper.ai.ImageModelSettings
 import com.example.qqaihelper.localllm.LocalLlmEngine
 import com.example.qqaihelper.localllm.LocalLlmManager
 import com.example.qqaihelper.localllm.PluginManager
+import com.example.qqaihelper.ui.ImageModelSettingsDialog
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +72,7 @@ class AiOptionsActivity : BaseActivity() {
     }
 
     private lateinit var prefs: android.content.SharedPreferences
+    private var imageModelDialog: android.app.AlertDialog? = null
 
     // ==================== 未保存快照 ====================
     private var initialLocalModelEnabled = false
@@ -199,6 +202,27 @@ class AiOptionsActivity : BaseActivity() {
             }
         }
 
+        findViewById<Button>(R.id.btnConfigureImageModel).setOnClickListener {
+            if (imageModelDialog?.isShowing != true) {
+                imageModelDialog = ImageModelSettingsDialog.show(
+                    this, ImageModelSettings(applicationContext), ImageModelSettingsDialog.Labels(
+                        title = getString(R.string.ai_image_model_title),
+                        explicit = getString(R.string.ai_image_model_explicit),
+                        inheritHint = getString(R.string.ai_image_model_inherit_hint),
+                        endpoint = getString(R.string.ai_image_model_endpoint),
+                        key = getString(R.string.ai_image_model_key),
+                        savedKey = getString(R.string.ai_image_model_key_saved),
+                        model = getString(R.string.ai_image_model_name),
+                        invalid = getString(R.string.ai_image_model_invalid),
+                    ),
+                ).also { dialog ->
+                    dialog.setOnDismissListener {
+                        if (imageModelDialog === dialog) imageModelDialog = null
+                    }
+                }
+            }
+        }
+
         // ---------- 保存 ----------
         btnSave.setOnClickListener {
             if (saveSettings()) {
@@ -238,6 +262,12 @@ class AiOptionsActivity : BaseActivity() {
     override fun onPause() {
         super.onPause()
         ModelDownloader.setListener(null)
+    }
+
+    override fun onDestroy() {
+        imageModelDialog?.dismiss()
+        imageModelDialog = null
+        super.onDestroy()
     }
 
     // ==================== 模型来源 / 本地状态 ====================

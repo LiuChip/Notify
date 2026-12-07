@@ -343,4 +343,13 @@
     <string name="keepalive_channel_desc">保持消息监听服务运行，防止被系统回收</string>
     <string name="keepalive_notif_title">messageAIHelper 运行中</string>
     <string name="keepalive_notif_content">已处理消息: %1$d 条</string>
+
+    <string name="ai_image_model_title">图片录入模型</string>
+    <string name="ai_image_model_explicit">单独配置图片模型</string>
+    <string name="ai_image_model_inherit_hint">默认继承当前已保存的云端文本模型设置；本地文本模式下，需为图片录入单独配置 HTTPS 模型。</string>
+    <string name="ai_image_model_endpoint">HTTPS 接口完整地址</string>
+    <string name="ai_image_model_key">API 密钥</string>
+    <string name="ai_image_model_key_saved">同一站点可留空以保留已存密钥</string>
+    <string name="ai_image_model_name">模型名称</string>
+    <string name="ai_image_model_invalid">请检查 HTTPS 接口、密钥和模型名称；更换站点时请输入密钥。</string>
 </resources>
