@@ -67,6 +67,8 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
                 '_socket': 'libpython_ext__socket.so',
                 '_struct': 'libpython_ext__struct.so',
                 'binascii': 'libpython_ext_binascii.so',
+                'math': 'libpython_ext_math.so',
+                'pyexpat': 'libpython_ext_pyexpat.so',
                 '_sqlite3': 'libpython_ext__sqlite3.so',
                 'zlib': 'libpython_ext_zlib.so',
             }

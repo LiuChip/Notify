@@ -2,11 +2,14 @@ package com.example.qqaihelper.agent
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.qqaihelper.tools.BuiltInDocxScript
+import com.example.qqaihelper.tools.DocxDocumentAdapter
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +35,34 @@ class PackagedPythonIntegrationTest {
         "import sqlite3\nwith sqlite3.connect(':memory:') as db:\n    print(db.execute('select 42').fetchone()[0])\n",
         "42",
     )
+
+    @Test fun apkRuntimePreviewsDeflatedDocx() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("packagedPython") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "packaged-docx-test-").toFile()
+        try {
+            val script = BuiltInDocxScript(File(root, "tools"), context.assets).install()
+            val runtime = requireNotNull(PackagedPythonRuntime(
+                File(context.applicationInfo.nativeLibraryDir), File(root, "runtime"), context.assets::open
+            ).open(listOf(script)))
+            val runner = object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult =
+                    runtime.run(argv, timeoutMs).also { result ->
+                        if (result is PythonResult.Completed) assertEquals(result.stderr, 0, result.exitCode)
+                    }
+            }
+            val previews = File(root, "previews")
+            DocxDocumentAdapter(previews, script, runner).parse {
+                DeflatedDocxFixture.bytes().inputStream()
+            }.use { preview ->
+                assertEquals("日程\n\n![Fixture](image-1.png)", preview.markdown)
+                assertTrue(DeflatedDocxFixture.png.contentEquals(preview.images.single().readBytes()))
+            }
+            assertTrue(checkNotNull(previews.list()).isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     private fun assertScript(source: String, expected: String) = runBlocking {
         val registry = InstrumentationRegistry.getInstrumentation()
