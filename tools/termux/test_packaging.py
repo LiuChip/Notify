@@ -11,21 +11,41 @@ class PackagingFixtures(unittest.TestCase):
         self.stage=self.base/'stage'; (self.stage/'bin').mkdir(parents=True)
         (self.stage/'lib/python3').mkdir(parents=True)
         (self.stage/'bin/python3').write_bytes(b'fixture-not-cpython')
-        (self.stage/'lib/python3/os.py').write_text('# fixture\n')
+        (self.stage/'lib/python3/python314.zip').write_text('# fixture\n')
         (self.stage/'MANIFEST.sha256').write_text('fixture provenance; not CPython\n')
     def run_pack(self):
         return subprocess.run(['bash',str(SCRIPT),str(self.ndk),str(self.stage),str(self.base/'out')],capture_output=True,text=True)
     def test_plain_data_is_packaged_and_native_is_excluded(self):
         r=self.run_pack(); self.assertEqual(r.returncode,0,r.stderr)
         with zipfile.ZipFile(self.base/'out/bootstrap-arm64-v8a.zip') as z:
-            self.assertEqual(set(z.namelist()),{'MANIFEST.sha256','lib/python3/os.py'})
+            self.assertEqual(set(z.namelist()),{'MANIFEST.sha256','lib/python3/python314.zip'})
     def test_repeat_build_is_byte_identical(self):
         self.assertEqual(self.run_pack().returncode,0)
         first=(self.base/'out/bootstrap-arm64-v8a.zip').read_bytes()
         self.assertEqual(self.run_pack().returncode,0)
         self.assertEqual(first,(self.base/'out/bootstrap-arm64-v8a.zip').read_bytes())
+    def test_packager_rejects_library_without_runtime_archive(self):
+        (self.stage/'lib/python3/python314.zip').unlink()
+        (self.stage/'lib/python3/os.py').write_text('# loose library module\n')
+        result = self.run_pack()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('missing runtime standard-library archive', result.stderr)
+        self.assertFalse((self.base/'out/bootstrap-arm64-v8a.zip').exists())
+
+    def test_verifier_rejects_library_without_runtime_archive(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        archive = self.base/'out/bootstrap-arm64-v8a.zip'
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('MANIFEST.sha256', 'fixture\n')
+            z.writestr('lib/python3/os.py', '# loose library module\n')
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        archive.with_suffix('.zip.sha256').write_text(f'{digest}  {archive.name}\n')
+        result = self.run_verify('  LOAD 0x4000\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('missing runtime standard-library archive', result.stderr)
+
     def test_empty_standard_library_is_rejected_before_publishing(self):
-        (self.stage/'lib/python3/os.py').unlink()
+        (self.stage/'lib/python3/python314.zip').unlink()
         r=self.run_pack(); self.assertNotEqual(r.returncode,0)
         self.assertIn('missing standard-library data',r.stderr)
         self.assertFalse((self.base/'out/bootstrap-arm64-v8a.zip').exists())
@@ -88,7 +108,7 @@ class PackagingFixtures(unittest.TestCase):
             with self.subTest(names=names):
                 with zipfile.ZipFile(archive, 'w') as z:
                     z.writestr('MANIFEST.sha256', 'fixture\n')
-                    z.writestr('lib/python3/os.py', '# fixture\n')
+                    z.writestr('lib/python3/python314.zip', '# fixture\n')
                     for name in names:
                         z.writestr(name, '')
                 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -117,7 +137,7 @@ class PackagingFixtures(unittest.TestCase):
             output.seek(128 * 1024 * 1024)
             with zipfile.ZipFile(output, 'w') as z:
                 z.writestr('MANIFEST.sha256', 'fixture\n')
-                z.writestr('lib/python3/os.py', '# fixture\n')
+                z.writestr('lib/python3/python314.zip', '# fixture\n')
         digest = hashlib.sha256()
         with archive.open('rb') as source:
             for block in iter(lambda: source.read(1024 * 1024), b''):
@@ -148,7 +168,7 @@ class PackagingFixtures(unittest.TestCase):
         marker = b'unique fixture trailer'
         with zipfile.ZipFile(archive, 'w') as z:
             z.writestr('MANIFEST.sha256', 'fixture\n')
-            z.writestr('lib/python3/data.txt', b'x' * 8192 + marker)
+            z.writestr('lib/python3/python314.zip', b'x' * 8192 + marker)
         corrupted = archive.read_bytes().replace(marker, b'X' * len(marker), 1)
         archive.write_bytes(corrupted)
         digest = hashlib.sha256(corrupted).hexdigest()
@@ -176,7 +196,7 @@ class PackagingFixtures(unittest.TestCase):
                 self.assertIn('Invalid LOAD segment alignment', result.stderr)
 
     def test_reject_links_in_staged_inputs(self):
-        for relative in ('MANIFEST.sha256', 'bin/python3', 'lib/python3', 'lib/python3/os.py'):
+        for relative in ('MANIFEST.sha256', 'bin/python3', 'lib/python3', 'lib/python3/python314.zip'):
             with self.subTest(relative=relative):
                 entry = self.stage/relative
                 outside = self.base/'outside'

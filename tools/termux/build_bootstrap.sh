@@ -31,6 +31,8 @@ for root, dirs, files in os.walk(base):
             if fh.read(4) == b'\x7fELF': raise SystemExit(f'native ELF in data stage: {p}')
         allowed.append(os.path.relpath(p, stage))
 if not allowed: raise SystemExit('missing standard-library data: lib/python3/')
+if 'lib/python3/python314.zip' not in allowed:
+    raise SystemExit('missing runtime standard-library archive: lib/python3/python314.zip')
 allowed.append('MANIFEST.sha256')
 missing=[p for p in allowed if not os.path.isfile(os.path.join(stage,p))]
 if missing: raise SystemExit('missing staged entry: '+', '.join(missing))

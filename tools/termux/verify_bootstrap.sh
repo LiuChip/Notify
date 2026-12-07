@@ -73,6 +73,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
                if entry.filename.startswith('lib/python3/') and not entry.is_dir()]
     if not library:
         raise SystemExit('ZIP missing standard-library data')
+    if not any(entry.filename == 'lib/python3/python314.zip' for entry in library):
+        raise SystemExit('ZIP missing runtime standard-library archive: lib/python3/python314.zip')
     for entry in entries:
         if entry.is_dir():
             continue

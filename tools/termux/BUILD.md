@@ -8,7 +8,7 @@ This directory defines a reproducible, offline packaging boundary for Android AR
 
 ```
 STAGE/bin/python3       # AArch64 PIE executable, installed as APK native payload
-STAGE/lib/python3/**    # standard library data (ZIP only)
+STAGE/lib/python3/python314.zip    # required CPython 3.14 standard-library archive
 STAGE/lib/python3/site-packages/** # optional reviewed pure-Python wheels
 STAGE/MANIFEST.sha256   # hashes and pinned source metadata
 ```
