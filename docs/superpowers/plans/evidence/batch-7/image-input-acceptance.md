@@ -1,6 +1,6 @@
 # Batch 7 image input acceptance
 
-The album recognition flow is wired and locally tested. Camera wiring, live provider and physical-device acceptance are pending. Use synthetic images without personal details; never attach provider credentials or raw sensitive responses to evidence.
+Gallery and camera entry points are wired and locally tested. Live provider and physical-device acceptance are pending. Use synthetic images without personal details; never attach provider credentials or raw sensitive responses to evidence.
 
 ## Bundled OCR removal — 44A
 
@@ -18,6 +18,8 @@ Commit `69c21ca` removes the former OCR script and app-specific preview code. Th
 - `a31a0aa`: 26 isolated Robolectric tests passed across API 26, 27, 28 and 35. They cover corrupt JPEG/PNG/WebP, orientation and metadata, and the 8 MiB boundary. API 26/27 checks verify that the vision preparer rejects before reading input; they do not validate Android 8 decoding. The app's minimum SDK is unchanged. Platform decoding and UI behavior still need device checks.
 
 - `181b131`, `b7548d1`, `1586a0c`: project regression passed 375 JVM tests without failures, errors or skips, plus Lint and the default Debug APK build. The gallery UI tests exercise the snapshot, consent and editable-preview bridge, not the physical Android picker. The settings tests cover the dialog and confirm that SQLite ZIP backup and restore do not export or overwrite the vision settings. Text admission keeps the preview available if analysis is busy.
+
+- `560a145` and `7c22b0d`: 378 JVM tests passed with no failures or skips, including three camera tests; Lint and the default Debug APK build passed. The packaged device candidate also passed the APK OCR-entry scan. Camera tests use a simulated activity result and do not establish physical camera or live provider behavior. The vision path requires Android 9+; the app itself still installs on Android 8.
 
 ## Remaining image-path checks
 
