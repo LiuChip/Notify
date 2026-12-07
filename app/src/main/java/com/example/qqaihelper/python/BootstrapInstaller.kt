@@ -71,7 +71,7 @@ internal class BootstrapInstaller(private val root: File) {
                                 .use { output -> written = input.copyBounded(output, remaining) }
                         }
                         remaining -= written
-                        hasLibrary = hasLibrary || name.startsWith("lib/python3/")
+                        hasLibrary = hasLibrary || name == STANDARD_LIBRARY
                     }
                 }
                 if (!hasLibrary || "MANIFEST.sha256" !in seen) throw IOException("Incomplete bootstrap package")
@@ -98,6 +98,7 @@ internal class BootstrapInstaller(private val root: File) {
     private companion object {
         val installLock = Any()
         val shaPattern = Regex("[0-9a-f]{64}")
+        const val STANDARD_LIBRARY = "lib/python3/python314.zip"
         val ELF_MAGIC = byteArrayOf(0x7f, 0x45, 0x4c, 0x46)
         const val MAX_ARCHIVE_BYTES = 128L * 1024 * 1024
         const val MAX_DATA_BYTES = 256L * 1024 * 1024

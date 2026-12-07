@@ -21,7 +21,7 @@ class BootstrapInstallerIntegrationTest {
         val root = Files.createTempDirectory(context.filesDir.toPath(), "bootstrap-test-").toFile()
         try {
             val payload = "pass\n".toByteArray()
-            val path = "lib/python3/probe.py"
+            val path = "lib/python3/python314.zip"
             val archive = ByteArrayOutputStream().also { buffer ->
                 ZipOutputStream(buffer).use { zip ->
                     zip.putNextEntry(ZipEntry(path))

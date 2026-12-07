@@ -19,11 +19,20 @@ class BootstrapInstallerTest {
 
     @Test fun installsVerifiedDataAndReopensSameVersionWithoutReadingAsset() {
         val root = temporary.newFolder("termux")
-        val bytes = archive("lib/python3/example.py", "pass".toByteArray())
+        val bytes = archive("lib/python3/python314.zip", "pass".toByteArray())
         val installed = BootstrapInstaller(root).install(sha(bytes)) { bytes.inputStream() }
-        assertEquals("pass", installed.resolve("lib/python3/example.py").readText())
+        assertEquals("pass", installed.resolve("lib/python3/python314.zip").readText())
         assertEquals(installed, BootstrapInstaller(root).install(sha(bytes)) { error("Reopened asset") })
         assertEquals(listOf(installed.name), root.list()!!.toList())
+    }
+
+    @Test fun rejectsMissingStandardLibraryBeforePublishingData() {
+        val root = temporary.newFolder("termux")
+        val bytes = archive("lib/python3/example.py", "pass".toByteArray())
+        assertThrows(IOException::class.java) {
+            BootstrapInstaller(root).install(sha(bytes)) { bytes.inputStream() }
+        }
+        assertTrue(root.list()!!.isEmpty())
     }
 
     @Test fun rejectsBadHashWithoutPublishingData() {
@@ -56,7 +65,7 @@ class BootstrapInstallerTest {
 
     @Test fun cleansInterruptedCopyAndCanRetry() {
         val root = temporary.newFolder("termux")
-        val bytes = archive("lib/python3/example.py", byteArrayOf(1))
+        val bytes = archive("lib/python3/python314.zip", byteArrayOf(1))
         val sha = sha(bytes)
         assertThrows(IOException::class.java) {
             BootstrapInstaller(root).install(sha) {
