@@ -1,6 +1,6 @@
 # Batch 7 image input acceptance
 
-Image recognition and device acceptance are pending. Use synthetic images without personal details; never attach provider credentials or raw sensitive responses to evidence.
+The album recognition flow is wired and locally tested. Camera wiring, live provider and physical-device acceptance are pending. Use synthetic images without personal details; never attach provider credentials or raw sensitive responses to evidence.
 
 ## Bundled OCR removal — 44A
 
@@ -14,6 +14,10 @@ Commit `69c21ca` removes the former OCR script and app-specific preview code. Th
 - `aaf3363`: test-only compilation failed on the missing `ImageModelSettings`; the independent Robolectric API 35 runner passed all nine resolver tests against the implemented settings and checked-in transport. This verifies preference resolution, not the Android settings entry point or backup/restore on device.
 
 - `3593f4d`: the standalone controller suite passed eight JVM tests. In the regression variant that consumed rejected submissions, one test failed: a busy analysis path must leave the same preview available for retry. The controller result is not yet a check of fragment or ViewModel wiring.
+
+- `a31a0aa`: 26 isolated Robolectric tests passed across API 26, 27, 28 and 35. They cover corrupt JPEG/PNG/WebP, orientation and metadata, and the 8 MiB boundary. API 26/27 checks verify that the vision preparer rejects before reading input; they do not validate Android 8 decoding. The app's minimum SDK is unchanged. Platform decoding and UI behavior still need device checks.
+
+- `181b131`, `b7548d1`, `1586a0c`: project regression passed 375 JVM tests without failures, errors or skips, plus Lint and the default Debug APK build. The gallery UI tests exercise the snapshot, consent and editable-preview bridge, not the physical Android picker. The settings tests cover the dialog and confirm that SQLite ZIP backup and restore do not export or overwrite the vision settings. Text admission keeps the preview available if analysis is busy.
 
 ## Remaining image-path checks
 
