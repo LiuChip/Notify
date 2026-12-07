@@ -454,6 +454,41 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun modelCannotCommitAfterStagingAnEvent() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val create = """{"tool":"create_event","args":{"title":"Quarterly review"}}"""
+            val replies = ArrayDeque(listOf(
+                create,
+                """{"tool":"commit_transaction","args":{}}""",
+                create,
+                """{"final":"preview-ready"}"""
+            ))
+            val flow = OrganizeController(graph, object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
+                    replies.removeFirst()
+            }, vault)
+
+            val failure = runCatching { flow.propose("Create a review event") }.exceptionOrNull()
+            assertTrue(failure is AgentPermissionDenied)
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertNull(flow.latestUndo())
+            graph.helper.readableDatabase.rawQuery("SELECT status FROM change_transaction", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("rolled_back", it.getString(0))
+                assertFalse(it.moveToNext())
+            }
+
+            val review = flow.propose("Create a review event")
+            assertEquals(1, review.changes.size)
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
+            assertEquals("Quarterly review", graph.events.listWithSummary().single().title)
+        } finally {
+            graph.close()
+        }
+    }
+
     @Test fun mismatchedPythonReplyRollsBackPreviouslyStagedChanges() = runBlocking {
         val graph = AppGraph(context)
         try {
