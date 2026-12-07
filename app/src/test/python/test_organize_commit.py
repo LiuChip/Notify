@@ -1,0 +1,93 @@
+import json
+from pathlib import Path
+import re
+import sqlite3
+import sys
+import unittest
+
+SRC = Path(__file__).resolve().parents[2] / 'main'
+sys.path.insert(0, str(SRC / 'python'))
+
+from tools.organize_commit import commit_proposal
+
+NOW = '2035-01-02T00:00:00.000Z'
+HASH = 'a' * 64
+
+
+class OrganizerCommitTest(unittest.TestCase):
+    def setUp(self):
+        helper = SRC / 'java/com/example/qqaihelper/data/ScheduleDbHelper.kt'
+        self.db = sqlite3.connect(':memory:', isolation_level=None)
+        self.addCleanup(self.db.close)
+        self.db.execute('PRAGMA foreign_keys=ON')
+        self.db.executescript(';'.join(re.findall(
+            r'CREATE TABLE (?:event|item|audit_log|change_transaction|change_operation) \(.*?\n\s*\)',
+            re.sub(r'\$\{if \(version >= 3\) .*?\}', ', kind TEXT NOT NULL, undo_token_hash TEXT, lifecycle_id TEXT',
+                   helper.read_text()), re.S)))
+        self.db.execute("INSERT INTO event(id,title,created_at) VALUES(1,'old',?)", (NOW,))
+        self.db.execute("INSERT INTO item(id,event_id,title,type,due,created_at) VALUES(2,1,'task','task',?,?)", (NOW, NOW))
+        self.db.execute("INSERT INTO change_transaction(id,kind,lifecycle_id,status,created_at) VALUES('tx','organizer','owner','proposed',?)", (NOW,))
+        self.rows = {'event:1': self.row('event', 1), 'item:2': self.row('item', 2)}
+
+    def row(self, table, row_id):
+        result = self.db.execute(f'SELECT * FROM {table} WHERE id=?', (row_id,))
+        return dict(zip((column[0] for column in result.description), result.fetchone()))
+
+    def stage(self, *operations):
+        encoded = [json.dumps(operation) for operation in operations]
+        self.db.executemany('INSERT INTO change_operation(transaction_id,seq,forward_args,forward_sql,inverse_sql) VALUES(?,?,?,\'\',\'\')',
+                            [('tx', seq, value) for seq, value in enumerate(encoded, 1)])
+        return encoded
+
+    def transaction(self):
+        return self.db.execute("SELECT status, applied_at, undo_token_hash FROM change_transaction WHERE id='tx'").fetchone()
+
+    def test_commits_repeated_edits_with_final_inverse_and_reminder_outbox(self):
+        operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'middle'},
+                                {'kind': 'RenameEvent', 'eventId': 1, 'title': 'final'},
+                                {'kind': 'SoftDelete', 'itemId': 2, 'deletedAt': NOW})
+        self.assertEqual({2}, commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH))
+        self.assertEqual(('applied', NOW, HASH), self.transaction())
+        event = self.row('event', 1)
+        self.assertEqual(('final', 'archived'), (event['title'], event['status']))
+        inverses = [json.loads(row[0]) for row in self.db.execute('SELECT inverse_args FROM change_operation ORDER BY seq')]
+        for inverse in inverses[:2]:
+            self.assertEqual(self.rows['event:1'], inverse['beforeEvent'])
+            self.assertEqual(event, inverse['afterEvent'])
+            self.assertEqual([2], inverse['afterChildren'])
+        self.assertEqual(event, inverses[0]['eventUndo']['1']['after'])
+        self.assertEqual(self.rows['item:2'], inverses[2]['beforeItem'])
+        self.assertEqual(NOW, inverses[2]['afterItem']['deleted_at'])
+        self.assertEqual([(2,)], self.db.execute('SELECT item_id FROM reminder_recovery').fetchall())
+
+    def test_staged_event_membership_is_captured_for_undo(self):
+        operations = self.stage({'kind': 'CreateEvent', 'title': 'new event', 'createdAt': NOW},
+                                {'kind': 'CreateItem', 'title': 'new task', 'eventRef': 'tx:1', 'createdAt': NOW, 'due': NOW},
+                                {'kind': 'Attach', 'itemId': 2, 'eventRef': 'tx:1'})
+        affected = commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH)
+        inverses = [json.loads(row[0]) for row in self.db.execute('SELECT inverse_args FROM change_operation ORDER BY seq')]
+        dest = inverses[0]['createdEventId']
+        new_item = inverses[1]['createdItemId']
+        self.assertEqual({2, new_item}, affected)
+        self.assertEqual([2, new_item], inverses[0]['afterChildren'])
+        self.assertEqual(dest, self.row('item', new_item)['event_id'])
+        self.assertEqual([], inverses[0]['eventUndo']['1']['afterChildren'])
+        self.assertEqual(1, inverses[2]['beforeItem']['event_id'])
+
+    def test_failed_second_operation_rolls_back_first_edit(self):
+        operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'changed'},
+                                {'kind': 'SoftDelete', 'itemId': 99, 'deletedAt': NOW})
+        with self.assertRaises(ValueError):
+            commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH)
+        self.assertEqual(('proposed', None, None), self.transaction())
+        self.assertEqual('old', self.row('event', 1)['title'])
+        self.assertEqual([(None,), (None,)], self.db.execute('SELECT inverse_args FROM change_operation ORDER BY seq').fetchall())
+        self.assertFalse(self.db.in_transaction)
+
+    def test_changed_snapshot_refuses_to_write(self):
+        operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new'})
+        self.db.execute("UPDATE event SET title='user edited' WHERE id=1")
+        with self.assertRaises(ValueError):
+            commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH)
+        self.assertEqual('user edited', self.row('event', 1)['title'])
+        self.assertEqual(('proposed', None, None), self.transaction())

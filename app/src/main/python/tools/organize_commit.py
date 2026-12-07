@@ -1,0 +1,82 @@
+"""Apply an app-confirmed organizer proposal and persist its undo metadata atomically."""
+
+import json
+import re
+
+from .organize_apply_operations import apply_operation
+from .organize_commit_guard import require_confirmed_snapshot
+from .organize_refresh_event import refresh_event
+from .organize_reminder_outbox import record_reminder_recovery
+
+
+def _row(connection, table, row_id):
+    # The table is selected by this module, never from the proposal's arguments.
+    cursor = connection.execute(f"SELECT * FROM {table} WHERE id=?", (row_id,))
+    row = cursor.fetchone()
+    if row is None:
+        raise ValueError("Missing organizer row")
+    return dict(zip((column[0] for column in cursor.description), row))
+
+
+def _children(connection, event_id):
+    return [row[0] for row in connection.execute("SELECT id FROM item WHERE event_id=? ORDER BY id", (event_id,))]
+
+
+def commit_proposal(connection, transaction_id, lifecycle_id, operations, rows, now, undo_hash):
+    if connection.in_transaction or not re.fullmatch(r"[0-9a-f]{64}", undo_hash):
+        raise ValueError("Invalid organizer commit context")
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        require_confirmed_snapshot(connection, transaction_id, lifecycle_id, operations, rows)
+        before_children = {key: _children(connection, snapshot["id"])
+                           for key, snapshot in rows.items() if key.startswith("event:") and snapshot is not None}
+        staged, affected, touched = {}, set(), set()
+        decoded = [json.loads(payload) for payload in operations]
+        inverses = [apply_operation(connection, operation, transaction_id, seq, staged, affected, touched)
+                    for seq, operation in enumerate(decoded, 1)]
+        created_events = {inverse["createdEventId"] for inverse in inverses if "createdEventId" in inverse}
+        event_undo = {}
+        for event_id in sorted(touched):
+            key = f"event:{event_id}"
+            created = event_id in created_events
+            initial = _row(connection, "event", event_id) if created else rows[key]
+            refresh_event(connection, event_id, now)
+            event_undo[str(event_id)] = {
+                "before": initial, "after": _row(connection, "event", event_id),
+                "beforeChildren": [] if created else before_children[key],
+                "afterChildren": _children(connection, event_id),
+            }
+            affected.update(row[0] for row in connection.execute(
+                "SELECT id FROM item WHERE event_id=? AND type='task'", (event_id,)))
+        for seq, (operation, inverse) in enumerate(zip(decoded, inverses), 1):
+            kind = operation["kind"]
+            if kind in ("Attach", "SoftDelete"):
+                item_id = operation["itemId"]
+                inverse.update(beforeItem=rows[f"item:{item_id}"], afterItem=_row(connection, "item", item_id))
+            elif kind == "MergeItem":
+                ids = list(dict.fromkeys(operation["sourceIds"]))
+                inverse.update(beforeItems=[rows[f"item:{item_id}"] for item_id in ids],
+                               afterItems=[_row(connection, "item", item_id) for item_id in ids])
+            elif kind == "RenameEvent":
+                inverse["beforeEvent"] = event_undo[str(operation["eventId"])]["before"]
+            event_id = inverse.get("createdEventId") or inverse.get("beforeEvent", {}).get("id")
+            if event_id is not None:
+                event = event_undo[str(event_id)]
+                inverse.update(afterEvent=event["after"], afterChildren=event["afterChildren"])
+            if seq == 1 and event_undo:
+                inverse["eventUndo"] = event_undo
+            connection.execute("UPDATE change_operation SET inverse_args=? WHERE transaction_id=? AND seq=?",
+                               (json.dumps(inverse, ensure_ascii=False, separators=(",", ":")), transaction_id, seq))
+        record_reminder_recovery(connection, affected)
+        changed = connection.execute(
+            "UPDATE change_transaction SET status='applied', applied_at=?, undo_token_hash=? "
+            "WHERE id=? AND status='proposed' AND kind='organizer' AND lifecycle_id=?",
+            (now, undo_hash, transaction_id, lifecycle_id),
+        ).rowcount
+        if changed != 1:
+            raise ValueError("Organizer proposal changed during commit")
+        connection.commit()
+        return affected
+    finally:
+        if connection.in_transaction:
+            connection.rollback()
