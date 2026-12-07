@@ -131,6 +131,20 @@ The shared WAL probe keeps an Android SQLite connection open while a separate CP
 
 With both SQLite libraries staged, the combined command below ran ten tests on the ARM64 API 35 emulator with no failures, errors, or skips.
 
+## Organizer read parity probe
+
+After staging the SQLite, DOCX, and PDF native modules above, add the `_socket` extension from the same CPython prefix. The `Path.as_uri()` implementation in this build imports `urllib.request`, which needs `_struct` and `_socket` even for these local, read-only queries.
+
+```sh
+cp "$prefix/lib/python3.14/lib-dynload/_socket.cpython-314-aarch64-linux-android.so" \
+  "$stage/jniLibs/arm64-v8a/libtask33__socket_spike.so"
+bash ./gradlew :app:connectedDebugAndroidTest -Ptask33CpythonSpike=true \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.spike.OrganizerReadCpythonSpikeTest \
+  --offline --console=plain -Pkotlin.compiler.execution.strategy=in-process
+```
+
+Passed on an ARM64 Android 15 emulator (one test, no failures or skips). The test runs the three bundled read scripts against SQLite fixtures while Android keeps the database open. It checks field and row-order parity with the Kotlin dispatcher for event summaries, filtered visible history, and effective items, including the exact cutoff, recurring items, and archived, completed, deleted, and merged items. It uses the opt-in CPython payload, not the production Termux distribution.
+
 ## Combined probe regression at `1021a2d`
 
 With all of the extensions and assets staged as above, the following command ran on the ARM64 API 35 emulator (`ANDROID_SERIAL=emulator-5554`):
