@@ -337,7 +337,8 @@ class OpenAiCompatibleClientTest {
     fun cancellingCoroutineAbortsCallWhileReadingDelayedBody() {
         server.enqueue(
             MockResponse().setBody(cannedBody(contentJsonLiteral("late")))
-                .setBodyDelay(5, TimeUnit.SECONDS)
+                // Keep the body delayed past the assertion deadline, but shorter than MockWebServer's shutdown wait.
+                .setBodyDelay(3, TimeUnit.SECONDS)
         )
         val responseHeadersReceived = CompletableDeferred<Unit>()
         val callFailedWithCancellation = CompletableDeferred<Boolean>()
