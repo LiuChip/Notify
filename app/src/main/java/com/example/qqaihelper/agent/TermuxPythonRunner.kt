@@ -4,25 +4,29 @@ import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-/** Executes one app-selected script using an APK-installed interpreter and verified runtime data. */
+/** Executes app-selected scripts using an APK-installed interpreter and verified runtime data. */
 class TermuxPythonRunner private constructor(private val runtime: Runtime?) : PythonRunner {
     constructor() : this(null)
 
     internal constructor(executable: File, home: File, standardLibrary: File, script: File) :
-        this(Runtime(executable, home, standardLibrary, script))
+        this(executable, home, standardLibrary, listOf(script))
+
+    internal constructor(executable: File, home: File, standardLibrary: File, scripts: Collection<File>) :
+        this(Runtime(executable, home, standardLibrary, scripts.map { it.absolutePath }.toSet()))
 
     override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
         currentCoroutineContext().ensureActive()
         val configured = runtime ?: return PythonResult.Unavailable
         val arguments = argv.toList()
+        val script = arguments.getOrNull(1) ?: return PythonResult.Unavailable
         if (arguments.getOrNull(0) != "python3" ||
-            arguments.getOrNull(1) != configured.script.absolutePath ||
+            script !in configured.scriptPaths ||
             arguments.any { '\u0000' in it }
         ) return PythonResult.Unavailable
 
         return process.run(timeoutMs) {
             ProcessBuilder(
-                listOf(configured.executable.absolutePath, "-S", "-B", configured.script.absolutePath) +
+                listOf(configured.executable.absolutePath, "-S", "-B", script) +
                     arguments.drop(2)
             ).directory(configured.home).apply {
                 environment().apply {
@@ -42,7 +46,7 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
         }
     }
 
-    private data class Runtime(val executable: File, val home: File, val standardLibrary: File, val script: File)
+    private data class Runtime(val executable: File, val home: File, val standardLibrary: File, val scriptPaths: Set<String>)
 
     private companion object {
         val process = BoundedProcess()
