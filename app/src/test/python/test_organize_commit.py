@@ -107,6 +107,17 @@ class OrganizerCommitTest(unittest.TestCase):
             self.assertNotEqual(0, denied.returncode)
             self.assertFalse(missing.exists())
 
+    def test_merge_requires_confirmed_membership_of_each_source(self):
+        self.db.execute("INSERT INTO event(id,title,created_at) VALUES(3,'second',?)", (NOW,))
+        self.rows['event:3'] = self.row('event', 3)
+        operations = self.stage({'kind': 'MergeEvent', 'sourceIds': [1, 3], 'title': 'merged', 'createdAt': NOW})
+        with self.assertRaises(ValueError):
+            commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH)
+        self.assertEqual('proposed', self.transaction()[0])
+        self.assertEqual(1, self.row('item', 2)['event_id'])
+        self.rows.update({'children:1': [2], 'children:3': []})
+        self.assertEqual({2}, commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH))
+
     def test_changed_snapshot_refuses_to_write(self):
         operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new'})
         self.db.execute("UPDATE event SET title='user edited' WHERE id=1")

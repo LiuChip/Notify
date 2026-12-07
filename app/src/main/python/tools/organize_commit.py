@@ -8,12 +8,12 @@ import sqlite3
 import sys
 
 if __package__:
-    from .organize_apply_operations import apply_operation
+    from .organize_apply_operations import apply_operation, split_membership
     from .organize_commit_guard import require_confirmed_snapshot
     from .organize_refresh_event import refresh_event
     from .organize_reminder_outbox import record_reminder_recovery
 else:
-    from organize_apply_operations import apply_operation
+    from organize_apply_operations import apply_operation, split_membership
     from organize_commit_guard import require_confirmed_snapshot
     from organize_refresh_event import refresh_event
     from organize_reminder_outbox import record_reminder_recovery
@@ -38,10 +38,30 @@ def commit_proposal(connection, transaction_id, lifecycle_id, operations, rows, 
     connection.execute("BEGIN IMMEDIATE")
     try:
         require_confirmed_snapshot(connection, transaction_id, lifecycle_id, operations, rows)
+        decoded = [json.loads(payload) for payload in operations]
+        for operation in decoded:
+            kind = operation["kind"]
+            if kind not in ("MergeEvent", "SplitEvent"):
+                continue
+            if len(decoded) != 1:
+                raise ValueError("Event merge or split must stand alone")
+            if kind == "MergeEvent":
+                event_ids = operation["sourceIds"]
+            else:
+                merged_id = operation["eventId"]
+                source_ids, destinations = split_membership(_row(connection, "event", merged_id))
+                event_ids = sorted(source_ids | {merged_id})
+                if (set(_children(connection, merged_id)) != destinations.keys()
+                        or any(_children(connection, source) for source in source_ids)):
+                    raise ValueError("Split membership no longer matches provenance")
+            for event_id in event_ids:
+                children = rows.get(f"children:{event_id}")
+                if (rows.get(f"event:{event_id}") is None or children is None
+                        or any(rows.get(f"item:{item_id}") is None for item_id in children)):
+                    raise ValueError("Event membership snapshot is incomplete")
         before_children = {key: _children(connection, snapshot["id"])
                            for key, snapshot in rows.items() if key.startswith("event:") and snapshot is not None}
         staged, affected, touched = {}, set(), set()
-        decoded = [json.loads(payload) for payload in operations]
         inverses = [apply_operation(connection, operation, transaction_id, seq, staged, affected, touched)
                     for seq, operation in enumerate(decoded, 1)]
         created_events = {inverse["createdEventId"] for inverse in inverses if "createdEventId" in inverse}
