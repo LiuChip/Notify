@@ -10,6 +10,25 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class BuiltInDocxScriptTest {
+    @Test fun installsOnlyPackagedOrganizerScriptsAndReplacesStaleCopies() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "organizer-scripts-").toFile()
+        try {
+            val expected = setOf("organize_list_events.py", "organize_list_items.py",
+                "organize_effective_items.py", "organize_create_event.py")
+            root.resolve("organize_create_event.py").writeText("outdated")
+            val installed = BuiltInOrganizerScripts(root, context.assets).install()
+            assertEquals(expected, installed.map { it.name }.toSet())
+            for (script in installed) {
+                assertEquals(root.canonicalFile, script.canonicalFile.parentFile)
+                assertArrayEquals(context.assets.open("tools/${script.name}").use { it.readBytes() }, script.readBytes())
+            }
+            assertEquals(expected, root.list()!!.toSet())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun installsPdfAndXlsxSideBySide() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "document-scripts-").toFile()

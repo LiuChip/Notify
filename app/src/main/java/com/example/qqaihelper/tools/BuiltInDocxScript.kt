@@ -8,18 +8,22 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 /** Publishes the APK's fixed converter into an app-private directory. */
 internal class BuiltInDocxScript(private val root: File, private val assets: AssetManager) {
-    fun install(format: DocumentFormat = DocumentFormat.DOCX): File {
-        val directory = Files.createDirectories(root.toPath())
-        val script = directory.resolve(format.scriptName)
-        val staging = Files.createTempFile(directory, "${format.extension}-", ".tmp")
-        try {
-            assets.open("tools/${format.scriptName}").use { input ->
-                Files.copy(input, staging, REPLACE_EXISTING)
-            }
-            Files.move(staging, script, ATOMIC_MOVE, REPLACE_EXISTING)
-            return script.toFile()
-        } finally {
-            Files.deleteIfExists(staging)
+    fun install(format: DocumentFormat = DocumentFormat.DOCX): File =
+        installPackagedScript(root, assets, format.scriptName)
+}
+
+internal fun installPackagedScript(root: File, assets: AssetManager, name: String): File {
+    require(name.matches(Regex("[a-z][a-z0-9_]*\\.py")))
+    val directory = Files.createDirectories(root.toPath())
+    val script = directory.resolve(name)
+    val staging = Files.createTempFile(directory, "script-", ".tmp")
+    try {
+        assets.open("tools/$name").use { input ->
+            Files.copy(input, staging, REPLACE_EXISTING)
         }
+        Files.move(staging, script, ATOMIC_MOVE, REPLACE_EXISTING)
+        return script.toFile()
+    } finally {
+        Files.deleteIfExists(staging)
     }
 }
