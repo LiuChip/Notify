@@ -17,12 +17,17 @@ import androidx.lifecycle.lifecycleScope
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.example.qqaihelper.AiOptionsActivity
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.ai.ImageModelSettings
+import com.example.qqaihelper.ai.ImagePayload
+import com.example.qqaihelper.ai.OpenAiImageRecognizer
 import com.example.qqaihelper.input.AudioAnalysis
 import com.example.qqaihelper.input.AudioInputController
 import com.example.qqaihelper.input.AudioInputState
 import com.example.qqaihelper.input.CloudAudioTranscriber
+import com.example.qqaihelper.input.ImagePayloadPreparer
 import com.example.qqaihelper.tools.DocumentFormat
 import com.example.qqaihelper.tools.DocumentPreviewSession
 import com.example.qqaihelper.tools.DocxPreviewException
@@ -46,6 +51,11 @@ class InputFragment : Fragment() {
                     graph.items.queryEffective(graph.clock.now())
                 } as T
         })[InputViewModel::class.java]
+    }
+
+    private var galleryImageInput: GalleryImageInput? = null
+    private val imagePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) galleryImageInput?.select(uri)
     }
 
     private var audioController: AudioInputController? = null
@@ -75,6 +85,30 @@ class InputFragment : Fragment() {
         val button = view.findViewById<MaterialButton>(R.id.analyzeButton)
         val result = view.findViewById<TextView>(R.id.analysisResult)
 
+        val appContext = requireContext().applicationContext
+        val imageSettings = ImageModelSettings(appContext)
+        galleryImageInput = GalleryImageInput(
+            context = requireContext(),
+            scope = viewLifecycleOwner.lifecycleScope,
+            privateDirectory = appContext.cacheDir,
+            resolveEndpoint = { (imageSettings.resolve() as? ImageModelSettings.Resolution.Ready)?.endpoint },
+            openSource = appContext.contentResolver::openInputStream,
+            preparePayload = { stream ->
+                val prepared = ImagePayloadPreparer().prepare(stream)
+                ImagePayload(prepared.mimeType, prepared.bytes)
+            },
+            recognizerFor = { OpenAiImageRecognizer(it) },
+            submitText = viewModel::tryAnalyzeText,
+            showFailure = { result.setText(it) },
+            openSettings = { startActivity(Intent(requireContext(), AiOptionsActivity::class.java)) },
+        )
+        view.findViewById<MaterialButton>(R.id.pickImageButton).setOnClickListener {
+            try {
+                imagePicker.launch("image/*")
+            } catch (_: ActivityNotFoundException) {
+                result.setText(R.string.image_read_failed)
+            }
+        }
         val pickDocx = view.findViewById<MaterialButton>(R.id.pickDocxButton)
         view.findViewById<MaterialButton>(R.id.pickAudioButton).setOnClickListener {
             try {
@@ -225,6 +259,8 @@ class InputFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        galleryImageInput?.close()
+        galleryImageInput = null
         audioJob?.cancel()
         audioController?.close()
         audioController = null

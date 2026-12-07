@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="image_pick_gallery">Choose an image</string>
+    <string name="image_upload_title">Upload this image?</string>
+    <string name="image_upload_destination">Only this image will be sent to %1$s for recognition. Your schedule and profile will not be sent.</string>
+    <string name="image_upload_confirm">Allow and recognize</string>
+    <string name="image_review_title">Review recognized text</string>
+    <string name="image_review_confirm">Confirm and analyze text</string>
+    <string name="image_model_unavailable">No image recognition model is available. Check AI settings.</string>
+    <string name="image_read_failed">Unable to read this image. Choose it again or try a smaller image.</string>
+    <string name="image_recognition_failed">Image recognition failed or returned no text. Check the model settings.</string>
+    <string name="image_open_settings">Open AI settings</string>
+</resources>

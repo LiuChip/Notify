@@ -50,6 +50,14 @@
             android:layout_marginTop="8dp"
             android:text="@string/audio_pick" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pickImageButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/image_pick_gallery" />
+
         <ProgressBar
             android:id="@+id/analysisProgress"
             android:layout_width="wrap_content"

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="image_pick_gallery">从相册选择图片</string>
+    <string name="image_upload_title">允许上传这张图片？</string>
+    <string name="image_upload_destination">仅将这张图片发送到 %1$s 进行识别。不会发送日程或个人画像。</string>
+    <string name="image_upload_confirm">同意并识别</string>
+    <string name="image_review_title">核对识别文字</string>
+    <string name="image_review_confirm">确认并分析文字</string>
+    <string name="image_model_unavailable">没有可用的图片识别模型，请检查 AI 设置。</string>
+    <string name="image_read_failed">无法读取这张图片，请重选或尝试较小的图片。</string>
+    <string name="image_recognition_failed">图片识别失败或未返回文字，请检查模型设置。</string>
+    <string name="image_open_settings">打开 AI 设置</string>
+</resources>
