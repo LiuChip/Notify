@@ -85,6 +85,22 @@ class PythonBeginTransactionTest {
         }
     }
 
+    @Test fun stageUsesFixedScriptAndRequiresExactIntegerSequence() = runBlocking {
+        val stageScript = File("organize_stage_operation.py").absoluteFile
+        val payload = """{"kind":"CreateEvent","title":"亲子活动","createdAt":"$timestamp"}"""
+        for (output in listOf("""{"seq":2}""", """{"seq":"2"}""", """{"seq":2.0}""", """{"seq":1}""", """{"seq":2} trailing""")) {
+            val stage = PythonStageOperation(stageScript, PythonRunner { argv, timeout ->
+                assertEquals(listOf("python3", stageScript.absolutePath, database.absolutePath, transactionId,
+                    lifecycleId, "2", payload), argv)
+                assertEquals(5_000L, timeout)
+                PythonResult.Completed(0, output, "")
+            })
+            val result = runCatching { stage.append(database, transactionId, lifecycleId, 2, payload) }
+            if (output == """{"seq":2}""") result.getOrThrow()
+            else assertEquals(AgentLoopFailure::class.java, result.exceptionOrNull()?.javaClass)
+        }
+    }
+
     private fun adapter(block: suspend (List<String>, Long) -> PythonResult): PythonBeginTransaction =
         PythonBeginTransaction(script, rollbackScript, PythonRunner(block))
 
