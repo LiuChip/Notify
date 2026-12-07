@@ -28,19 +28,35 @@ internal class OrganizeController(
     private val vault: OrganizeUndoVault,
     pythonCreateEvent: PythonCreateEventTool? = null,
     pythonEventReader: PythonEventReader? = null,
-    pythonItemReader: PythonItemReader? = null
+    pythonItemReader: PythonItemReader? = null,
+    loadPythonTools: () -> PythonTools? = { null }
 ) {
+    internal data class PythonTools(
+        val mutations: PythonCreateEventTool,
+        val events: PythonEventReader,
+        val items: PythonItemReader
+    )
     private val store = graph.changeTransactions
     private val permission = DefaultAgentPermission()
     private val runState = RunStateStore()
     private val operationLock = Mutex()
-    private val tools = OrganizeProposalTools(graph, permission, pythonCreateEvent, pythonEventReader, pythonItemReader)
-    private val loop = AgentLoop(model, tools.catalog, runState, object : ProposalLifecycle {
-        override fun begin(): String = store.begin().also(tools::begin)
-        override suspend fun discard(transactionId: String) {
-            try { store.rollback(transactionId) } finally { tools.finish(transactionId) }
-        }
-    }, tools::dispatch)
+    private val tools by lazy {
+        val packaged = loadPythonTools()
+        OrganizeProposalTools(
+            graph, permission,
+            packaged?.mutations ?: pythonCreateEvent,
+            packaged?.events ?: pythonEventReader,
+            packaged?.items ?: pythonItemReader
+        )
+    }
+    private val loop by lazy {
+        AgentLoop(model, tools.catalog, runState, object : ProposalLifecycle {
+            override fun begin(): String = store.begin().also(tools::begin)
+            override suspend fun discard(transactionId: String) {
+                try { store.rollback(transactionId) } finally { tools.finish(transactionId) }
+            }
+        }, tools::dispatch)
+    }
 
     class Review internal constructor(
         val id: String,

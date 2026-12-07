@@ -3,6 +3,11 @@ package com.example.qqaihelper.data
 import android.content.Context
 import com.example.qqaihelper.AppLogger
 import com.example.qqaihelper.agent.ChangeTransactionStore
+import com.example.qqaihelper.agent.PackagedPythonRuntime
+import com.example.qqaihelper.agent.PythonCreateEventTool
+import com.example.qqaihelper.agent.PythonEventReader
+import com.example.qqaihelper.agent.PythonItemReader
+import com.example.qqaihelper.tools.BuiltInOrganizerScripts
 import com.example.qqaihelper.ai.AnalysisCoordinator
 import com.example.qqaihelper.ai.DecisionApplier
 import com.example.qqaihelper.ai.DeferredLlmClient
@@ -58,7 +63,31 @@ class AppGraph(
     internal val organizer by lazy {
         OrganizeController(
             this, DeferredLlmClient { OpenAiCompatibleClient.from(appContext) },
-            OrganizeUndoVault(File(appContext.noBackupFilesDir, "organizer-undo"))
+            OrganizeUndoVault(File(appContext.noBackupFilesDir, "organizer-undo")),
+            loadPythonTools = ::loadOrganizerPythonTools
+        )
+    }
+
+    private fun loadOrganizerPythonTools(): OrganizeController.PythonTools? {
+        val nativeDirectory = File(appContext.applicationInfo.nativeLibraryDir)
+        if (!File(nativeDirectory, "libpython3.so").exists()) return null
+        val runtime = PackagedPythonRuntime(
+            nativeDirectory, File(appContext.noBackupFilesDir, "python-runtime"),
+            appContext.assets::open
+        )
+        val scripts = BuiltInOrganizerScripts(
+            File(appContext.noBackupFilesDir, "organizer-scripts"), appContext.assets
+        ).install().associateBy(File::getName)
+        val runner = runtime.open(scripts.values)
+            ?: throw java.io.IOException("Incomplete packaged Python runtime")
+        val database = appContext.getDatabasePath(ScheduleDbHelper.DATABASE_NAME)
+        return OrganizeController.PythonTools(
+            PythonCreateEventTool(scripts.getValue("organize_create_event.py"), runner),
+            PythonEventReader(scripts.getValue("organize_list_events.py"), database, runner),
+            PythonItemReader(
+                scripts.getValue("organize_list_items.py"),
+                scripts.getValue("organize_effective_items.py"), database, runner
+            )
         )
     }
 

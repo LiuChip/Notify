@@ -473,6 +473,30 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun runtimeLoadFailureStopsBeforeModelOrTransaction() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            var attempts = 0
+            val flow = OrganizeController(graph, object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
+                    error("Model must not be called after runtime load failure")
+            }, vault, loadPythonTools = {
+                attempts++
+                throw java.io.IOException("Invalid packaged runtime")
+            })
+            assertEquals(0, attempts)
+            val failure = runCatching { flow.propose("Organize events") }.exceptionOrNull()
+            assertTrue(failure is java.io.IOException)
+            assertEquals(1, attempts)
+            graph.helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM change_transaction", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
+            }
+        } finally {
+            graph.close()
+        }
+    }
+
     private fun organizer(
         graph: AppGraph,
         runs: Int = 1,
