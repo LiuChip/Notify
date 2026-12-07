@@ -41,6 +41,10 @@ def commit_proposal(connection, transaction_id, lifecycle_id, operations, rows, 
         decoded = [json.loads(payload) for payload in operations]
         for operation in decoded:
             kind = operation["kind"]
+            item_ids = ([operation["itemId"]] if kind in ("Attach", "SoftDelete") else
+                        operation["sourceIds"] if kind == "MergeItem" else [])
+            if any(rows.get(f"item:{item_id}") is None for item_id in item_ids):
+                raise ValueError("Organizer operation requires existing confirmed items")
             if kind not in ("MergeEvent", "SplitEvent"):
                 continue
             if len(decoded) != 1:

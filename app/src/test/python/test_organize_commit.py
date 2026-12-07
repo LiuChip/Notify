@@ -118,6 +118,15 @@ class OrganizerCommitTest(unittest.TestCase):
         self.rows.update({'children:1': [2], 'children:3': []})
         self.assertEqual({2}, commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH))
 
+    def test_missing_item_snapshot_cannot_target_id_allocated_by_earlier_operation(self):
+        operations = self.stage({'kind': 'CreateItem', 'title': 'new task', 'createdAt': NOW, 'due': NOW},
+                                {'kind': 'SoftDelete', 'itemId': 3, 'deletedAt': NOW})
+        self.rows['item:3'] = None
+        with self.assertRaises(ValueError):
+            commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH)
+        self.assertEqual('proposed', self.transaction()[0])
+        self.assertEqual([(2,)], self.db.execute('SELECT id FROM item').fetchall())
+
     def test_changed_snapshot_refuses_to_write(self):
         operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new'})
         self.db.execute("UPDATE event SET title='user edited' WHERE id=1")
