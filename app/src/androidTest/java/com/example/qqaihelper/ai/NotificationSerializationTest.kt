@@ -32,7 +32,13 @@ import org.junit.runner.RunWith
 class NotificationSerializationTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     @Volatile private var now = 1_800_000_000_000L
-    private val clock = object : Clock { override fun now() = this@NotificationSerializationTest.now }
+    @Volatile private var beforeClockRead: (() -> Unit)? = null
+    private val clock = object : Clock {
+        override fun now(): Long {
+            beforeClockRead?.invoke()
+            return this@NotificationSerializationTest.now
+        }
+    }
     private lateinit var graph: AppGraph
 
     @Before fun setUp() {
@@ -245,6 +251,54 @@ class NotificationSerializationTest {
         assertEquals(1L, count("item"))
         assertEquals(0L, count("draft"))
         assertEquals("Interview", graph.items.get(id)?.title)
+    }
+
+    @Test fun cancelDuringCommitSnapshotDoesNotWriteAndQueueContinues() = runBlocking {
+        assertCancellationDuringSnapshot(initialRead = false)
+    }
+
+    @Test fun cancelDuringInitialSnapshotDoesNotCallModelAndQueueContinues() = runBlocking {
+        assertCancellationDuringSnapshot(initialRead = true)
+    }
+
+    private suspend fun assertCancellationDuringSnapshot(initialRead: Boolean) = withTimeout(10_000) {
+        val fact = graph.profiles.insert("Stable preference", 0.8, null, null, now)
+        val entered = CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val ownerA = Job()
+        val modelCallsA = java.util.concurrent.atomic.AtomicInteger()
+        val blockClockInTransaction: () -> Unit = {
+            beforeClockRead = null
+            check(graph.helper.writableDatabase.inTransaction())
+            entered.complete(Unit)
+            check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        }
+        if (initialRead) beforeClockRead = blockClockInTransaction
+        try {
+            val a = graph.enqueueNotification(request("Cancel A"), ownerA, coordinator {
+                modelCallsA.incrementAndGet()
+                if (!initialRead) beforeClockRead = blockClockInTransaction
+                create("Canceled A", "A details")
+            })
+            entered.await()
+            val b = graph.enqueueNotification(request("Continue B"), checkNotNull(currentCoroutineContext()[Job]),
+                coordinator { create("Surviving B", "B details") })
+            ownerA.cancel()
+            release.countDown()
+            assertTrue(runCatching { a.await() }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+            assertEquals("Surviving B", graph.items.get(b.await().single())?.title)
+            assertEquals(if (initialRead) 0 else 1, modelCallsA.get())
+            assertEquals(1L, count("item"))
+            assertEquals(1L, count("event"))
+            assertEquals(0L, count("draft"))
+            assertEquals(1L, count("audit_log"))
+            assertEquals(1L, count("change_transaction"))
+            assertEquals(1L, graph.profiles.listForManagement(now).single { it.id == fact }.useCount)
+        } finally {
+            ownerA.cancel()
+            beforeClockRead = null
+            release.countDown()
+        }
     }
 
     private fun update(eventId: Long, title: String) =

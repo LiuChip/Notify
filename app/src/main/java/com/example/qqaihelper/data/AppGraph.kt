@@ -253,36 +253,55 @@ class AppGraph(
 
     private suspend fun processNotification(work: NotificationWork): List<Long> {
         val exposures = mutableListOf<List<Long>>()
+        val execution = currentCoroutineContext()
+        fun ensureActive() {
+            work.owner.ensureActive()
+            execution.ensureActive()
+            work.result.ensureActive()
+        }
         fun readContext(now: Long) = work.coordinator.notificationContext(work.request, events, now)
+        var committed = false
 
         try {
             for (allowReplan in listOf(true, false)) {
-                val analysis = planNotification(work, exposures, ::readContext) ?: return emptyList()
-                currentCoroutineContext().ensureActive()
+                val analysis = planNotification(work, exposures, ::ensureActive, ::readContext) ?: return emptyList()
+                ensureActive()
                 // No failure retry surrounds application or any post-commit work.
-                val result = decisionApplier.applyQueuedNotification(work.request, analysis, allowReplan, ::readContext)
-                    ?: continue
+                val result = decisionApplier.applyQueuedNotification(
+                    work.request, analysis, allowReplan, ::ensureActive, ::readContext
+                ) ?: continue
+                committed = true
                 AppLogger.d("统一分析完成：items=${result.itemIds.size}, draft=${result.draftId}")
                 return result.itemIds
             }
             error("Final notification attempt must apply or draft")
         } finally {
-            // Accounting can affect profile order. Record replies only after all guards have run.
-            exposures.forEach(work.coordinator::recordExposure)
+            // Exposure can affect profile order. Account after all guards, but discard statistics
+            // for work canceled before commit; a committed notification keeps its accounting.
+            if (committed || (execution[Job]?.isActive == true && work.owner.isActive && work.result.isActive)) {
+                exposures.forEach(work.coordinator::recordExposure)
+            }
         }
     }
 
     private suspend fun planNotification(
         work: NotificationWork,
         exposures: MutableList<List<Long>>,
+        ensureActive: () -> Unit,
         readContext: (Long) -> AnalysisCoordinator.NotificationContext
     ): AnalysisCoordinator.NotificationAttempt? {
         for (attempt in 1..work.maxAttempts) {
+            ensureActive()
             if (!work.beforeAttempt(attempt)) return null
+            ensureActive()
             try {
                 // Capture one consistent read snapshot; release it before the model call.
                 val db = helper.readableDatabase
-                val context = db.inTransaction { readContext(clock.now()) }
+                val context = db.inTransaction {
+                    ensureActive()
+                    readContext(clock.now())
+                }
+                ensureActive()
                 return work.coordinator.analyzeNotification(context) { exposures.add(it) }
             } catch (e: CancellationException) {
                 throw e

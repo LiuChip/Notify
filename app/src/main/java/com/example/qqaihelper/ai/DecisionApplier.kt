@@ -103,15 +103,19 @@ class DecisionApplier(
         request: AnalysisRequest,
         attempt: AnalysisCoordinator.NotificationAttempt,
         allowReplan: Boolean,
+        ensureActive: () -> Unit,
         readContext: (Long) -> AnalysisCoordinator.NotificationContext
     ): AnalysisResult? {
         val db = helper.writableDatabase
         val result = db.inTransaction {
+            // SQLite lock acquisition and queries are synchronous and not interruptible.
+            ensureActive()
             val now = clock.now()
             val current = readContext(now)
+            ensureActive()
             // Compare the exact model-visible fields in their original order, not row revisions
             // or exposure counters. Use the same writer transaction for validation and all writes.
-            if (current.prompt == attempt.context.prompt) {
+            val outcome = if (current.prompt == attempt.context.prompt) {
                 applyInTransaction(request, attempt.decision, current.effective, current.containerIds, db, now)
             } else if (allowReplan) {
                 null
@@ -122,6 +126,9 @@ class DecisionApplier(
                     ACTION_STALE_CONTEXT, db, newTransaction(db, now), now
                 )
             }
+            // Cancel before marking the transaction successful; any staged writes roll back.
+            ensureActive()
+            outcome
         }
         result?.let(::syncReminders)
         return result
