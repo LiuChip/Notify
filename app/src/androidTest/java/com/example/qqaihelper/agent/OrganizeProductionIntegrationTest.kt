@@ -95,6 +95,53 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun packagedTermuxReadsFortyItemsAndSupportsReviewAndUndo() = runBlocking {
+        org.junit.Assume.assumeTrue(
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true"
+        )
+        // A missing payload must fail this opt-in test, not exercise the Kotlin fallback.
+        context.assets.open("bootstrap-arm64-v8a.zip.sha256").use { assertTrue(it.read() != -1) }
+        val graph = AppGraph(context)
+        try {
+            val db = graph.helper.writableDatabase
+            val ids = (1..40).map { index ->
+                db.compileStatement(
+                    "INSERT INTO item(title,type,due,created_at) VALUES(?,'memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')"
+                ).use {
+                    it.bindString(1, "Memo $index")
+                    it.executeInsert()
+                }
+            }
+            var rounds = 0
+            val model = object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String = when (++rounds) {
+                    1 -> """{"tool":"query_effective_items","args":{}}"""
+                    2 -> {
+                        val rows = org.json.JSONObject(user).getJSONArray("observations").getJSONObject(0)
+                            .getJSONObject("result").getJSONArray("items")
+                        assertEquals(ids, (0 until rows.length()).map { rows.getJSONObject(it).getLong("id") })
+                        """{"tool":"create_event","args":{"title":"Review 40 memos"}}"""
+                    }
+                    3 -> """{"final":"preview-ready"}"""
+                    else -> error("Unexpected model round")
+                }
+            }
+            val flow = graph.createOrganizer(model)
+            val before = graph.items.queryEffective(graph.clock.now())
+            val review = flow.propose("Create a review event for the effective memos")
+            assertEquals(3, rounds)
+            assertTrue(review.changes.single().description.contains("Review 40 memos"))
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
+            assertEquals("Review 40 memos", graph.events.listWithSummary().single().title)
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(review.id).status)
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertEquals(before, graph.items.queryEffective(graph.clock.now()))
+        } finally {
+            graph.close()
+        }
+    }
+
     @Test fun deleteItemsStagesBothRowsAndSupportsUndo() = runBlocking {
         val graph = AppGraph(context)
         try {

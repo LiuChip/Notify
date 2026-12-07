@@ -15,6 +15,7 @@ import com.example.qqaihelper.tools.DocxDocumentAdapter
 import com.example.qqaihelper.ai.AnalysisCoordinator
 import com.example.qqaihelper.ai.DecisionApplier
 import com.example.qqaihelper.ai.DeferredLlmClient
+import com.example.qqaihelper.ai.LlmClient
 import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.reminder.ReminderRecoveryWorker
 import com.example.qqaihelper.reminder.ReminderScheduler
@@ -65,12 +66,14 @@ class AppGraph(
     private val drafts: DraftRepository = DraftRepository(helper)
     internal val changeTransactions = ChangeTransactionStore(helper)
     internal val organizer by lazy {
-        OrganizeController(
-            this, DeferredLlmClient { OpenAiCompatibleClient.from(appContext) },
-            OrganizeUndoVault(File(appContext.noBackupFilesDir, "organizer-undo")),
-            loadPythonTools = ::loadOrganizerPythonTools
-        )
+        createOrganizer(DeferredLlmClient { OpenAiCompatibleClient.from(appContext) })
     }
+
+    internal fun createOrganizer(model: LlmClient): OrganizeController = OrganizeController(
+        this, model,
+        OrganizeUndoVault(File(appContext.noBackupFilesDir, "organizer-undo")),
+        loadPythonTools = ::loadOrganizerPythonTools
+    )
 
     private val packagedPythonRuntime by lazy {
         PackagedPythonRuntime(
