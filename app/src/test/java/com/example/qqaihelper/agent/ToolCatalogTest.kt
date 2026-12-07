@@ -34,14 +34,15 @@ class ToolCatalogTest {
     }
 
     @Test fun modelDispatchCannotSelectTrustedPhaseOrTransaction() = runBlocking {
+        val begin = StubTool("begin_transaction")
         val commit = StubTool("commit_transaction")
         val rollback = StubTool("rollback_transaction")
         val create = StubTool("create_event")
-        val catalog = ToolCatalog(listOf(commit, rollback, create), DefaultAgentPermission())
+        val catalog = ToolCatalog(listOf(begin, commit, rollback, create), DefaultAgentPermission())
         val args = JSONObject("{}")
         assertEquals(listOf("create_event"), catalog.modelToolsForPrompt().map { it.name })
 
-        for (tool in listOf(commit, rollback)) {
+        for (tool in listOf(begin, commit, rollback)) {
             try {
                 catalog.dispatch(tool.name, args)
                 fail("model dispatch must deny ${tool.name}")

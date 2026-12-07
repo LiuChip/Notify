@@ -29,9 +29,7 @@ class OrganizeLifecycleContractTest {
                     catalog.dispatch(name, JSONObject())
                     fail("Model must not invoke $name")
                 } catch (_: AgentPermissionDenied) {
-                    // Commit and rollback are rejected before tool lookup.
-                } catch (_: NoSuchElementException) {
-                    assertEquals("begin_transaction", name)
+                    // Lifecycle operations are rejected before tool lookup.
                 }
             }
         } finally {

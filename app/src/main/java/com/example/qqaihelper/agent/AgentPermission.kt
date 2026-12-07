@@ -5,7 +5,7 @@ class DefaultAgentPermission : AgentPermission {
     private val readable = setOf("list_events", "list_items", "get_similar_items", "query_effective_items")
     private val staging = setOf(
         "create_event", "attach_item", "detach_item", "merge_events", "split_event", "rename_event",
-        "merge_items", "delete_items", "begin_transaction"
+        "merge_items", "delete_items"
     )
 
     override fun require(tool: String, phase: RunPhase) {
