@@ -208,6 +208,48 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         return ApplyAuthorization(tid, capability, operationCount(db, tid), snapshot, preconditions)
     }
 
+    internal data class PythonCommitRequest(val payload: JSONObject, val undo: UndoAuthorization)
+
+    /** Converts a one-time app confirmation into the fixed Python writer's request. */
+    internal fun preparePythonCommit(tid: String, authorization: ApplyAuthorization, now: String): PythonCommitRequest = synchronized(lock) {
+        require(authorization.tid == tid && authorization.nonce == capability &&
+            authorizations[tid] === authorization) { "Apply requires the latest preview confirmation" }
+        require(isCurrentPythonProposal(tid)) { "Transaction is not a current organizer proposal" }
+        val operations = JSONArray()
+        val normalized = JSONArray()
+        helper.readableDatabase.rawQuery(
+            "SELECT seq,forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                require(cursor.getInt(0) == operations.length() + 1) { "Proposal operations are out of sequence" }
+                val raw = cursor.getString(1)
+                operations.put(raw)
+                normalized.put(JSONObject(raw))
+            }
+        }
+        require(operations.length() == authorization.revision && normalized.toString() == authorization.previewJson) {
+            "Preview changed after confirmation"
+        }
+        val rows = JSONObject()
+        authorization.rowPreconditions.forEach { (key, value) ->
+            rows.put(key, when {
+                value == "<missing>" -> JSONObject.NULL
+                key.startsWith("children:") -> JSONArray(value)
+                else -> JSONObject(value)
+            })
+        }
+        val token = UUID.randomUUID().toString()
+        val payload = JSONObject()
+            .put("transaction_id", tid)
+            .put("lifecycle_id", lifecycleId)
+            .put("operations", operations)
+            .put("rows", rows)
+            .put("now", now)
+            .put("undo_hash", sha256(token))
+        authorizations.remove(tid)
+        PythonCommitRequest(payload, UndoAuthorization(tid, token))
+    }
+
     fun apply(tid: String, authorization: ApplyAuthorization, beforeCommit: (UndoAuthorization) -> Unit = {}): ApplyResult = synchronized(lock) {
         require(authorization.tid == tid && authorization.nonce == capability) { "Apply requires trusted confirmation" }
         require(authorizations[tid] === authorization) { "Apply requires the latest preview confirmation" }

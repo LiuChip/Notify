@@ -37,6 +37,26 @@ class ChangeTransactionStoreTest {
         return store.confirmPreview(tid, preview.snapshot)
     }
 
+    @Test fun pythonCommitRequestUsesAuthorizedRawOperationsAndOneTimeToken() {
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.CreateEvent("Candidate", createdAt = "2026-01-01T00:00:00.000Z"))
+        val authorization = confirmed(tid)
+        val raw = helper.readableDatabase.rawQuery(
+            "SELECT forward_args FROM change_operation WHERE transaction_id=?", arrayOf(tid)
+        ).use { it.moveToFirst(); it.getString(0) }
+        val request = store.preparePythonCommit(tid, authorization, "2026-01-01T00:00:00.000Z")
+        assertEquals(tid, request.undo.transactionId)
+        assertEquals(tid, request.payload.getString("transaction_id"))
+        assertEquals(raw, request.payload.getJSONArray("operations").getString(0))
+        assertTrue(request.payload.getString("undo_hash").matches(Regex("[0-9a-f]{64}")))
+        assertFalse(request.payload.toString().contains(request.undo.token))
+        assertThrows(IllegalArgumentException::class.java) {
+            store.preparePythonCommit(tid, authorization, "2026-01-01T00:00:00.000Z")
+        }
+        assertEquals(0, helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM event", null)
+            .use { it.moveToFirst(); it.getInt(0) })
+    }
+
     @Test fun proposalIsInvisibleUntilConfirmedAndRollbackRestoresRows() {
         val db = helper.writableDatabase
         val before = db.rawQuery("SELECT COUNT(*) FROM event", null).use { it.moveToFirst(); it.getInt(0) }
