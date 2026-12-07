@@ -241,6 +241,16 @@ class ToolRepository(
                 "Replacement tools require explicit approval"
             }
             check(status != STATUS_NORMAL || tool.status == STATUS_NORMAL || db.rawQuery(
+                "WITH RECURSIVE descendants(id) AS (" +
+                    "SELECT id FROM tool WHERE predecessor_id=? " +
+                    "UNION SELECT child.id FROM tool child JOIN descendants parent ON child.predecessor_id=parent.id" +
+                    ") SELECT 1 FROM tool WHERE id IN (SELECT id FROM descendants) " +
+                    "AND approved_at IS NOT NULL AND approved_by IS NOT NULL LIMIT 1",
+                arrayOf(id.toString()),
+            ).use { !it.moveToFirst() }) {
+                "A predecessor with an approved descendant cannot be reactivated"
+            }
+            check(status != STATUS_NORMAL || tool.status == STATUS_NORMAL || db.rawQuery(
                 "SELECT 1 FROM tool WHERE id=? AND approved_at IS NOT NULL AND approved_by IS NOT NULL",
                 arrayOf(id.toString()),
             ).use { !it.moveToFirst() }) {

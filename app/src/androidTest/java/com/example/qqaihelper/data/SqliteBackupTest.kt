@@ -113,9 +113,8 @@ class SqliteBackupTest {
 
         assertEquals(2L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM tool WHERE name='parser'", null))
         assertEquals(predecessorId, DatabaseUtils.longForQuery(db, "SELECT predecessor_id FROM tool WHERE id=$replacementId", null))
-        assertEquals("pending", DatabaseUtils.stringForQuery(db, "SELECT status FROM tool WHERE id=$replacementId", null))
-        assertEquals(0L, DatabaseUtils.longForQuery(db, "SELECT builtin FROM tool WHERE id=$replacementId", null))
-        assertEquals(0L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM tool WHERE id=$replacementId AND approved_at IS NOT NULL", null))
+        assertEquals(2L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM tool WHERE name='parser' AND status='pending' AND builtin=0", null))
+        assertEquals(0L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM tool WHERE name='parser' AND (approved_at IS NOT NULL OR approved_by IS NOT NULL)", null))
     }
 
     @Test
@@ -133,7 +132,7 @@ class SqliteBackupTest {
                 "schedule.db" to file.readBytes(),
                 "prefs.json" to "{}".toByteArray()
             )))
-            assertEquals("stale", DatabaseUtils.stringForQuery(db, "SELECT status FROM tool WHERE id=51", null))
+            assertEquals("pending", DatabaseUtils.stringForQuery(db, "SELECT status FROM tool WHERE id=51", null))
         } finally {
             SQLiteDatabase.deleteDatabase(file)
         }

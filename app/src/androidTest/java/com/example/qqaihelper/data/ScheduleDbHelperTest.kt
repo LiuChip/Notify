@@ -185,7 +185,8 @@ class ScheduleDbHelperTest {
         try {
             context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { previous ->
                 helper.createSchema(previous, 2)
-                previous.execSQL("INSERT INTO tool(name,extensions_json,description,script_path,status) VALUES ('legacy','[\"csv\"]','Legacy','legacy.py','stale')")
+                previous.execSQL("INSERT INTO tool(id,name,extensions_json,description,script_path,status) VALUES (41,'legacy','[\"csv\"]','Legacy','legacy.py','stale')")
+                previous.execSQL("UPDATE sqlite_sequence SET seq=90 WHERE name='tool'")
                 previous.execSQL("INSERT INTO change_transaction(id,status,created_at) VALUES ('v2-tx','applied','2027-01-15T06:08:00.000Z')")
                 previous.version = 2
             }
@@ -193,6 +194,8 @@ class ScheduleDbHelperTest {
                 val upgraded = current.writableDatabase
                 assertEquals(ScheduleDbHelper.DATABASE_VERSION, upgraded.version)
                 assertEquals("stale", DatabaseUtils.stringForQuery(upgraded, "SELECT status FROM tool WHERE name='legacy'", null))
+                upgraded.execSQL("INSERT INTO tool(name,extensions_json,description,script_path,status) VALUES ('next','[]','Next','next.py','pending')")
+                assertEquals(91L, DatabaseUtils.longForQuery(upgraded, "SELECT id FROM tool WHERE name='next'", null))
                 assertEquals(1L, DatabaseUtils.longForQuery(upgraded, "SELECT COUNT(*) FROM pragma_table_info('tool') WHERE name='predecessor_id'", null))
                 upgraded.rawQuery("SELECT status,kind,undo_token_hash,lifecycle_id FROM change_transaction WHERE id='v2-tx'", null).use { row ->
                     assertTrue(row.moveToFirst())

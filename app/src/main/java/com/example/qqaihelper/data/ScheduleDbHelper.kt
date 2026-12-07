@@ -224,6 +224,9 @@ class ScheduleDbHelper(
     }
 
     private fun upgradeToolsToV4(db: SQLiteDatabase) {
+        val previousSequence = db.rawQuery("SELECT seq FROM sqlite_sequence WHERE name='tool'", null).use {
+            if (it.moveToFirst()) it.getLong(0) else 0L
+        }
         db.execSQL("ALTER TABLE tool RENAME TO tool_v3")
         db.execSQL(
             """
@@ -250,6 +253,9 @@ class ScheduleDbHelper(
         db.execSQL("INSERT INTO tool(id,name,extensions_json,description,script_path,status,last_used,use_count,success_count,failure_count,sample_path,expected_sha256,builtin) SELECT id,name,extensions_json,description,script_path,status,last_used,use_count,success_count,failure_count,sample_path,expected_sha256,builtin FROM tool_v3")
         db.execSQL("DROP TABLE tool_v3")
         db.execSQL("CREATE UNIQUE INDEX tool_one_normal_per_name ON tool(name) WHERE status='normal'")
+        val sequence = maxOf(previousSequence, db.rawQuery("SELECT COALESCE(MAX(id),0) FROM tool", null).use { it.moveToFirst(); it.getLong(0) })
+        db.execSQL("DELETE FROM sqlite_sequence WHERE name IN ('tool','tool_v3')")
+        db.execSQL("INSERT INTO sqlite_sequence(name,seq) VALUES('tool',?)", arrayOf(sequence))
     }
 
     private fun changeTransactionColumns(db: SQLiteDatabase): Set<String> =

@@ -8,6 +8,7 @@ import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -175,6 +176,48 @@ class ToolRepositoryTest {
         }
         assertEquals("pending", tools.get(sibling.id)?.status)
         assertNull(tools.approvalFor(sibling.id))
+    }
+
+    @Test
+    fun rootCanBeRepairedAfterUnapprovedChildIsRejected() {
+        val root = tools.create("parser", listOf("txt"), "Original", "v1", false)
+        tools.setStatus(root.id, "normal")
+        tools.setStatus(root.id, "stale")
+        val unapproved = tools.createReplacement(root.id, listOf("txt"), "Candidate", "v2")
+        assertThrows(IllegalStateException::class.java) { tools.setStatus(unapproved.id, "normal") }
+
+        tools.setStatus(root.id, "normal")
+
+        assertEquals("normal", tools.get(root.id)?.status)
+        assertEquals("pending", tools.get(unapproved.id)?.status)
+    }
+
+    @Test
+    fun rootCanBeRepairedWhileUnapprovedChildIsOnlyPending() {
+        val root = tools.create("parser", listOf("txt"), "Original", "v1", false)
+        tools.setStatus(root.id, "normal")
+        tools.setStatus(root.id, "stale")
+        val unapproved = tools.createReplacement(root.id, listOf("txt"), "Candidate", "v2")
+
+        tools.setStatus(root.id, "normal")
+
+        assertEquals("normal", tools.get(root.id)?.status)
+        assertEquals("pending", tools.get(unapproved.id)?.status)
+        assertNull(tools.approvalFor(unapproved.id))
+    }
+
+    @Test
+    fun rootCannotBeReactivatedAfterApprovedDescendantReplacesIt() {
+        val root = tools.create("parser", listOf("txt"), "Original", "v1", false)
+        tools.setStatus(root.id, "normal")
+        tools.setStatus(root.id, "stale")
+        val child = tools.createReplacement(root.id, listOf("txt"), "Second", "v2")
+        tools.approveReplacement(child.id, "reviewer", "2026-12-07T12:00:00Z")
+        tools.setStatus(child.id, "stale")
+
+        assertThrows(IllegalStateException::class.java) { tools.setStatus(root.id, "normal") }
+        assertEquals("stale", tools.get(root.id)?.status)
+        assertEquals("stale", tools.get(child.id)?.status)
     }
 
     @Test
