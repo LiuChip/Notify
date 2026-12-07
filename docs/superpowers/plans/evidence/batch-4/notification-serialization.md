@@ -10,4 +10,6 @@
 
 `2147465` 的 ARM64 真机候选也已完成打包核查：APK SHA-256 `86c2f6aa59ff4c23958bb41e37a7ca6f560720da2b0062702f36d79cdc937dc5`，Android Debug v2 签名，包名 `com.example.qqaihelper`，minSdk 26。APK ZIP 完整性及 16 KiB ZIP 对齐检查通过；内置实验性 Termux 资产 SHA-256 `43854ea890cd835a950cd78ae926e8dc2317742f04a79781e94deafb92ab470f`。这不是 ELF 页大小或系统兼容性实测，也不是正式发布包；此前通知专项用的是不含 Python 的默认 APK。
 
+后续质量复审发现，监听器所有者取消时，等待 SQLite 的工作仍可能写入。`d366b2b` 的 API 35 回归先复现两个失败（取消后仍调用模型、取消后仍写入），修复后通知和共享分析相关专项共 44 项通过。该提交之后仍在处理模型网络取消及 Webhook 满载准入；上述 `2147465` APK 仅作早期构建证据，不作为最终交付候选。
+
 队列测试从应用入口提交合成通知，不验证 Android 系统分发或真实模型表现。后续按[真机验收清单](<notification-device-acceptance.md>)核验。草稿写入已经过 SQLite 断言；当前没有可浏览、确认通知草稿的界面。
