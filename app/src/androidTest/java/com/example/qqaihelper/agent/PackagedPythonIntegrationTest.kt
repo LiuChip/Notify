@@ -75,6 +75,30 @@ class PackagedPythonIntegrationTest {
         }
     }
 
+    @Test fun apkRuntimePreviewsXlsx() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("packagedPython") == "true")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val root = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "packaged-xlsx-test-").toFile()
+        try {
+            val previews = File(root, "previews")
+            val adapter = AppGraph(context).documentAdapter(DocumentFormat.XLSX, previews)
+            adapter.parse {
+                instrumentation.context.assets.open("packaged-schedule.xlsx")
+            }.use { preview ->
+                assertEquals(
+                    "## Plan \\| Week\n\n| Due | Task | Owner |\n| --- | --- | --- |\n" +
+                        "| 2027-01-08 | Review \\| notes |  |\n\n## Follow up\n\n| Send report |\n| --- |",
+                    preview.markdown
+                )
+                assertTrue(preview.images.isEmpty())
+            }
+            assertTrue(checkNotNull(previews.list()).isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun assertScript(source: String, expected: String) = runBlocking {
         val registry = InstrumentationRegistry.getInstrumentation()
         assumeTrue(InstrumentationRegistry.getArguments().getString("packagedPython") == "true")
