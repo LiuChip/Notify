@@ -28,6 +28,19 @@ bash ./gradlew :app:assembleDebug -PtermuxPayloadDir="$OUT"
 
 Gradle checks that the expected files exist and verifies the ZIP's SHA-256 before staging it. This integrity check does not replace the offline verifier's ZIP structure and native executable checks. It packages the ZIP and its digest as assets, and native files from `OUT/jniLibs` as APK native libraries. Omit the property for a build without the runtime. Do not combine it with either Task 33 probe option.
 
+## Verify startup on Android
+
+With an ARM64 Android test device or emulator attached, run the opt-in startup check against the same verified payload:
+
+```sh
+bash ./gradlew :app:connectedDebugAndroidTest \
+  -PtermuxPayloadDir="$OUT" \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.agent.PackagedPythonIntegrationTest \
+  -Pandroid.testInstrumentationRunnerArguments.packagedPython=true
+```
+
+Confirm that the report shows one passing test and zero skips. The test opens the digest and archive from the installed APK, starts its interpreter with the app's normal loader and runner, and checks the output of a fixed Python script. It does not verify Python extension modules, organizer queries or writes, or Termux build provenance. A passing run with a standalone CPython fixture verifies startup only; repeat it with the formal Termux payload before release.
+
 ## Reproducibility and safety
 
 - No Docker daemon is required by these scripts; if using a container, pin its digest and execute only reviewed build instructions.
