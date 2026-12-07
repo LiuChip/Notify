@@ -468,7 +468,7 @@
 
 ---
 
-## 批 7：音频、拍照 OCR、PDF/Excel 与本地模型完善（任务 43–47）
+## 批 7：音频、图片录入、PDF/Excel 与本地模型完善（任务 43–47）
 
 ### 任务 43：音频固定 STT pipeline，不使用 Agent
 
@@ -480,15 +480,14 @@
 - [ ] **REVIEW：** 对照 DESIGN.md:2085-2098；检查麦克风权限、模型文件 hash、隐私和固定 pipeline 非 Agent。
 - [ ] **COMMIT：** 提交 `feat: add reviewed audio transcription input`。
 
-### 任务 44：拍照 OCR 预置工具与图片预览
+### 任务 44：多模态图片录入与可选用户工具
 
-**Files:** Create `app/src/main/python/tools/image_ocr.py`、`P/tools/ImageOcrAdapter.kt`、`P/input/CameraInputController.kt`、`I/tools/ImageOcrAdapterTest.kt`、`app/src/androidTest/assets/schedule_notice.png`；Modify `P/ui/InputFragment.kt`、`AndroidManifest.xml`、`R/xml/file_paths.xml`。
+依据[已确认设计](../specs/2026-12-08-image-input-design.md)和[分项实施计划](2026-12-08-image-input.md)。原内置 OCR 方案已废止。
 
-- [ ] **RED：** 真实测试图片含中文日程，OCR 输出必须保留原文顺序；相机权限拒绝无文件、旋转不丢照片、损坏图片失败、90 秒超时；OCR 文本先预览，用户确认才 DOCUMENT 分析，Agent 不调用。
-- [ ] **GREEN：** CameraInputController 用 FileProvider 拍照和 SAF 选图；image_ocr.py 使用可复现安装的 OCR 引擎（Android 真机支持的中文模型随资产/hash，不能用桌面专属命令）；ImageOcrAdapter 经 PythonProcessRunner 返回统一 JSON，复用 DocumentPreviewActivity。
-- [ ] **VERIFY：** 真机拍照/相册两条路径，记录 OCR 引擎/模型版本和准确率样例；低置信度允许用户编辑后再分析。
-- [ ] **REVIEW：** 检查拍照不是 GUI 自动化、临时照片清理、EXIF/隐私、OCR 不静默建日程。
-- [ ] **COMMIT：** 提交 `feat: add camera ocr with editable analysis preview`。
+- [ ] **RED → GREEN：** 默认复用现有模型，可显式配置识图模型。对已确认的目的地发送所选图片，不跟随重定向，不附带日程和画像；取消、超时或失败不写入，不自动切换服务。
+- [ ] **RED → GREEN：** 接通真机相机和相册、通用图片预览和文件清理，只有另外确认非空的编辑结果才经统一分析注入完整有效日程与已确认画像。
+- [ ] **RED → GREEN：** 删除内置 OCR 专属代码及资产；可选 OCR 走第 6 批工具契约，用户手动选择已审阅并启用的工具，输出走同一预览，禁止自动运行。
+- [ ] **VERIFY：** 记录真机双入口及一项实际多模态服务结果、授权与隐私负例、工具审批负例和默认 APK 无内置 OCR 的证据。
 
 ### 任务 45：PDF 与 Excel 预置工具
 
@@ -514,7 +513,7 @@
 
 **Files:** Create `I/FinalAcceptanceTest.kt`、`docs/superpowers/plans/evidence/batch-7/delivery.md`、`CHANGELOG.md` 更新说明；Modify `README.md` 使用与隐私说明、`AndroidManifest.xml` 清理不再需要的 MANAGE_EXTERNAL_STORAGE。
 
-- [ ] **RED：** FinalAcceptanceTest 建立一份含旧 memo、未来/过期/完成/归档/重复项的数据库，依次跑通知、文字、docx、PDF、Excel、OCR、音频；每路 fake transport 捕获完整有效集与画像，且结果可编辑/提醒/撤销；整理取消/确认/回滚、生成工具批准、第三方关闭均断言。
+- [ ] **RED：** FinalAcceptanceTest 建立一份含旧 memo、未来/过期/完成/归档/重复项的数据库，依次跑通知、文字、docx、PDF、Excel、图片、音频；每路最终分析的 fake transport 捕获完整有效集与画像，图片识别阶段另验不携带这两者，且结果可编辑/提醒/撤销；整理取消/确认/回滚、生成工具批准、第三方关闭均断言。
 - [ ] **GREEN：** 只修集成缺陷；README 写 NotificationListener/日历可选/麦克风/相机/云端与本地隐私、Termux 工具风险；CHANGELOG 保留 GPL 原作者并说明本次重大修改，不暗示上游背书。
 - [ ] **VERIFY：** 运行 `./gradlew clean :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:connectedDebugAndroidTest`；再运行 `./gradlew :app:assembleRelease`（若签名未配置只验证 release 构建任务而不伪称可发布）。记录 API 26 和一台较新真机结果、冷启动两次、reboot、备份恢复、40 条整理、60 条批过滤、四类文档/音频真实样例。
 - [ ] **规格审查：** 按 DESIGN.md:2529-2575 的 ①–㉞ 逐项映射任务 1–47；确认无 due=null、无 top-N 有效日程、无 link 决策、无 10 轮上限、无 Room/Root/GUI 自动化、无未审生成代码执行、无正式 memo 文本写回。
