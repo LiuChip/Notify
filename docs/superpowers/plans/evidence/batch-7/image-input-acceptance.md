@@ -1,6 +1,10 @@
 # Batch 7 image input acceptance
 
-Pending implementation and verification. Use synthetic images without personal details; never attach provider credentials or raw sensitive responses to evidence.
+Image recognition and device acceptance are pending. Use synthetic images without personal details; never attach provider credentials or raw sensitive responses to evidence.
+
+## Bundled OCR removal — 44A
+
+Commit `69c21ca` removes the former OCR script and app-specific preview code. The baseline APK check reported `assets/tools/image_ocr.py`; the rebuilt default debug APK passed `python3 tools/check_no_bundled_ocr.py app/build/outputs/apk/debug/app-debug.apk`. Verified APK SHA-256: `5106fd25d4f6600e8d1dfc32b90efacc14b985d7a46cb25b77189efbd70fc1d3`. The owner ran `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug`: 297 JVM tests, zero failures or skips, including four camera store/controller tests. This evidence does not establish physical camera/gallery behavior or a working vision provider.
 
 - [ ] Camera and gallery on a physical Android device: successful selection, cancellation, rotation and return, malformed and oversized input, and private temporary-file cleanup. Record device and Android version.
 - [ ] Recorded transport: no request before consent, destination matches consent, no redirect, both inherited and explicitly configured image models. Recognition payload has the selected image and extraction instruction only; no schedule, profile, or tool calls. Verify provider errors and cancellation do not fall back or write.
