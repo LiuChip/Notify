@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -31,9 +32,29 @@ if (termuxPayload != null) {
     require(requiredFiles.all { termuxPayload.resolve(it).isFile }) {
         "Incomplete Termux payload in $termuxPayload; build and verify it before setting termuxPayloadDir"
     }
+    val archive = termuxPayload.resolve(requiredFiles[0])
+    val checksum = termuxPayload.resolve(requiredFiles[1])
     val stageTermuxAssets = tasks.register<Sync>("stageTermuxAssets") {
         from(termuxPayload) { include(requiredFiles.take(2)) }
         into(termuxAssets)
+        doFirst {
+            require(archive.length() <= 128L * 1024 * 1024) { "Bootstrap archive exceeds size limit" }
+            val record = checksum.inputStream().use { it.readNBytes(128).decodeToString() }
+            val expected = Regex("([0-9a-f]{64}) [ *]bootstrap-arm64-v8a\\.zip\n?")
+                .matchEntire(record)?.groupValues?.get(1)
+            require(expected != null) { "Invalid bootstrap checksum manifest" }
+            val hash = MessageDigest.getInstance("SHA-256")
+            archive.inputStream().use { stream ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    hash.update(buffer, 0, count)
+                }
+            }
+            val actual = hash.digest().joinToString("") { "%02x".format(it) }
+            require(actual == expected) { "Bootstrap archive SHA-256 mismatch" }
+        }
     }
     tasks.named("preBuild").configure { dependsOn(stageTermuxAssets) }
 }

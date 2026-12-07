@@ -26,7 +26,7 @@ bash tools/termux/verify_bootstrap.sh "$OUT"
 bash ./gradlew :app:assembleDebug -PtermuxPayloadDir="$OUT"
 ```
 
-Gradle checks that the expected files exist; it does not replace the offline verifier. It packages the ZIP and its digest as assets, and native files from `OUT/jniLibs` as APK native libraries. Omit the property for a build without the runtime. Do not combine it with either Task 33 probe option.
+Gradle checks that the expected files exist and verifies the ZIP's SHA-256 before staging it. This integrity check does not replace the offline verifier's ZIP structure and native executable checks. It packages the ZIP and its digest as assets, and native files from `OUT/jniLibs` as APK native libraries. Omit the property for a build without the runtime. Do not combine it with either Task 33 probe option.
 
 ## Reproducibility and safety
 
