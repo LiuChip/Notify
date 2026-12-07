@@ -90,8 +90,8 @@ internal class OrganizeProposalTools(
             }
             Tool.SIMILAR -> {
                 args.requireKeys("item_id")
-                val source = checkNotNull(graph.items.get(args.validItemId()))
-                itemResults(similarItems(source))
+                val id = args.validItemId()
+                pythonItemReader?.findSimilar(id) ?: itemResults(similarItems(checkNotNull(graph.items.get(id))))
             }
             Tool.CREATE -> {
                 args.requireKeys("title")

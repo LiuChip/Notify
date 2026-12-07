@@ -9,11 +9,15 @@ internal class PythonItemReader(
     private val visibleScript: File,
     private val effectiveScript: File,
     private val database: File,
-    private val runner: PythonRunner
+    private val runner: PythonRunner,
+    private val similarScript: File? = null
 ) {
     suspend fun listVisible(filters: JSONObject): JSONObject = read(visibleScript, filters.toString())
 
     suspend fun queryEffective(now: Long): JSONObject = read(effectiveScript, ScheduleTime.iso(now))
+
+    suspend fun findSimilar(itemId: Long): JSONObject? =
+        similarScript?.let { read(it, itemId.toString()) }
 
     private suspend fun read(script: File, argument: String): JSONObject =
         readOrganizerRows(script, database, runner, "items", listOf(argument)) { items ->

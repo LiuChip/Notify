@@ -105,7 +105,8 @@ class AppGraph(
             PythonEventReader(scripts.getValue("organize_list_events.py"), database, runner),
             PythonItemReader(
                 scripts.getValue("organize_list_items.py"),
-                scripts.getValue("organize_effective_items.py"), database, runner
+                scripts.getValue("organize_effective_items.py"), database, runner,
+                scripts.getValue("organize_similar_items.py")
             )
         )
     }
