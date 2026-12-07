@@ -136,26 +136,39 @@ class OrganizeProductionIntegrationTest {
                         assertEquals(listOf(ids[2], ids[1]), (0 until rows.length()).map { rows.getJSONObject(it).getLong("id") })
                         """{"tool":"create_event","args":{"title":"Review 40 memos"}}"""
                     }
-                    4 -> """{"final":"preview-ready"}"""
+                    4 -> {
+                        val created = org.json.JSONObject(user).getJSONArray("observations").getJSONObject(2)
+                            .getJSONObject("result").getString("event_ref")
+                        org.json.JSONObject().put("tool", "attach_item").put("args", org.json.JSONObject()
+                            .put("item_id", ids.first()).put("event_ref", created)).toString()
+                    }
+                    5 -> """{"final":"preview-ready"}"""
                     else -> error("Unexpected model round")
                 }
             }
             val flow = graph.createOrganizer(model)
             val before = graph.items.queryEffective(graph.clock.now())
             val review = flow.propose("Create a review event for the effective memos")
-            assertEquals(4, rounds)
-            assertTrue(review.changes.single().description.contains("Review 40 memos"))
+            assertEquals(5, rounds)
+            assertEquals(2, review.changes.size)
+            assertTrue(review.changes.first().description.contains("Review 40 memos"))
+            assertEquals(before, graph.items.queryEffective(graph.clock.now()))
             // The private staging script must be installed as part of the production runner's allowlist.
             assertTrue(context.noBackupFilesDir.resolve("organizer-scripts/organize_stage_operation.py").isFile)
             db.rawQuery("SELECT seq, forward_args FROM change_operation WHERE transaction_id=?", arrayOf(review.id)).use {
                 assertTrue(it.moveToFirst())
                 assertEquals(1, it.getInt(0))
                 assertEquals("Review 40 memos", org.json.JSONObject(it.getString(1)).getString("title"))
+                assertTrue(it.moveToNext())
+                assertEquals(2, it.getInt(0))
+                assertEquals(ids.first(), org.json.JSONObject(it.getString(1)).getLong("itemId"))
                 assertFalse(it.moveToNext())
             }
             assertTrue(graph.events.listWithSummary().isEmpty())
             assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
             assertEquals("Review 40 memos", graph.events.listWithSummary().single().title)
+            assertTrue(graph.items.get(ids.first())?.eventId != null)
+            assertTrue(ids.drop(1).all { graph.items.get(it)?.eventId == null })
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(review.id).status)
             assertTrue(graph.events.listWithSummary().isEmpty())
             assertEquals(before, graph.items.queryEffective(graph.clock.now()))
