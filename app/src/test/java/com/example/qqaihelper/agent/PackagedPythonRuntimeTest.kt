@@ -20,10 +20,24 @@ import org.junit.rules.TemporaryFolder
 class PackagedPythonRuntimeTest {
     @get:Rule val files = TemporaryFolder()
 
-    @Test fun missingExecutableDoesNotReadAssetsOrCreateRuntimeDirectory() {
+    @Test fun absentRuntimeDoesNotCreateRuntimeDirectory() {
         val root = File(files.root, "runtime")
-        val runtime = PackagedPythonRuntime(files.root, root) { error("Unexpected asset read") }
+        val runtime = PackagedPythonRuntime(files.root, root) { name ->
+            check(name == "bootstrap-arm64-v8a.zip.sha256")
+            throw FileNotFoundException(name)
+        }
         assertNull(runtime.open(emptyList()))
+        assertFalse(root.exists())
+    }
+
+    @Test fun packagedDigestWithoutExecutableFailsWithoutReadingArchive() {
+        val root = File(files.root, "runtime")
+        val runtime = PackagedPythonRuntime(files.root, root) { name ->
+            check(name == "bootstrap-arm64-v8a.zip.sha256")
+            ("0".repeat(64) + "  bootstrap-arm64-v8a.zip\n").byteInputStream()
+        }
+        val failure = assertThrows(IOException::class.java) { runtime.open(emptyList()) }
+        assertEquals("Missing or unusable packaged Python executable", failure.message)
         assertFalse(root.exists())
     }
 

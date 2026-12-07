@@ -70,7 +70,6 @@ class AppGraph(
 
     private fun loadOrganizerPythonTools(): OrganizeController.PythonTools? {
         val nativeDirectory = File(appContext.applicationInfo.nativeLibraryDir)
-        if (!File(nativeDirectory, "libpython3.so").exists()) return null
         val runtime = PackagedPythonRuntime(
             nativeDirectory, File(appContext.noBackupFilesDir, "python-runtime"),
             appContext.assets::open
@@ -78,8 +77,7 @@ class AppGraph(
         val scripts = BuiltInOrganizerScripts(
             File(appContext.noBackupFilesDir, "organizer-scripts"), appContext.assets
         ).install().associateBy(File::getName)
-        val runner = runtime.open(scripts.values)
-            ?: throw java.io.IOException("Incomplete packaged Python runtime")
+        val runner = runtime.open(scripts.values) ?: return null
         val database = appContext.getDatabasePath(ScheduleDbHelper.DATABASE_NAME)
         return OrganizeController.PythonTools(
             PythonCreateEventTool(scripts.getValue("organize_create_event.py"), runner),

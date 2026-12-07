@@ -14,14 +14,16 @@ internal class PackagedPythonRuntime(
 ) {
     fun open(scripts: Collection<File>): TermuxPythonRunner? {
         val executable = File(nativeDirectory, "libpython3.so")
-        if (!executable.isFile || !executable.canExecute()) return null
-
         val checksum = try {
             openAsset("$ARCHIVE.sha256")
         } catch (cause: FileNotFoundException) {
+            if (!executable.exists()) return null
             throw IOException("Missing packaged Python checksum record", cause)
         }
         val digest = checksum.buffered().use { input ->
+            if (!executable.isFile || !executable.canExecute()) {
+                throw IOException("Missing or unusable packaged Python executable")
+            }
             val record = buildString {
                 repeat(MAX_CHECKSUM_BYTES + 1) {
                     val value = input.read()
