@@ -60,6 +60,8 @@ internal class OrganizeDialogFragment : DialogFragment() {
             .setNeutralButton(R.string.organize_undo, null)
             .setPositiveButton(R.string.organize_propose, null)
             .create()
+        dialog.setCancelable(true)
+        dialog.setCanceledOnTouchOutside(true)
         dialog.setOnShowListener {
             startButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             confirmButton = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
@@ -82,6 +84,7 @@ internal class OrganizeDialogFragment : DialogFragment() {
 
     private fun render(state: OrganizeViewModel.State) {
         if (!::startButton.isInitialized) return
+        updateDismissalPolicy(state.stage)
         progress.visibility = if (state.stage == OrganizeViewModel.Stage.PROPOSING || state.stage == OrganizeViewModel.Stage.WORKING) android.view.View.VISIBLE else android.view.View.GONE
         prompt.isEnabled = state.stage == OrganizeViewModel.Stage.READY
         startButton.isEnabled = state.stage == OrganizeViewModel.Stage.READY && prompt.text?.isNotBlank() == true
@@ -107,6 +110,16 @@ internal class OrganizeDialogFragment : DialogFragment() {
         }
         review.text = state.review?.changes?.joinToString("\n") { "${it.index}. ${it.description}" }.orEmpty()
         confirmButton.setText(R.string.organize_confirm)
+    }
+
+    /** Keep explicit apply/undo visible while running; dismissal would otherwise clear its ViewModel. */
+    private fun updateDismissalPolicy(stage: OrganizeViewModel.Stage) {
+        val allowDismiss = stage != OrganizeViewModel.Stage.WORKING
+        isCancelable = allowDismiss
+        (dialog as? AlertDialog)?.let {
+            it.setCancelable(allowDismiss)
+            it.setCanceledOnTouchOutside(allowDismiss)
+        }
     }
 
     override fun onCancel(dialog: android.content.DialogInterface) {
