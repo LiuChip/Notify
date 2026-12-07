@@ -7,6 +7,7 @@ import com.example.qqaihelper.agent.AgentTool
 import com.example.qqaihelper.agent.ChangeOperation
 import com.example.qqaihelper.agent.EventRef
 import com.example.qqaihelper.agent.PythonCreateEventTool
+import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.ToolCatalog
 import com.example.qqaihelper.data.AppGraph
@@ -21,7 +22,8 @@ import org.json.JSONObject
 internal class OrganizeProposalTools(
     private val graph: AppGraph,
     private val permission: AgentPermission,
-    private val pythonCreateEvent: PythonCreateEventTool? = null
+    private val pythonCreateEvent: PythonCreateEventTool? = null,
+    private val pythonEventReader: PythonEventReader? = null
 ) {
     private enum class Tool(val wire: String, val arguments: String, val help: String) {
         EVENTS("list_events", "{}", "List events with IDs, titles, status, and child counts"),
@@ -59,7 +61,7 @@ internal class OrganizeProposalTools(
         return when (Tool.entries.single { it.wire == name }) {
             Tool.EVENTS -> {
                 args.requireKeys()
-                JSONObject().put("events", JSONArray(graph.events.listWithSummary().map {
+                pythonEventReader?.listEvents() ?: JSONObject().put("events", JSONArray(graph.events.listWithSummary().map {
                     JSONObject().put("id", it.id).put("title", it.title).put("status", it.status)
                         .put("item_count", it.itemCount).put("schedule_count", it.scheduleCount)
                         .put("task_count", it.taskCount).put("task_done", it.taskDone).put("task_open", it.taskOpen)

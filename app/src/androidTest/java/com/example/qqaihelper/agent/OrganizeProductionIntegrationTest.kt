@@ -148,6 +148,33 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun eventListingUsesConfiguredPythonReader() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val script = File(vaultDir, "organize_list_events.py")
+            val database = context.getDatabasePath(ScheduleDbHelper.DATABASE_NAME)
+            var calls = 0
+            val reader = PythonEventReader(script, database, object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    assertEquals(listOf("python3", script.absolutePath, database.absolutePath), argv)
+                    calls++
+                    return PythonResult.Completed(0,
+                        """{"ok":true,"events":[{"id":42,"title":"Trip","status":"active","item_count":1,"schedule_count":0,"task_count":1,"task_done":0,"task_open":1}]}""", "")
+                }
+            })
+            val tools = com.example.qqaihelper.ui.OrganizeProposalTools(
+                graph, DefaultAgentPermission(), pythonEventReader = reader
+            )
+            val result = tools.dispatch("unused-for-reads", "list_events", org.json.JSONObject())
+            assertEquals(1, calls)
+            assertEquals(42L, result.getJSONArray("events").getJSONObject(0).getLong("id"))
+            assertFalse(result.has("ok"))
+            assertTrue(graph.events.listWithSummary().isEmpty())
+        } finally {
+            graph.close()
+        }
+    }
+
     @Test fun eventListingIncludesChildCountsWithoutChangingRows() = runBlocking {
         val graph = AppGraph(context)
         try {
