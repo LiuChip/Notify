@@ -31,7 +31,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -154,10 +153,8 @@ class QQNotificationListener : NotificationListenerService() {
 
         try {
             webhookServer = WebhookServer(port, token) { msg ->
-                // NanoHTTPD calls this on its request thread. Wait only for admission, not analysis.
-                runBlocking(serviceScope.coroutineContext[Job]!!) {
-                    processIncomingMessage(WEBHOOK_DEDUPLICATION_KEY, "外部插件", "外部消息", msg)
-                }
+                // Do not wait for FIFO capacity on NanoHTTPD's request thread.
+                tryDeliverWebhook(msg)
             }
             webhookServer?.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             AppLogger.d("✅ Webhook 服务器已启动，监听端口: $port")
@@ -202,20 +199,36 @@ class QQNotificationListener : NotificationListenerService() {
 
     // ==================== 消息处理主流程 ====================
 
-    private suspend fun processIncomingMessage(sourceKey: String, sourceApp: String, title: String, text: String) {
+    private fun tryDeliverWebhook(text: String): Boolean {
+        val sourceApp = "外部插件"
+        val title = "外部消息"
         val fullMessage = "$title\n$text"
-
         if (!shouldProcessMessage(sourceApp, fullMessage)) {
             AppLogger.d("消息未通过关键词过滤，跳过")
-            return
+            return true
         }
 
-        if (!deduplicator.accept(sourceKey, title, text, SystemClock.elapsedRealtime())) {
-            AppLogger.d("重复通知，跳过 AI 请求")
-            return
+        val graph = HomeActivity.graphFor(this)
+        val request = AnalysisRequest(InputSource.NOTIFICATION, fullMessage, sourceApp, title, documentUri = null)
+        val owner = serviceScope.coroutineContext[Job]!!
+        var acceptedWork: kotlinx.coroutines.Deferred<List<Long>>? = null
+        return when (deduplicator.admit(WEBHOOK_DEDUPLICATION_KEY, title, text, SystemClock.elapsedRealtime()) {
+            acceptedWork = graph.tryEnqueueNotification(
+                request, owner, maxAttempts = AI_MAX_RETRIES, beforeAttempt = ::beforeAttempt
+            )
+            acceptedWork != null
+        }) {
+            NotificationDeduplicator.Admission.ACCEPTED -> {
+                checkNotNull(acceptedWork)
+                incrementProcessedCount()
+                true
+            }
+            NotificationDeduplicator.Admission.DUPLICATE -> {
+                AppLogger.d("重复通知，跳过 AI 请求")
+                true
+            }
+            NotificationDeduplicator.Admission.BUSY -> false
         }
-
-        deliverMessage(fullMessage, sourceApp, title)
     }
 
     private suspend fun deliverMessage(message: String, sourceApp: String, title: String) {
@@ -224,16 +237,19 @@ class QQNotificationListener : NotificationListenerService() {
             AnalysisRequest(InputSource.NOTIFICATION, message, sourceApp, title, documentUri = null),
             owner = serviceScope.coroutineContext[Job]!!,
             maxAttempts = AI_MAX_RETRIES,
-            beforeAttempt = { attempt ->
-                if (attempt > 1) delay(AI_RETRY_DELAY_MS)
-                val useLocal = prefs.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
-                (useLocal || isNetworkAvailable()).also { available ->
-                    if (!available) AppLogger.e("当前没有网络，跳过本次请求")
-                }
-            }
+            beforeAttempt = ::beforeAttempt
         )
         incrementProcessedCount()
     }
+
+    private suspend fun beforeAttempt(attempt: Int): Boolean {
+        if (attempt > 1) delay(AI_RETRY_DELAY_MS)
+        val useLocal = prefs.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
+        return (useLocal || isNetworkAvailable()).also { available ->
+            if (!available) AppLogger.e("当前没有网络，跳过本次请求")
+        }
+    }
+
 
     @Synchronized
     private fun incrementProcessedCount() {

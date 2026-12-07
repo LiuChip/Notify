@@ -191,6 +191,22 @@ class AppGraph(
         val lifetime = Job(owner)
     }
 
+    private fun newNotificationWork(
+        request: AnalysisRequest,
+        owner: Job,
+        coordinator: AnalysisCoordinator,
+        maxAttempts: Int,
+        beforeAttempt: suspend (Int) -> Boolean
+    ): NotificationWork = NotificationWork(
+        request = request,
+        coordinator = coordinator,
+        beforeAttempt = beforeAttempt,
+        maxAttempts = maxAttempts,
+        owner = owner
+    ).also { work ->
+        work.lifetime.invokeOnCompletion { if (work.lifetime.isCancelled) work.result.cancel() }
+    }
+
     private val notificationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val notifications = Channel<NotificationWork>(capacity = 64, onUndeliveredElement = {
         it.result.cancel()
@@ -215,7 +231,9 @@ class AppGraph(
                     work.result.cancel(e)
                     currentCoroutineContext().ensureActive()
                 } catch (e: Exception) {
-                    work.result.completeExceptionally(e)
+                    if (work.result.completeExceptionally(e)) {
+                        AppLogger.e("Notification processing failed: ${safeFailureType(e)}")
+                    }
                 } finally {
                     work.lifetime.complete()
                 }
@@ -233,8 +251,7 @@ class AppGraph(
     ): kotlinx.coroutines.Deferred<List<Long>> {
         require(request.source == InputSource.NOTIFICATION && maxAttempts >= 1)
         currentCoroutineContext().ensureActive()
-        val work = NotificationWork(request, coordinator, beforeAttempt, maxAttempts, owner)
-        work.lifetime.invokeOnCompletion { if (work.lifetime.isCancelled) work.result.cancel() }
+        val work = newNotificationWork(request, owner, coordinator, maxAttempts, beforeAttempt)
         try {
             notificationWorker.start()
             notifications.send(work)
@@ -244,6 +261,29 @@ class AppGraph(
             throw e
         }
         return work.result
+    }
+
+    /**
+     * Non-suspending webhook admission into the same FIFO. Returns null when
+     * the bounded queue is full or already closed; callers must return 503 and
+     * may retry without reserving a deduplication key.
+     */
+    internal fun tryEnqueueNotification(
+        request: AnalysisRequest,
+        owner: Job,
+        coordinator: AnalysisCoordinator = analysisCoordinator,
+        maxAttempts: Int = 1,
+        beforeAttempt: suspend (Int) -> Boolean = { true }
+    ): kotlinx.coroutines.Deferred<List<Long>>? {
+        require(request.source == InputSource.NOTIFICATION && maxAttempts >= 1)
+        if (!owner.isActive) return null
+        val work = newNotificationWork(request, owner, coordinator, maxAttempts, beforeAttempt)
+        notificationWorker.start()
+        val result = notifications.trySend(work)
+        if (result.isSuccess) return work.result
+        work.result.cancel()
+        work.lifetime.complete()
+        return null
     }
 
     internal suspend fun analyzeNotification(
@@ -361,6 +401,9 @@ class AppGraph(
         notifications.cancel()
         helper.close()
     }
+
+    private fun safeFailureType(error: Throwable): String =
+        error.javaClass.simpleName.takeIf { it.matches(Regex("[A-Za-z0-9_$]{1,64}")) } ?: "UnknownException"
 
     /** 生产时钟。 */
     object SystemClock : Clock {

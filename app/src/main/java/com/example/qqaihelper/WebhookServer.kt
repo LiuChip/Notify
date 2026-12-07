@@ -1,6 +1,5 @@
 package com.example.qqaihelper
 
-import android.util.Log
 import fi.iki.elonen.NanoHTTPD
 
 /**
@@ -28,7 +27,7 @@ import fi.iki.elonen.NanoHTTPD
 class WebhookServer(
     port: Int,
     private val validToken: String,
-    private val onMessageReceived: (String) -> Unit
+    private val onMessageReceived: (String) -> Boolean
 ) : NanoHTTPD(port) {
 
     /**
@@ -39,7 +38,7 @@ class WebhookServer(
      * 2. 校验 token 是否匹配（不匹配直接返回 401）
      * 3. 校验 msg 长度是否超限（超限返回 400）
      * 4. 校验 msg 非空（为空返回 400，并提示正确用法）
-     * 5. 一切正常 → 触发回调 + 返回 200
+     * 5. 触发准入回调：正常返回 200，队列忙时返回 503 并允许重试
      */
     override fun serve(session: IHTTPSession): Response {
 
@@ -71,14 +70,19 @@ class WebhookServer(
 
         // ---- 第 4 步：内容非空校验 + 分发 ----
         return if (!msg.isNullOrBlank()) {
-            // 消息合法：记录日志 + 触发回调（后续由 QQNotificationListener.processIncomingMessage 处理）
-            AppLogger.d("Webhook 收到外部消息: $msg")
-            onMessageReceived(msg)
-            newFixedLengthResponse(
-                Response.Status.OK,
-                "text/plain; charset=utf-8",
-                "✅ 消息已成功交给 App 处理"
-            )
+            if (onMessageReceived(msg)) {
+                newFixedLengthResponse(
+                    Response.Status.OK,
+                    "text/plain; charset=utf-8",
+                    "✅ 消息已成功交给 App 处理"
+                )
+            } else {
+                newFixedLengthResponse(
+                    Response.Status.SERVICE_UNAVAILABLE,
+                    "text/plain; charset=utf-8",
+                    "⏳ 消息队列繁忙，请稍后重试"
+                ).apply { addHeader("Retry-After", "5") }
+            }
         } else {
             // 消息为空：返回 400 并提示正确用法，方便调用方快速纠正
             newFixedLengthResponse(
