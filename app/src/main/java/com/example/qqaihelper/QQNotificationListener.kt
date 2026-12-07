@@ -24,13 +24,14 @@ import com.example.qqaihelper.filter.NotificationDeduplicator
 import com.example.qqaihelper.filter.NotificationPipeline
 import com.example.qqaihelper.localllm.LocalLlmManager
 import fi.iki.elonen.NanoHTTPD
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -153,7 +154,10 @@ class QQNotificationListener : NotificationListenerService() {
 
         try {
             webhookServer = WebhookServer(port, token) { msg ->
-                processIncomingMessage(WEBHOOK_DEDUPLICATION_KEY, "外部插件", "外部消息", msg)
+                // NanoHTTPD calls this on its request thread. Wait only for admission, not analysis.
+                runBlocking(serviceScope.coroutineContext[Job]!!) {
+                    processIncomingMessage(WEBHOOK_DEDUPLICATION_KEY, "外部插件", "外部消息", msg)
+                }
             }
             webhookServer?.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             AppLogger.d("✅ Webhook 服务器已启动，监听端口: $port")
@@ -198,7 +202,7 @@ class QQNotificationListener : NotificationListenerService() {
 
     // ==================== 消息处理主流程 ====================
 
-    private fun processIncomingMessage(sourceKey: String, sourceApp: String, title: String, text: String) {
+    private suspend fun processIncomingMessage(sourceKey: String, sourceApp: String, title: String, text: String) {
         val fullMessage = "$title\n$text"
 
         if (!shouldProcessMessage(sourceApp, fullMessage)) {
@@ -214,47 +218,27 @@ class QQNotificationListener : NotificationListenerService() {
         deliverMessage(fullMessage, sourceApp, title)
     }
 
-    @Synchronized
-    private fun deliverMessage(message: String, sourceApp: String, title: String) {
-        val count = prefs.getInt("processed_message_count", 0) + 1
-        prefs.edit().putInt("processed_message_count", count).apply()
-        analyzeMessage(message, sourceApp, title)
-    }
-
-    // ==================== AI 调用 ====================
-
-    private fun analyzeMessage(message: String, sourceApp: String, sourceSender: String) {
-        serviceScope.launch {
-            var attempt = 0
-            var success = false
-            while (attempt < AI_MAX_RETRIES && !success) {
-                attempt++
+    private suspend fun deliverMessage(message: String, sourceApp: String, title: String) {
+        val graph = HomeActivity.graphFor(this)
+        graph.enqueueNotification(
+            AnalysisRequest(InputSource.NOTIFICATION, message, sourceApp, title, documentUri = null),
+            owner = serviceScope.coroutineContext[Job]!!,
+            maxAttempts = AI_MAX_RETRIES,
+            beforeAttempt = { attempt ->
+                if (attempt > 1) delay(AI_RETRY_DELAY_MS)
                 val useLocal = prefs.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
-                if (!useLocal && !isNetworkAvailable()) {
-                    AppLogger.e("当前没有网络，跳过本次请求")
-                    return@launch
-                }
-                try {
-                    val graph = HomeActivity.graphFor(this@QQNotificationListener)
-                    val request = AnalysisRequest(
-                        source = InputSource.NOTIFICATION,
-                        rawContent = message,
-                        sourceApp = sourceApp,
-                        sourceSender = sourceSender,
-                        documentUri = null
-                    )
-                    graph.analyzeNotification(request)
-                    success = true
-                } catch (e: CancellationException) {
-                    // 取消不是失败：服务销毁时静默退出，不占重试计数。
-                    throw e
-                } catch (e: Exception) {
-                    AppLogger.e("第 $attempt 次统一分析失败: ${e.javaClass.simpleName}")
-                    if (attempt < AI_MAX_RETRIES) delay(AI_RETRY_DELAY_MS)
+                (useLocal || isNetworkAvailable()).also { available ->
+                    if (!available) AppLogger.e("当前没有网络，跳过本次请求")
                 }
             }
-            if (!success) AppLogger.e("❌ 达到最大重试次数 ($AI_MAX_RETRIES)，放弃处理该消息。")
-        }
+        )
+        incrementProcessedCount()
+    }
+
+    @Synchronized
+    private fun incrementProcessedCount() {
+        val count = prefs.getInt("processed_message_count", 0) + 1
+        prefs.edit().putInt("processed_message_count", count).apply()
     }
 
     // ==================== 辅助函数 ====================

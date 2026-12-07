@@ -103,7 +103,7 @@ class TextInputIntegrationTest {
             val expected = (1..55).map { seedItem("Existing $it", "2028-01-01T00:00:00.000Z") }.toMutableSet()
             seedItem("Expired", "2026-01-01T00:00:00.000Z")
             seedItem("Done", "2028-01-01T00:00:00.000Z", done = true)
-            (1..31).forEach { graph.profiles.insert("Fact $it", 0.9, "test", null, NOW + it) }
+            (1..31).forEach { graph.profiles.insert("Fact $it", 0.9, "test", null, NOW - 32 + it) }
             val pending = graph.profiles.propose("Unconfirmed", 0.8, "test", null, NOW)
             assertTrue(pending > 0)
 
@@ -131,7 +131,10 @@ class TextInputIntegrationTest {
                     val items = section(AnalysisPrompt.EFFECTIVE_SECTION)
                     assertEquals(expected.sorted(), (0 until items.length()).map { items.getJSONObject(it).getLong("id") }.sorted())
                     val facts = section(AnalysisPrompt.PROFILE_SECTION)
-                    assertEquals((31 downTo 2).map { "Fact $it" }, (0 until facts.length()).map { facts.getJSONObject(it).getString("fact") })
+                    // Exposure makes the 30 included facts equally recent after the first reply;
+                    // the repository then breaks ties by ID (insertion order).
+                    val order = if (analyses.isEmpty()) 31 downTo 2 else 2..31
+                    assertEquals(order.map { "Fact $it" }, (0 until facts.length()).map { facts.getJSONObject(it).getString("fact") })
                     val input = user.substringAfter("正文：\n")
                     analyses += input
                     // Unique dates isolate filtering from the separately tested conflict-to-draft path.

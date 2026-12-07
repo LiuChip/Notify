@@ -358,7 +358,7 @@ class DecisionApplierTest {
         assertEquals("带身份证", item.content)
         assertEquals("com.tencent.mm", item.sourceApp)
         assertEquals("张三", item.sourceSender)
-        assertNull(item.eventId)
+        assertEquals("体检", events.get(checkNotNull(item.eventId))?.title)
         // ai_created 列真实写 1（一键撤销依赖它）
         val rawFlag = db.rawQuery(
             "SELECT ai_created FROM item WHERE id = ?", arrayOf(item.id.toString())

@@ -28,6 +28,16 @@ import com.example.qqaihelper.ui.OrganizeUndoVault
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -169,17 +179,119 @@ class AppGraph(
         )
     }
 
+    private class NotificationWork(
+        val request: AnalysisRequest,
+        val coordinator: AnalysisCoordinator,
+        val beforeAttempt: suspend (Int) -> Boolean,
+        val maxAttempts: Int,
+        val owner: Job
+    ) {
+        val queuedAt = System.nanoTime()
+        val result = CompletableDeferred<List<Long>>()
+        val lifetime = Job(owner)
+    }
+
+    private val notificationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val notifications = Channel<NotificationWork>(capacity = 64, onUndeliveredElement = {
+        it.result.cancel()
+        it.lifetime.complete()
+    })
+    private val notificationWorker by lazy {
+        notificationScope.launch {
+            for (work in notifications) {
+                try {
+                    if (!work.result.isActive) continue
+                    AppLogger.d("Notification queue wait: ${(System.nanoTime() - work.queuedAt) / 1_000_000} ms")
+                    supervisorScope {
+                        val task = async(start = CoroutineStart.LAZY) { processNotification(work) }
+                        val cancelTask = work.result.invokeOnCompletion { if (work.result.isCancelled) task.cancel() }
+                        try {
+                            work.result.complete(task.await())
+                        } finally {
+                            cancelTask.dispose()
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    work.result.cancel(e)
+                    currentCoroutineContext().ensureActive()
+                } catch (e: Exception) {
+                    work.result.completeExceptionally(e)
+                } finally {
+                    work.lifetime.complete()
+                }
+            }
+        }
+    }
+
+    /** Enqueue directly after filtering; suspends for capacity, not for model/commit completion. */
+    internal suspend fun enqueueNotification(
+        request: AnalysisRequest,
+        owner: Job,
+        coordinator: AnalysisCoordinator = analysisCoordinator,
+        maxAttempts: Int = 1,
+        beforeAttempt: suspend (Int) -> Boolean = { true }
+    ): kotlinx.coroutines.Deferred<List<Long>> {
+        require(request.source == InputSource.NOTIFICATION && maxAttempts >= 1)
+        currentCoroutineContext().ensureActive()
+        val work = NotificationWork(request, coordinator, beforeAttempt, maxAttempts, owner)
+        work.lifetime.invokeOnCompletion { if (work.lifetime.isCancelled) work.result.cancel() }
+        try {
+            notificationWorker.start()
+            notifications.send(work)
+        } catch (e: Exception) {
+            work.result.cancel()
+            work.lifetime.complete()
+            throw e
+        }
+        return work.result
+    }
+
     internal suspend fun analyzeNotification(
         request: AnalysisRequest,
         coordinator: AnalysisCoordinator = analysisCoordinator
-    ): List<Long> {
-        require(request.source == InputSource.NOTIFICATION)
-        val analysis = coordinator.analyze(request)
-        val effective = items.queryEffective(clock.now())
-        currentCoroutineContext().ensureActive()
-        val result = decisionApplier.apply(request, analysis.decision, effective)
-        AppLogger.d("统一分析完成：items=${result.itemIds.size}, draft=${result.draftId}")
-        return result.itemIds
+    ): List<Long> = enqueueNotification(request, checkNotNull(currentCoroutineContext()[Job]), coordinator).await()
+
+    private suspend fun processNotification(work: NotificationWork): List<Long> {
+        val exposures = mutableListOf<List<Long>>()
+        fun readContext(now: Long) = work.coordinator.notificationContext(work.request, events, now)
+
+        try {
+            for (allowReplan in listOf(true, false)) {
+                val analysis = planNotification(work, exposures, ::readContext) ?: return emptyList()
+                currentCoroutineContext().ensureActive()
+                // No failure retry surrounds application or any post-commit work.
+                val result = decisionApplier.applyQueuedNotification(work.request, analysis, allowReplan, ::readContext)
+                    ?: continue
+                AppLogger.d("统一分析完成：items=${result.itemIds.size}, draft=${result.draftId}")
+                return result.itemIds
+            }
+            error("Final notification attempt must apply or draft")
+        } finally {
+            // Accounting can affect profile order. Record replies only after all guards have run.
+            exposures.forEach(work.coordinator::recordExposure)
+        }
+    }
+
+    private suspend fun planNotification(
+        work: NotificationWork,
+        exposures: MutableList<List<Long>>,
+        readContext: (Long) -> AnalysisCoordinator.NotificationContext
+    ): AnalysisCoordinator.NotificationAttempt? {
+        for (attempt in 1..work.maxAttempts) {
+            if (!work.beforeAttempt(attempt)) return null
+            try {
+                // Capture one consistent read snapshot; release it before the model call.
+                val db = helper.readableDatabase
+                val context = db.inTransaction { readContext(clock.now()) }
+                return work.coordinator.analyzeNotification(context) { exposures.add(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("第 $attempt 次统一分析失败: ${e.javaClass.simpleName}")
+                if (attempt == work.maxAttempts) throw e
+            }
+        }
+        error("Unreachable notification failure-retry state")
     }
 
     private val coldStartMutex = Mutex()
@@ -226,6 +338,8 @@ class AppGraph(
 
     /** 仅用于测试清理；生产进程存活期间 helper 常驻。 */
     fun close() {
+        notificationScope.cancel()
+        notifications.cancel()
         helper.close()
     }
 

@@ -15,6 +15,7 @@ import com.example.qqaihelper.data.EventRepository
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemRepository
 import com.example.qqaihelper.data.ItemType
+import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.data.inTransaction
 import java.time.format.DateTimeParseException
@@ -92,35 +93,73 @@ class DecisionApplier(
     ): AnalysisResult {
         val now = clock.now()
         val db = helper.writableDatabase
+        return db.inTransaction {
+            applyInTransaction(request, decision, effectiveSnapshot, null, db, now)
+        }.also(::syncReminders)
+    }
+
+    /** Returns null only when no writes were made and the caller must replan. */
+    internal fun applyQueuedNotification(
+        request: AnalysisRequest,
+        attempt: AnalysisCoordinator.NotificationAttempt,
+        allowReplan: Boolean,
+        readContext: (Long) -> AnalysisCoordinator.NotificationContext
+    ): AnalysisResult? {
+        val db = helper.writableDatabase
         val result = db.inTransaction {
-            // 批次归属：每次分析一个 change_transaction（C1 修复），后续 ai_undo
-            // 以批次为单位一键撤销。ID 稳定写入 audit_log.transaction_id。
-            val transactionId = UUID.randomUUID().toString()
-            insertTransaction(db, transactionId, now)
-            if (decision.confidence < CONFIDENCE_THRESHOLD) {
-                // 规则 1：低置信度 → 草稿 + 转人工审计
-                draftForHuman(
-                    request, decision,
-                    "（置信度 ${decision.confidence} < $CONFIDENCE_THRESHOLD，转人工确认）",
-                    ACTION_LOW_CONFIDENCE, db, transactionId, now
-                )
-            } else if (decision.action == Action.IGNORE) {
-                // 规则 6：ignore → 仅审计
-                audit(db, ACTION_IGNORE, null, transactionId, decision.reason, now)
-                AnalysisResult(decision, emptyList(), null)
+            val now = clock.now()
+            val current = readContext(now)
+            // Compare the exact model-visible fields in their original order, not row revisions
+            // or exposure counters. Use the same writer transaction for validation and all writes.
+            if (current.prompt == attempt.context.prompt) {
+                applyInTransaction(request, attempt.decision, current.effective, current.containerIds, db, now)
+            } else if (allowReplan) {
+                null
             } else {
-                applyWriting(request, decision, effectiveSnapshot, db, transactionId, now)
+                draftForHuman(
+                    request, attempt.decision.copy(action = Action.CREATE, targetEventId = null),
+                    "；有效日程、事件或画像在分析期间变化，请重新确认",
+                    ACTION_STALE_CONTEXT, db, newTransaction(db, now), now
+                )
             }
         }
-        // I1 修复：提交成功后对落库 task 同步提醒（AlarmManager IPC 不放 DB 事务内）。
-        // 撤销（ai_created 软删）时由 AiUndoRepository.cancel 兜底清理闹钟。
-        result.itemIds.forEach { id ->
-            itemRepository.get(id)?.let { item ->
-                runCatching { reminderSync(item) }
-                    .onFailure { android.util.Log.e(TAG, "已提交条目的提醒同步失败，保留分析结果 itemId=$id", it) }
-            }
-        }
+        result?.let(::syncReminders)
         return result
+    }
+
+    private fun applyInTransaction(
+        request: AnalysisRequest,
+        decision: Decision,
+        effectiveSnapshot: List<Item>,
+        seenContainers: Set<Long>?,
+        db: SQLiteDatabase,
+        now: Long
+    ): AnalysisResult {
+        val transactionId = newTransaction(db, now)
+        return if (decision.confidence < CONFIDENCE_THRESHOLD) {
+            draftForHuman(
+                request, decision,
+                "（置信度 ${decision.confidence} < $CONFIDENCE_THRESHOLD，转人工确认）",
+                ACTION_LOW_CONFIDENCE, db, transactionId, now
+            )
+        } else if (decision.action == Action.IGNORE) {
+            audit(db, ACTION_IGNORE, null, transactionId, decision.reason, now)
+            AnalysisResult(decision, emptyList(), null)
+        } else {
+            applyWriting(request, decision, effectiveSnapshot, seenContainers, db, transactionId, now)
+        }
+    }
+
+    private fun newTransaction(db: SQLiteDatabase, now: Long): String = UUID.randomUUID().toString().also {
+        insertTransaction(db, it, now)
+    }
+
+    private fun syncReminders(result: AnalysisResult) {
+        // AlarmManager IPC runs only after commit; lookup/sync failure cannot replay committed work.
+        result.itemIds.forEach { id ->
+            runCatching { itemRepository.get(id)?.let(reminderSync) }
+                .onFailure { android.util.Log.e(TAG, "已提交条目的提醒同步失败，保留分析结果 itemId=$id", it) }
+        }
     }
 
     // ==================== 内部路径 ====================
@@ -132,6 +171,7 @@ class DecisionApplier(
         request: AnalysisRequest,
         decision: Decision,
         effectiveSnapshot: List<Item>,
+        seenContainers: Set<Long>?,
         db: SQLiteDatabase,
         transactionId: String,
         now: Long
@@ -151,6 +191,12 @@ class DecisionApplier(
         // 规则 2 前置：目标事件真实 SQL 校验（不存在或已归档都视为无效）。
         val target: Event? = decision.targetEventId?.let { eventRepository.get(it) }
         val validTarget = target != null && target.status != STATUS_ARCHIVED
+        if (decision.action == Action.UPDATE && validTarget && seenContainers != null && target != null && target.id !in seenContainers) {
+            return draftForHuman(
+                request, decision.copy(targetEventId = null), "；目标不在分析时的有效事件中，请确认归属",
+                ACTION_UNKNOWN_TARGET, db, transactionId, now
+            )
+        }
 
         // 规则 2：update 无有效目标 → 降级 create（不挂载，audit 记录降级原因）。
         if (decision.action == Action.UPDATE && !validTarget) {
@@ -162,7 +208,7 @@ class DecisionApplier(
                     db, transactionId, now
                 )
             }
-            val itemId = insertItem(request, decision, resolution, attachEventId = null, now)
+            val itemId = insertCreating(request, decision, resolution, null, now)
             audit(
                 db, ACTION_DOWNGRADE, itemId, transactionId,
                 "${decision.reason}；目标事件不存在或已归档，降级为 create", now
@@ -205,10 +251,7 @@ class DecisionApplier(
 
         // 规则 5：合法 create 落 item（ai_created=1），目标真实存在且未归档才挂载；
         // 归档事件绝不挂载（挂载会经 create 的刷新器把归档容器复活）。
-        val itemId = insertItem(
-            request, decision, resolution,
-            attachEventId = target?.takeIf { validTarget }?.id, now
-        )
+        val itemId = insertCreating(request, decision, resolution, target?.takeIf { validTarget }?.id, now)
         audit(db, ACTION_CREATE, itemId, transactionId, decision.reason, now)
         return AnalysisResult(decision, listOf(itemId), null)
     }
@@ -313,6 +356,27 @@ class DecisionApplier(
 
     // ==================== 落库与审计 ====================
 
+    private fun itemTitle(request: AnalysisRequest, decision: Decision): String =
+        decision.title?.take(TITLE_FALLBACK_LEN)?.takeIf { it.isNotBlank() }
+            ?: request.rawContent.take(TITLE_FALLBACK_LEN).ifBlank { "未命名" }
+
+    private fun insertCreating(
+        request: AnalysisRequest,
+        decision: Decision,
+        resolution: DueResolution,
+        existingEventId: Long?,
+        now: Long
+    ): Long {
+        val eventId = if (request.source == InputSource.NOTIFICATION) {
+            eventRepository.create(Event(
+                id = 0, title = itemTitle(request, decision), category = null, status = "active",
+                startAt = null, endAt = null, mergedFrom = null,
+                createdAt = ScheduleTime.iso(now), updatedAt = null
+            ), now)
+        } else existingEventId
+        return insertItem(request, decision, resolution, eventId, now)
+    }
+
     /** 规则 5：AI 创建的 item 一律 ai_created=1（一键撤销依赖此列）。 */
     private fun insertItem(
         request: AnalysisRequest,
@@ -328,8 +392,7 @@ class DecisionApplier(
             // 假设——不冒充日程/任务，用户可在草稿确认后改）。
             type = decision.type ?: ItemType.MEMO,
             // 空白标题（""）与 null 同样走原文兜底，不留空标题行。
-            title = decision.title?.take(TITLE_FALLBACK_LEN)?.takeIf { it.isNotBlank() }
-                ?: request.rawContent.take(TITLE_FALLBACK_LEN).ifBlank { "未命名" },
+            title = itemTitle(request, decision),
             due = resolution.iso,
             dueInferred = resolution.inferred,
             // 空白原词（""）视同无词，存 null 而不是空串。
@@ -410,6 +473,8 @@ class DecisionApplier(
         const val ACTION_REJECTED_PAST = "ai_rejected_past"
         const val ACTION_CONFLICT = "ai_conflict"
         const val ACTION_DOWNGRADE = "ai_downgrade"
+        const val ACTION_UNKNOWN_TARGET = "ai_unknown_target"
+        const val ACTION_STALE_CONTEXT = "ai_stale_context"
         const val ACTION_CREATE = "ai_create"
         const val ACTION_UPDATE = "ai_update"
     }

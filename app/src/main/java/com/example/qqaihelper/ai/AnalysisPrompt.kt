@@ -1,6 +1,7 @@
 package com.example.qqaihelper.ai
 
 import com.example.qqaihelper.data.AnalysisRequest
+import com.example.qqaihelper.data.Event
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ProfileFact
 import org.json.JSONArray
@@ -28,6 +29,7 @@ object AnalysisPrompt {
     const val PROFILE_LIMIT = 30
 
     const val EFFECTIVE_SECTION = "【当前有效日程】"
+    const val CONTAINER_SECTION = "【关联事件容器】"
     const val PROFILE_SECTION = "【用户画像】"
     const val INPUT_SECTION = "【本次输入】"
 
@@ -49,16 +51,43 @@ object AnalysisPrompt {
 {"action":"create|update|ignore","target_event_id":整数或null,"confidence":0到1的小数,"reason":"判断依据","title":字符串或null,"due_text":字符串或null,"type":"schedule|task|memo"或null,"content":字符串或null,"due_raw":字符串或null}
 未知键一律不得出现。"""
 
+    internal val NOTIFICATION_SYSTEM = SYSTEM.replace(
+        "· 若 update 但找不到对应 event_id，降级为 create，并在 reason 里说明。",
+        """· 对照有效条目的标题、正文和所属事件容器：新安排用 create，同一安排的新细节用 update 并引用已列出的容器 ID。
+           |· 含义相同且没有新增细节的重复通知用 ignore；归属不明确时降低置信度（低于 0.7）留待人工确认。""".trimMargin()
+    )
+
     /** 组装用户提示词；[effective] 允许为空集（显式 `[]`）。 */
     fun user(
         request: AnalysisRequest,
         effective: List<Item>,
         profile: List<ProfileFact>
+    ): String = user(request, effective, profile, null)
+
+    internal fun user(
+        request: AnalysisRequest,
+        effective: List<Item>,
+        profile: List<ProfileFact>,
+        containers: List<Event>?
     ): String = buildString {
         append(EFFECTIVE_SECTION)
         append("共 ${effective.size} 条（全量，无筛选）\n")
-        append(itemJsonArray(effective))
+        append(itemJsonArray(effective, containers != null))
         append('\n')
+        if (containers != null) {
+            append(CONTAINER_SECTION).append('\n')
+            append(JSONArray().apply {
+                containers.forEach { event ->
+                    put(JSONObject().apply {
+                        put("id", event.id)
+                        put("title", event.title)
+                        put("category", event.category ?: NULL)
+                        put("start_at", event.startAt ?: NULL)
+                        put("end_at", event.endAt ?: NULL)
+                    })
+                }
+            }).append('\n')
+        }
         append(PROFILE_SECTION)
         append("共 ${profile.size} 条（最多 $PROFILE_LIMIT 条，最近接触优先）\n")
         append(profileJsonArray(profile))
@@ -72,7 +101,7 @@ object AnalysisPrompt {
     }
 
     /** 有效日程 JSON 数组：id/type/title/due/next_occurrence/rrule/event_id。 */
-    private fun itemJsonArray(items: List<Item>): String = JSONArray().apply {
+    private fun itemJsonArray(items: List<Item>, notification: Boolean): String = JSONArray().apply {
         items.forEach { item ->
             put(
                 JSONObject().apply {
@@ -83,6 +112,12 @@ object AnalysisPrompt {
                     put("next_occurrence", item.nextOccurrence ?: NULL)
                     put("rrule", item.rrule ?: NULL)
                     put("event_id", item.eventId ?: NULL)
+                    if (notification) {
+                        put("content", item.content ?: NULL)
+                        put("due_inferred", item.dueInferred)
+                        put("source_app", item.sourceApp ?: NULL)
+                        put("source_sender", item.sourceSender ?: NULL)
+                    }
                 }
             )
         }

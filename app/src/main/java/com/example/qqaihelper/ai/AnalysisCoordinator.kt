@@ -4,6 +4,9 @@ import com.example.qqaihelper.AppLogger
 import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.AnalysisResult
 import com.example.qqaihelper.data.Clock
+import com.example.qqaihelper.data.Decision
+import com.example.qqaihelper.data.EventRepository
+import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemRepository
 import com.example.qqaihelper.data.ProfileRepository
 import kotlinx.coroutines.CancellationException
@@ -49,17 +52,56 @@ class AnalysisCoordinator(
             AppLogger.d("Analyze[${request.source}] 注入日程 ${effective.size} 条 + 画像 ${profile.size} 条")
             val user = AnalysisPrompt.user(request, effective, profile)
             val raw = llmClient.complete(AnalysisPrompt.SYSTEM, user, TIMEOUT_MS)
-            if (profile.isNotEmpty()) {
-                try {
-                    profileRepository.recordExposure(profile.map { it.id }, clock.now())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    AppLogger.e("画像使用统计写入失败")
-                }
-            }
+            recordExposure(profile.map { it.id })
             AnalysisResult(DecisionParser.parse(raw), emptyList(), null)
         }
+
+    internal data class NotificationAttempt(
+        val decision: Decision,
+        val context: NotificationContext
+    )
+
+    internal data class NotificationContext(
+        val prompt: String,
+        val effective: List<Item>,
+        val containerIds: Set<Long>,
+        val exposedProfileIds: List<Long>
+    )
+
+    internal fun notificationContext(
+        request: AnalysisRequest,
+        eventRepository: EventRepository,
+        now: Long
+    ): NotificationContext {
+        val effective = itemRepository.queryEffective(now)
+        val containers = effective.mapNotNull { it.eventId }.distinct().sorted().mapNotNull(eventRepository::get)
+        val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
+        return NotificationContext(
+            AnalysisPrompt.user(request, effective, profile, containers), effective,
+            containers.map { it.id }.toSet(), profile.map { it.id }
+        )
+    }
+
+    internal suspend fun analyzeNotification(
+        context: NotificationContext,
+        onModelReply: (List<Long>) -> Unit
+    ): NotificationAttempt {
+        AppLogger.d("Analyze[NOTIFICATION] 注入日程 ${context.effective.size} 条 + 画像 ${context.exposedProfileIds.size} 条")
+        val raw = llmClient.complete(AnalysisPrompt.NOTIFICATION_SYSTEM, context.prompt, TIMEOUT_MS)
+        onModelReply(context.exposedProfileIds)
+        return NotificationAttempt(DecisionParser.parse(raw), context)
+    }
+
+    internal fun recordExposure(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        try {
+            profileRepository.recordExposure(ids, clock.now())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            AppLogger.e("画像使用统计写入失败")
+        }
+    }
 
     companion object {
         /** 单次补全超时（毫秒）。 */

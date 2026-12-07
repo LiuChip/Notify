@@ -13,7 +13,7 @@ internal class NotificationBatchProcessor(private val genericFilter: GenericFilt
         current: CaptureRule?,
         entries: List<CapturedNotification>,
         record: (LocalDate, RuleStats) -> Unit,
-        deliver: (CapturedNotification) -> Unit
+        deliver: suspend (CapturedNotification) -> Unit
     ) {
         if (current?.enabled != true) return
         val pending = entries.filter { entry ->
