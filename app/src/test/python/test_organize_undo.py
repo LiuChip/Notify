@@ -3,7 +3,9 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
 import sys
+import tempfile
 import unittest
 
 SRC = Path(__file__).resolve().parents[2] / 'main'
@@ -57,6 +59,20 @@ class OrganizerUndoTest(unittest.TestCase):
 
     def undo(self, token=TOKEN):
         return undo_applied(self.db, 'tx', token, UNDONE)
+
+    def test_cli_uses_private_request_and_reports_applied_and_stale(self):
+        self.commit({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new title'})
+        with tempfile.TemporaryDirectory() as root:
+            database = Path(root) / 'schedule.db'
+            with sqlite3.connect(database) as copy:
+                self.db.backup(copy)
+            request = Path(root) / 'request.json'
+            request.write_text(json.dumps(dict(transaction_id='tx', token=TOKEN, now=UNDONE)), encoding='utf-8')
+            args = [sys.executable, '-B', str(SRC / 'python/tools/organize_undo.py'), str(database), str(request)]
+            result = subprocess.run(args, capture_output=True, text=True, timeout=5, check=True)
+            self.assertEqual({'item_ids': [2]}, json.loads(result.stdout))
+            result = subprocess.run(args, capture_output=True, text=True, timeout=5, check=True)
+            self.assertEqual({'item_ids': None}, json.loads(result.stdout))
 
     def test_undo_restores_event_and_atomically_requeues_its_tasks(self):
         before = self.row('event', 1)
