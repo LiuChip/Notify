@@ -108,7 +108,11 @@ class OrganizeProductionIntegrationTest {
                 db.compileStatement(
                     "INSERT INTO item(title,type,due,created_at) VALUES(?,'memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')"
                 ).use {
-                    it.bindString(1, "Memo $index")
+                    it.bindString(1, when (index) {
+                        1, 3 -> "项目会议"
+                        2 -> "项目会议纪要"
+                        else -> "Memo $index"
+                    })
                     it.executeInsert()
                 }
             }
@@ -120,16 +124,23 @@ class OrganizeProductionIntegrationTest {
                         val rows = org.json.JSONObject(user).getJSONArray("observations").getJSONObject(0)
                             .getJSONObject("result").getJSONArray("items")
                         assertEquals(ids, (0 until rows.length()).map { rows.getJSONObject(it).getLong("id") })
+                        """{"tool":"get_similar_items","args":{"item_id":${ids.first()}}}"""
+                    }
+                    3 -> {
+                        val observation = org.json.JSONObject(user).getJSONArray("observations").getJSONObject(1)
+                        assertEquals("get_similar_items", observation.getString("tool"))
+                        val rows = observation.getJSONObject("result").getJSONArray("items")
+                        assertEquals(listOf(ids[2], ids[1]), (0 until rows.length()).map { rows.getJSONObject(it).getLong("id") })
                         """{"tool":"create_event","args":{"title":"Review 40 memos"}}"""
                     }
-                    3 -> """{"final":"preview-ready"}"""
+                    4 -> """{"final":"preview-ready"}"""
                     else -> error("Unexpected model round")
                 }
             }
             val flow = graph.createOrganizer(model)
             val before = graph.items.queryEffective(graph.clock.now())
             val review = flow.propose("Create a review event for the effective memos")
-            assertEquals(3, rounds)
+            assertEquals(4, rounds)
             assertTrue(review.changes.single().description.contains("Review 40 memos"))
             assertTrue(graph.events.listWithSummary().isEmpty())
             assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
