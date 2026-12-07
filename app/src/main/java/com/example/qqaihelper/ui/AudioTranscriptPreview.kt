@@ -6,6 +6,7 @@ import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatEditText
 import androidx.core.widget.doAfterTextChanged
@@ -16,6 +17,13 @@ internal fun showAudioTranscriptPreview(
     context: Context,
     transcript: String,
     onConfirm: (String) -> Unit
+): AlertDialog = showEditableTextPreview(context, R.string.audio_transcript_title, transcript, onConfirm)
+
+internal fun showEditableTextPreview(
+    context: Context,
+    @StringRes title: Int,
+    text: String,
+    onConfirm: (String) -> Unit
 ): AlertDialog {
     val input = AppCompatEditText(context).apply {
         id = android.R.id.input
@@ -23,8 +31,8 @@ internal fun showAudioTranscriptPreview(
         gravity = Gravity.TOP or Gravity.START
         minLines = 3
         maxLines = 8
-        setHint(R.string.audio_transcript_title)
-        setText(transcript)
+        setHint(title)
+        setText(text)
     }
     val body = FrameLayout(context).apply {
         val inset = (24 * resources.displayMetrics.density).toInt()
@@ -32,7 +40,7 @@ internal fun showAudioTranscriptPreview(
         addView(input, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
     return MaterialAlertDialogBuilder(context)
-        .setTitle(R.string.audio_transcript_title)
+        .setTitle(title)
         .setView(body)
         .setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton(R.string.docx_preview_confirm) { _, _ ->

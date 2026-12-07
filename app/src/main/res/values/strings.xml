@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">messageAIHelper</string>
     <string name="docx_preview_title">文档预览</string>
+    <string name="ocr_preview_title">图片文字预览</string>
     <string name="docx_preview_text">文档文字</string>
     <string name="docx_preview_image">文档图片 %1$d</string>
     <string name="docx_preview_confirm">确认并分析</string>
