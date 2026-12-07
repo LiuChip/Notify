@@ -65,4 +65,6 @@ bsdtar --no-same-owner -s ',^\./$,,' -s ',^\./data/$,,' \
   -s ',^\./data/data/$,,' -xf "$archive" -C /
 ```
 
-This was a single-package probe with the target library directory already present. It did not execute package code or establish metadata preservation across the complete dependency set. Before retrying the full build, document the exact upstream patch and dependency pins. No Termux payload was produced.
+This was a single-package probe with the target library directory already present. It did not execute package code or establish metadata preservation across the complete dependency set.
+
+An experimental `./build-package.sh -I -a aarch64 python` retry used the same checkout and builder pins. The checkout was transferred as a Git archive and unpacked with `bsdtar` in a disposable container. In `scripts/build/termux_step_get_dependencies.sh`, only the Debian branch's `tar xJ --no-overwrite-dir --transform='s#^.$#data#' -C /` was replaced with the probe command above, using `-xf -` to retain the existing `ar p` pipe. The edited script passed `bash -n`. The build extracted the Debian dependencies from `libandroid-support` through `pzstd` and downloaded the CPython 3.14.10 source. It then exited 2 during GNU tar extraction of that source archive, reporting `tar: Android/testbed: Cannot mkdir: Function not implemented` among other errors. This retry did not reach compilation or produce a payload. The experimental r30 image and dependency resolution do not replace the release toolchain and dependency pins.
