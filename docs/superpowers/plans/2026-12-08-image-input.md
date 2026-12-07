@@ -14,9 +14,9 @@ Approved spec: [Image input design](../specs/2026-12-08-image-input-design.md). 
 
 ### 44A. Remove bundled OCR independently
 
-- [ ] Add an APK asset check for the absence of `image_ocr.py`, OCR model weights and OCR native dependencies; run it against the current APK and capture the script presence. Use `unzip -Z1 app/build/outputs/apk/debug/app-debug.apk` to inspect members.
-- [ ] Remove `app/src/main/python/tools/image_ocr.py`, `app/src/test/python/test_image_ocr.py`, `app/src/main/java/com/example/qqaihelper/tools/OcrPreview.kt`, `app/src/main/java/com/example/qqaihelper/tools/OcrPreviewLoader.kt`, `app/src/main/java/com/example/qqaihelper/ui/OcrPreviewDialog.kt` and their three corresponding JVM test classes. Remove exclusively OCR-related string entries and packaging references if present. Preserve `CameraCaptureStore.kt`, `CameraInputController.kt` and tests under the corresponding input packages. Do not edit `InputFragment.kt` in this lane.
-- [ ] Run `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug` and rerun the APK check. Commit as `refactor: remove built-in OCR implementation`.
+- [x] Add an APK asset check for the absence of `image_ocr.py`, OCR model weights and OCR native dependencies; run it against the current APK and capture the script presence. Use `unzip -Z1 app/build/outputs/apk/debug/app-debug.apk` to inspect members.
+- [x] Remove `app/src/main/python/tools/image_ocr.py`, `app/src/test/python/test_image_ocr.py`, `app/src/main/java/com/example/qqaihelper/tools/OcrPreview.kt`, `app/src/main/java/com/example/qqaihelper/tools/OcrPreviewLoader.kt`, `app/src/main/java/com/example/qqaihelper/ui/OcrPreviewDialog.kt` and their three corresponding JVM test classes. Remove exclusively OCR-related string entries and packaging references if present. Preserve `CameraCaptureStore.kt`, `CameraInputController.kt` and tests under the corresponding input packages. Do not edit `InputFragment.kt` in this lane.
+- [x] Run `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug` and rerun the APK check. Commit `69c21ca`; see the [verification record](evidence/batch-7/image-input-acceptance.md#bundled-ocr-removal--44a).
 
 ### 44B. Image-only transport
 
