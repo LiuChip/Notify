@@ -32,6 +32,22 @@ class TermuxPythonRunnerTest {
         assertEquals(PythonResult.Unavailable, runner.run(listOf("python3", other.absolutePath), 5_000))
     }
 
+    @Test fun onlyExplicitlyConfiguredReadsCanExceedDefaultOutputBudget() = runBlocking {
+        val home = temp.newFolder("read-budget")
+        val executable = temp.newFile("python3").apply {
+            writeText("#!/bin/sh\nprintf '%70000s' x\n")
+        }
+        assertTrue(executable.setExecutable(true))
+        val read = temp.newFile("read.py")
+        val other = temp.newFile("other.py")
+        val runner = TermuxPythonRunner(executable, home, home, listOf(read, other), largeReadScripts = listOf(read))
+        assertEquals(PythonResult.Completed(0, "x".padStart(70_000), ""),
+            runner.run(listOf("python3", read.absolutePath), 5_000))
+        assertEquals(PythonResult.OutputLimitExceeded,
+            runner.run(listOf("python3", other.absolutePath), 5_000))
+        Unit
+    }
+
     @Test fun exposesPackagedDependenciesWithSiteInitializationDisabled() = runBlocking {
         val home = temp.newFolder("runtime")
         val stdlib = File(home, "lib/python3").apply { check(mkdirs()) }

@@ -12,7 +12,11 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
         this(executable, home, standardLibrary, listOf(script))
 
     internal constructor(executable: File, home: File, standardLibrary: File, scripts: Collection<File>) :
-        this(Runtime(executable, home, standardLibrary, scripts.map { it.absolutePath }.toSet()))
+        this(executable, home, standardLibrary, scripts, emptyList())
+
+    internal constructor(executable: File, home: File, standardLibrary: File, scripts: Collection<File>,
+                         largeReadScripts: Collection<File>) : this(Runtime(executable, home, standardLibrary,
+        scripts.map { it.absolutePath }.toSet(), largeReadScripts.map { it.absolutePath }.toSet()))
 
     override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
         currentCoroutineContext().ensureActive()
@@ -30,7 +34,7 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
         } else {
             listOf(script)
         }
-        return process.run(timeoutMs) {
+        val start = {
             ProcessBuilder(
                 listOf(configured.executable.absolutePath, "-S", "-B") + entryPoint + arguments.drop(2)
             ).directory(configured.home).apply {
@@ -49,11 +53,15 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
                 }
             }.start()
         }
+        return if (script in configured.largeReadPaths) process.run(timeoutMs, LARGE_READ_LIMIT, start)
+        else process.run(timeoutMs, start)
     }
 
-    private data class Runtime(val executable: File, val home: File, val standardLibrary: File, val scriptPaths: Set<String>)
+    private data class Runtime(val executable: File, val home: File, val standardLibrary: File, val scriptPaths: Set<String>,
+                               val largeReadPaths: Set<String>)
 
     private companion object {
+        const val LARGE_READ_LIMIT = 1024 * 1024
         val process = BoundedProcess()
         val EXTENSION_FILES = listOf("libpython_ext__ssl.so", "libpython_ext__sqlite3.so", "libpython_ext_zlib.so")
         val EXTENSION_ENTRY_POINT = """

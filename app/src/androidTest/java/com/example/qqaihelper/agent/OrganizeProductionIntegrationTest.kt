@@ -123,7 +123,8 @@ class OrganizeProductionIntegrationTest {
                     it.bindString(1, when (index) {
                         1, 3 -> "项目会议"
                         2 -> "项目会议纪要"
-                        else -> "Memo $index"
+                        // ASCII-escaped by Python: the effective projection exceeds 64 KiB.
+                        else -> "Memo-$index-${"长".repeat(350)}"
                     })
                     it.executeInsert()
                 }

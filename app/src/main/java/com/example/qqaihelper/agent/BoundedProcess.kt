@@ -22,7 +22,10 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class BoundedProcess {
     private val slot = Mutex()
 
-    suspend fun run(timeoutMs: Long, start: () -> Process): PythonResult = slot.withLock {
+    suspend fun run(timeoutMs: Long, start: () -> Process): PythonResult =
+        run(timeoutMs, MAX_OUTPUT_BYTES, start)
+
+    suspend fun run(timeoutMs: Long, outputLimit: Int, start: () -> Process): PythonResult = slot.withLock {
         require(timeoutMs > 0)
         withContext(Dispatchers.IO) {
             coroutineScope {
@@ -32,11 +35,11 @@ internal class BoundedProcess {
                 try {
                     child.outputStream.close()
                     val bytesRead = AtomicInteger()
-                    val stdout = async { child.inputStream.readDuringRun(bytesRead, stopping) }
-                    val stderr = async { child.errorStream.readDuringRun(bytesRead, stopping) }
+                    val stdout = async { child.inputStream.readDuringRun(bytesRead, stopping, outputLimit) }
+                    val stderr = async { child.errorStream.readDuringRun(bytesRead, stopping, outputLimit) }
                     withTimeoutOrNull(timeoutMs.coerceAtMost(MAX_TIMEOUT_MS)) {
-                        while (child.isAlive && bytesRead.get() <= MAX_OUTPUT_BYTES) delay(10)
-                        if (bytesRead.get() > MAX_OUTPUT_BYTES) {
+                        while (child.isAlive && bytesRead.get() <= outputLimit) delay(10)
+                        if (bytesRead.get() > outputLimit) {
                             PythonResult.OutputLimitExceeded
                         } else {
                             val out = stdout.await()
@@ -58,22 +61,22 @@ internal class BoundedProcess {
         }
     }
 
-    private fun InputStream.readDuringRun(bytesRead: AtomicInteger, stopping: AtomicBoolean): String? =
+    private fun InputStream.readDuringRun(bytesRead: AtomicInteger, stopping: AtomicBoolean, outputLimit: Int): String? =
         try {
-            readBounded(bytesRead)
+            readBounded(bytesRead, outputLimit)
         } catch (error: InterruptedIOException) {
             // Android closes the pipe during forced termination, interrupting a blocked read.
             if (!stopping.get()) throw error
             null
         }
 
-    private fun InputStream.readBounded(bytesRead: AtomicInteger): String? = use { input ->
+    private fun InputStream.readBounded(bytesRead: AtomicInteger, outputLimit: Int): String? = use { input ->
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(4096)
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
-            if (bytesRead.addAndGet(count) > MAX_OUTPUT_BYTES) return null
+            if (bytesRead.addAndGet(count) > outputLimit) return null
             output.write(buffer, 0, count)
         }
         output.toString(Charsets.UTF_8.name())

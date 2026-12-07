@@ -143,7 +143,9 @@ class AppGraph(
         val scripts = BuiltInOrganizerScripts(
             File(appContext.noBackupFilesDir, "organizer-scripts"), appContext.assets
         ).install().associateBy(File::getName)
-        val runner = packagedPythonRuntime.open(scripts.values) ?: return null
+        val reads = listOf("organize_list_events.py", "organize_list_items.py",
+            "organize_effective_items.py", "organize_similar_items.py").map(scripts::getValue)
+        val runner = packagedPythonRuntime.open(scripts.values, largeReadScripts = reads) ?: return null
         val database = appContext.getDatabasePath(ScheduleDbHelper.DATABASE_NAME)
         return OrganizeController.PythonTools(
             PythonCreateEventTool(scripts.getValue("organize_create_event.py"), runner),
