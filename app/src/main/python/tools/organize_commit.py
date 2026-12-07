@@ -1,12 +1,22 @@
 """Apply an app-confirmed organizer proposal and persist its undo metadata atomically."""
 
+from contextlib import closing
 import json
+from pathlib import Path
 import re
+import sqlite3
+import sys
 
-from .organize_apply_operations import apply_operation
-from .organize_commit_guard import require_confirmed_snapshot
-from .organize_refresh_event import refresh_event
-from .organize_reminder_outbox import record_reminder_recovery
+if __package__:
+    from .organize_apply_operations import apply_operation
+    from .organize_commit_guard import require_confirmed_snapshot
+    from .organize_refresh_event import refresh_event
+    from .organize_reminder_outbox import record_reminder_recovery
+else:
+    from organize_apply_operations import apply_operation
+    from organize_commit_guard import require_confirmed_snapshot
+    from organize_refresh_event import refresh_event
+    from organize_reminder_outbox import record_reminder_recovery
 
 
 def _row(connection, table, row_id):
@@ -80,3 +90,22 @@ def commit_proposal(connection, transaction_id, lifecycle_id, operations, rows, 
     finally:
         if connection.in_transaction:
             connection.rollback()
+
+
+def main(argv):
+    if len(argv) != 3:
+        raise ValueError("Expected database and app-owned request paths")
+    database, request = map(Path, argv[1:])
+    data = json.loads(request.read_text(encoding="utf-8"))
+    with closing(sqlite3.connect(database.absolute().as_uri() + "?mode=rw", uri=True, timeout=1.0)) as connection:
+        connection.execute("PRAGMA foreign_keys=ON")
+        affected = commit_proposal(connection, **data)
+    print(json.dumps({"item_ids": sorted(affected)}, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv)
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+        print("organize_commit failed: " + type(exc).__name__, file=sys.stderr)
+        sys.exit(2)
