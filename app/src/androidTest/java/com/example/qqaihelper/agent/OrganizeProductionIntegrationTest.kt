@@ -118,7 +118,7 @@ class OrganizeProductionIntegrationTest {
             val db = graph.helper.writableDatabase
             val ids = (1..40).map { index ->
                 db.compileStatement(
-                    "INSERT INTO item(title,type,due,created_at) VALUES(?,'memo','2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')"
+                    "INSERT INTO item(title,type,due,created_at) VALUES(?,?,'2099-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')"
                 ).use {
                     it.bindString(1, when (index) {
                         1, 3 -> "项目会议"
@@ -126,9 +126,15 @@ class OrganizeProductionIntegrationTest {
                         // ASCII-escaped by Python: the effective projection exceeds 64 KiB.
                         else -> "Memo-$index-${"长".repeat(350)}"
                     })
+                    it.bindString(2, when (index) {
+                        4 -> "schedule"
+                        5 -> "task"
+                        else -> "memo"
+                    })
                     it.executeInsert()
                 }
             }
+            val taskId = ids[4]
             var rounds = 0
             val model = object : LlmClient {
                 override suspend fun complete(system: String, user: String, timeoutMs: Long): String = when (++rounds) {
@@ -154,7 +160,7 @@ class OrganizeProductionIntegrationTest {
                         val created = org.json.JSONObject(user).getJSONArray("observations").getJSONObject(2)
                             .getJSONObject("result").getString("event_ref")
                         org.json.JSONObject().put("tool", "attach_item").put("args", org.json.JSONObject()
-                            .put("item_id", ids.first()).put("event_ref", created)).toString()
+                            .put("item_id", taskId).put("event_ref", created)).toString()
                     }
                     5 -> """{"final":"preview-ready"}"""
                     else -> error("Unexpected model round")
@@ -175,15 +181,30 @@ class OrganizeProductionIntegrationTest {
                 assertEquals("Review 40 memos", org.json.JSONObject(it.getString(1)).getString("title"))
                 assertTrue(it.moveToNext())
                 assertEquals(2, it.getInt(0))
-                assertEquals(ids.first(), org.json.JSONObject(it.getString(1)).getLong("itemId"))
+                assertEquals(taskId, org.json.JSONObject(it.getString(1)).getLong("itemId"))
                 assertFalse(it.moveToNext())
             }
             assertTrue(graph.events.listWithSummary().isEmpty())
             assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(review).status)
             assertEquals("Review 40 memos", graph.events.listWithSummary().single().title)
-            assertTrue(graph.items.get(ids.first())?.eventId != null)
-            assertTrue(ids.drop(1).all { graph.items.get(it)?.eventId == null })
+            assertTrue(graph.items.get(taskId)?.eventId != null)
+            assertTrue(ids.filterNot { it == taskId }.all { graph.items.get(it)?.eventId == null })
+            fun generation(): String = db.rawQuery(
+                "SELECT generation FROM reminder_recovery WHERE item_id=?", arrayOf(taskId.toString())
+            ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) }
+            val appliedGeneration = generation()
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(review.id).status)
+            assertTrue(appliedGeneration != generation())
+            db.rawQuery("SELECT trigger_at FROM reminder WHERE item_id=?", arrayOf(taskId.toString())).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("2099-01-01T00:00:00.000Z", it.getString(0))
+            }
+            try {
+                assertTrue(com.example.qqaihelper.reminder.ReminderRecoveryWorker.drain(context, graph.helper))
+                assertFalse(com.example.qqaihelper.reminder.ReminderRecoveryStore.hasPending(db))
+            } finally {
+                com.example.qqaihelper.reminder.ReminderScheduler(context).cancel(taskId)
+            }
             assertTrue(graph.events.listWithSummary().isEmpty())
             assertEquals(before, graph.items.queryEffective(graph.clock.now()))
             db.rawQuery("SELECT applied_at, rolled_back_at FROM change_transaction WHERE id=?", arrayOf(review.id)).use {
