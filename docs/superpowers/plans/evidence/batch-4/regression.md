@@ -53,7 +53,13 @@ The Gradle command above, with `ANDROID_SERIAL=emulator-5554`, completed success
 
 ADB listed only the emulator. The selected Docker Desktop context could not connect to its daemon because the socket was absent. This run did not build the formal Termux payload, validate physical-device notification delivery, or qualify any additional batch for acceptance.
 
+## Notification serialization follow-up (31A)
+
+Before the fix, `NotificationSerializationTest.queuedNotificationSeesTheCommittedContainerAndAppendsToIt` failed on an ARM64 Android 15 emulator: while A was suspended awaiting a reply, B entered the model with zero effective items. The focused run reported 1 test, 1 failure, 0 errors and 0 skips. The local RED report is `.tooling/serial-notification-fifo-red.xml`. This demonstrates the old race, not that the new queue or stale-decision guard passes.
+
 ## Physical-device acceptance (not yet run)
+
+Also run the [notification concurrency and stale-decision device checklist](<notification-device-acceptance.md>) on the delivered candidate. The original filter and counter scenario below remains a separate check.
 
 1. On a physical Android device, install the candidate APK and record its source revision, Android version and device model. Use a test account, synthetic messages and a model endpoint approved for receiving the test data. Grant notification access, enable message listening, and verify the configured listening window is open.
 2. In Settings > Rule management, enable capture for the test messaging app. Add the keyword `面试确认` and enable generic filtering with a rule to keep direct recruiter messages or specific career events and discard unrelated promotions. Note the initial per-app counters and use an otherwise quiet test app.
