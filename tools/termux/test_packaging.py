@@ -77,6 +77,23 @@ class PackagingFixtures(unittest.TestCase):
         return subprocess.run(['bash', str(verifier), str(self.base/'out')],
                               env=env, capture_output=True, text=True)
 
+    def test_verifier_rejects_unbundled_launcher_dependency(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        needed = '  LOAD 0x4000\n  0x1 (NEEDED) Shared library: [libpython3.14.so]\n'
+        result = self.run_verify(needed)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Missing launcher dependency: libpython3.14.so', result.stderr)
+
+    def test_verifier_accepts_system_and_bundled_launcher_dependencies(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        native = self.base/'out/jniLibs/arm64-v8a'
+        (native/'libpython3.14.so').write_bytes(b'fixture dependency')
+        needed = ('  LOAD 0x4000\n'
+                  '  0x1 (NEEDED) Shared library: [libc.so]\n'
+                  '  0x1 (NEEDED) Shared library: [libpython3.14.so]\n')
+        result = self.run_verify(needed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_verifier_requires_android_64_bit_program_interpreter(self):
         self.assertEqual(self.run_pack().returncode, 0)
         for interpreter in (None, '/system/bin/linker', '/lib/ld-linux-aarch64.so.1'):

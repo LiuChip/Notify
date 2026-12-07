@@ -24,10 +24,11 @@ if digest.hexdigest().encode('ascii') != match[1]:
     raise SystemExit('Bootstrap archive SHA-256 mismatch')
 PY
 command -v llvm-readelf >/dev/null || { echo "llvm-readelf required (use NDK toolchain)" >&2; exit 2; }
-llvm-readelf -h -l "$elf" > "$root/elf-report.txt"
+llvm-readelf -h -l -d "$elf" > "$root/elf-report.txt"
 grep -Eq 'AArch64|ARM aarch64' "$root/elf-report.txt" || { echo "ELF is not AArch64" >&2; exit 1; }
 grep -Eq 'DYN|ET_DYN' "$root/elf-report.txt" || { echo "ELF is not PIE ET_DYN" >&2; exit 1; }
 python3 - "$root/elf-report.txt" <<'PY'
+from pathlib import Path
 import re, sys
 
 with open(sys.argv[1]) as report:
@@ -44,6 +45,21 @@ for fields in loads:
     alignment = int(raw, 16) if re.fullmatch(r'0x[0-9a-f]+', raw, re.I) else 0
     if alignment < 0x4000 or alignment & (alignment - 1):
         raise SystemExit(f'Invalid LOAD segment alignment: {raw}')
+
+# Only the launcher's baseline Android NDK dependencies may be supplied by the OS.
+system_libraries = {'libc.so', 'libdl.so', 'libm.so', 'liblog.so', 'libandroid.so', 'libz.so'}
+native = Path(sys.argv[1]).parent / 'jniLibs/arm64-v8a'
+for line in lines:
+    if '(NEEDED)' not in line:
+        continue
+    needed = re.search(r'\(NEEDED\)\s+Shared library: \[(lib[A-Za-z0-9_.+-]+\.so)\]\s*$', line)
+    if not needed:
+        raise SystemExit('Unsupported launcher dependency name')
+    name = needed[1]
+    if name not in system_libraries:
+        bundled = native / name
+        if bundled.is_symlink() or not bundled.is_file():
+            raise SystemExit(f'Missing launcher dependency: {name}')
 PY
 python3 - "$zipf" <<'PY'
 import sys, zipfile

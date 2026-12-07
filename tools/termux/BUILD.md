@@ -15,7 +15,7 @@ STAGE/MANIFEST.sha256   # hashes and pinned source metadata
 
 Output is `OUT/jniLibs/arm64-v8a/libpython3.so` (a PIE executable despite the Android `jniLibs` naming convention) and `OUT/bootstrap-arm64-v8a.zip` containing only data. The APK-installed executable must be launched from `applicationInfo.nativeLibraryDir`; writable `filesDir/termux` contains ZIP data, scripts, and pure-Python packages only. No runtime native loading from writable storage is supported.
 
-The data ZIP is deterministic (`zip -X`) and has a sibling SHA-256 file. Do not create or commit a checksum until a real payload is built. `verify_bootstrap.sh` rejects absent artifacts, hash mismatch, non-AArch64/non-PIE ELF, LOAD alignment below 16 KiB, and missing `lib/python3/` or internal manifest.
+The data ZIP is deterministic and has a sibling SHA-256 file. Do not create or commit a checksum until a real payload is built. `verify_bootstrap.sh` checks the data ZIP, launcher ELF type and alignment, and the presence of any directly linked libraries outside its baseline Android system-library allowlist. Stage those libraries beside the launcher in `OUT/jniLibs/arm64-v8a/` before verification. This check does not validate transitive dependencies or replace a launch test.
 
 ## Include a verified payload in an APK
 
