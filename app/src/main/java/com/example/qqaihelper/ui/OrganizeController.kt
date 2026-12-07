@@ -17,7 +17,9 @@ import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.RunStateStore
 import com.example.qqaihelper.ai.LlmClient
 import com.example.qqaihelper.data.AppGraph
+import androidx.work.await
 import com.example.qqaihelper.reminder.ReminderRecoveryWorker
+import com.example.qqaihelper.reminder.recoverOrganizerReminders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -250,13 +252,8 @@ internal class OrganizeController(
         return store.resumeUndoAuthorization(id, token).also { if (it == null) vault.remove(id) }
     }
 
-    private fun scheduleReminderRecovery() {
-        try {
-            ReminderRecoveryWorker.enqueueIfPending(graph.appContextValue, graph.helper)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // The transaction already queued the durable reminder work; cold start can retry.
-        }
-    }
+    private suspend fun scheduleReminderRecovery() = recoverOrganizerReminders(
+        enqueue = { ReminderRecoveryWorker.enqueueIfPending(graph.appContextValue, graph.helper)?.await() },
+        drain = { ReminderRecoveryWorker.drain(graph.appContextValue, graph.helper) }
+    )
 }

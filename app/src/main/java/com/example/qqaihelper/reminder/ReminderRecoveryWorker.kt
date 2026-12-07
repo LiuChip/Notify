@@ -13,6 +13,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Try the durable queue first; if admission fails, reconcile once in this process. */
+internal suspend fun recoverOrganizerReminders(enqueue: suspend () -> Unit, drain: () -> Unit) {
+    try {
+        enqueue()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        AppLogger.e("Organizer reminder enqueue failed: ${error.javaClass.simpleName}")
+        try {
+            drain()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (recoveryError: Exception) {
+            // Durable rows remain available for the next recovery attempt.
+            AppLogger.e("Organizer reminder fallback failed: ${recoveryError.javaClass.simpleName}")
+        }
+    }
+}
+
 class ReminderRecoveryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
@@ -29,10 +48,10 @@ class ReminderRecoveryWorker(context: Context, params: WorkerParameters) : Corou
     companion object {
         internal const val WORK_NAME = "restore-reminder-recovery"
 
-        internal fun enqueueIfPending(context: Context, helper: ScheduleDbHelper) {
-            if (!ReminderRecoveryStore.hasPending(helper.readableDatabase)) return
+        internal fun enqueueIfPending(context: Context, helper: ScheduleDbHelper): androidx.work.Operation? {
+            if (!ReminderRecoveryStore.hasPending(helper.readableDatabase)) return null
             // KEEP could drop a restore committed after a running worker took its snapshot.
-            WorkManager.getInstance(context).enqueueUniqueWork(
+            return WorkManager.getInstance(context).enqueueUniqueWork(
                 WORK_NAME,
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
                 OneTimeWorkRequestBuilder<ReminderRecoveryWorker>().build()
