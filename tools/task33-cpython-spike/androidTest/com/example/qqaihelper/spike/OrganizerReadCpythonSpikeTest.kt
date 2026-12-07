@@ -2,6 +2,19 @@ package com.example.qqaihelper.spike
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.Configuration
+import androidx.work.CoroutineWorker
+import androidx.work.ListenableWorker
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.example.qqaihelper.data.MaintenanceWorker
+import com.example.qqaihelper.agent.ChangeTransactionStore
+import com.example.qqaihelper.agent.PythonCreateEventTool
+import com.example.qqaihelper.ai.LlmClient
+import com.example.qqaihelper.ui.OrganizeController
+import com.example.qqaihelper.ui.OrganizeUndoVault
+import org.junit.Assert.assertTrue
 import com.example.qqaihelper.agent.DefaultAgentPermission
 import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
@@ -58,12 +71,13 @@ class OrganizerReadCpythonSpikeTest {
             val modules = home.resolve("lib/python3.14/lib-dynload")
             check(modules.mkdirs())
             for (name in listOf("zlib", "math", "_sqlite3", "_struct", "binascii", "_bisect", "_random",
-                "_md5", "_sha1", "_sha2", "_sha3", "_blake2", "select", "_socket")) {
+                "_md5", "_sha1", "_sha2", "_sha3", "_blake2", "select", "_socket", "unicodedata")) {
                 val installed = native.resolve("libtask33_${name}_spike.so")
                 check(installed.isFile)
                 Files.createSymbolicLink(modules.resolve("$name.so").toPath(), installed.toPath())
             }
-            val scripts = listOf("organize_list_events.py", "organize_list_items.py", "organize_effective_items.py")
+            val scripts = listOf("organize_list_events.py", "organize_list_items.py", "organize_effective_items.py",
+                "organize_create_event.py")
                 .map { name -> root.resolve(name).also { copy("tools/$name", it) } }
             val runners = scripts.associate { script ->
                 script.absolutePath to TermuxPythonRunner(native.resolve("libtask33_python_spike.so"), home, stdlib, script)
@@ -103,6 +117,55 @@ class OrganizerReadCpythonSpikeTest {
             assertEquals(listOf(4L), compare("list_items", JSONObject("""{"event_id":1,"done":true}"""), "items"))
             assertEquals(listOf(1L, 2L), compare("query_effective_items", JSONObject(), "items"))
             assertEquals(listOf(scripts[0], scripts[1], scripts[1], scripts[2]).map { it.absolutePath }, called)
+
+            val workers = Configuration.Builder().setWorkerFactory(object : WorkerFactory() {
+                override fun createWorker(
+                    appContext: android.content.Context,
+                    workerClassName: String,
+                    workerParameters: WorkerParameters
+                ): ListenableWorker? {
+                    // Maintenance uses the device clock, not the graph's fixed test clock.
+                    if (workerClassName != MaintenanceWorker::class.java.name) return null
+                    return object : CoroutineWorker(appContext, workerParameters) {
+                        override suspend fun doWork(): Result = Result.success()
+                    }
+                }
+            }).build()
+            WorkManagerTestInitHelper.initializeTestWorkManager(context, workers)
+            val expectedTitle = "Review Boundary"
+            var rounds = 0
+            val flow = OrganizeController(graph, object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                    return when (++rounds) {
+                        1 -> """{"tool":"query_effective_items","args":{}}"""
+                        2 -> {
+                            val items = JSONObject(user).getJSONArray("observations").getJSONObject(0)
+                                .getJSONObject("result").getJSONArray("items")
+                            assertEquals(2, items.length())
+                            val boundary = (0 until items.length()).map(items::getJSONObject)
+                                .single { it.getLong("id") == 1L }
+                            val title = "Review ${boundary.getString("title")}"
+                            JSONObject().put("tool", "create_event")
+                                .put("args", JSONObject().put("title", title)).toString()
+                        }
+                        3 -> """{"final":"preview-ready"}"""
+                        else -> error("Unexpected model round")
+                    }
+                }
+            }, OrganizeUndoVault(root.resolve("undo")),
+                pythonCreateEvent = PythonCreateEventTool(scripts[3], runner),
+                pythonEventReader = PythonEventReader(scripts[0], database, runner),
+                pythonItemReader = PythonItemReader(scripts[1], scripts[2], database, runner))
+            val before = graph.events.listWithSummary()
+            val preview = flow.propose("Create a follow-up event from the earliest effective item")
+            assertEquals(3, rounds)
+            assertEquals(listOf(scripts[2].absolutePath, scripts[3].absolutePath), called.takeLast(2))
+            assertTrue(preview.changes.single().description.contains(expectedTitle))
+            assertEquals(before, graph.events.listWithSummary())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(preview).status)
+            assertEquals(1, graph.events.listWithSummary().count { it.title == expectedTitle })
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(preview.id).status)
+            assertEquals(before, graph.events.listWithSummary())
         } finally {
             graph.close()
             root.deleteRecursively()
