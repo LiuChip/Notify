@@ -6,6 +6,11 @@ Image recognition and device acceptance are pending. Use synthetic images withou
 
 Commit `69c21ca` removes the former OCR script and app-specific preview code. The baseline APK check reported `assets/tools/image_ocr.py`; the rebuilt default debug APK passed `python3 tools/check_no_bundled_ocr.py app/build/outputs/apk/debug/app-debug.apk`. Verified APK SHA-256: `5106fd25d4f6600e8d1dfc32b90efacc14b985d7a46cb25b77189efbd70fc1d3`. The owner ran `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug`: 297 JVM tests, zero failures or skips, including four camera store/controller tests. This evidence does not establish physical camera/gallery behavior or a working vision provider. Commit `493cf12` adds checked-in fixtures for top-level APK member names, including former OCR bytecode in `__pycache__`; both the three fixture tests and the local default APK scan passed. This is not a recursive scan of optional runtime archives.
 
+## Image transport and gallery snapshot — isolated JVM checks
+
+- `ceb3fce`: test-only compilation failed on the missing `OpenAiImageRecognizer` and `ImageEndpoint`; the same source with the transport compiled and passed 12 tests in an isolated JDK 17 / Robolectric API 35 runner. The TLS loopback tests cover the outgoing payload, redirects, bounded responses, timeouts, and cancellation after response headers while the body is delayed. A separate interceptor-based first-read diagnostic timed out waiting for its test signal; it is not part of this passing suite. Gradle/Lint, the production UI path, and a live provider were not exercised in this check.
+- `d2ef462`: all seven gallery snapshot JVM tests failed with the placeholder and passed with the implementation. They cover bounded copying, one source open/close, and cleanup on errors or cancellation. The Android picker, provider behavior and UI file ownership were not exercised in this check.
+
 ## Remaining image-path checks
 
 - [ ] Camera and gallery on a physical Android device: successful selection, cancellation, rotation and return, malformed and oversized input, and private temporary-file cleanup. Record device and Android version.
