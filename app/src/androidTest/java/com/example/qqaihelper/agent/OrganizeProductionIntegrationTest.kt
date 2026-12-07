@@ -434,6 +434,45 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun configuredPythonReadsReachNextModelRoundBeforePreview() = runBlocking {
+        val graph = AppGraph(context)
+        try {
+            val listScript = File(vaultDir, "organize_list_items.py")
+            val effectiveScript = File(vaultDir, "organize_effective_items.py")
+            val database = context.getDatabasePath(ScheduleDbHelper.DATABASE_NAME)
+            val reader = PythonItemReader(listScript, effectiveScript, database, object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    assertEquals(effectiveScript.absolutePath, argv[1])
+                    return PythonResult.Completed(0,
+                        """{"ok":true,"items":[{"id":42,"title":"Pack for trip","event_id":null,"due":"2099-01-01T00:00:00.000Z","type":"TASK","done":false}]}""", "")
+                }
+            })
+            var calls = 0
+            val flow = OrganizeController(graph, object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
+                    when (++calls) {
+                        1 -> """{"tool":"query_effective_items","args":{}}"""
+                        2 -> {
+                            val observed = org.json.JSONObject(user).getJSONArray("observations")
+                                .getJSONObject(0).getJSONObject("result").getJSONArray("items")
+                            assertEquals("Pack for trip", observed.getJSONObject(0).getString("title"))
+                            """{"tool":"create_event","args":{"title":"Trip"}}"""
+                        }
+                        3 -> """{"final":"preview-ready"}"""
+                        else -> error("Unexpected model call")
+                    }
+            }, vault, pythonItemReader = reader)
+            val preview = flow.propose("Group travel preparations")
+            assertEquals(3, calls)
+            assertEquals(1, preview.changes.size)
+            assertTrue(graph.events.listWithSummary().isEmpty())
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(preview).status)
+            assertEquals("Trip", graph.events.listWithSummary().single().title)
+        } finally {
+            graph.close()
+        }
+    }
+
     private fun organizer(
         graph: AppGraph,
         runs: Int = 1,
