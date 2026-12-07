@@ -6,7 +6,7 @@
 
 - 以 `/Users/liuchip/.hermes/projects/messageaihelper/DESIGN.md` 为唯一产品规格；其中明确标注“已取代/推翻”的早期方案不执行。全文已核对，重点为 DESIGN.md:382-459（实时与 Agent 分流）、728-924（SQLite 与有效性）、1101-1199（Kotlin 查询/参数化视图）、1375-1382（连续 3 轮无工具、每轮 60 秒）、1543-1913（过滤与铁律）、1994-2071（第三方开关）、2169-2326（自扩展）、2500-2518（决策）、2526-2575（批次）。
 - DESIGN.md:2496 的早期“最大 10 轮”被 DESIGN.md:1378-1382 明确推翻；禁止重新引入 max_rounds=10。DESIGN.md:2303-2326 中生成工具的“沙箱测试”描述与人工闸门并列时，以 DESIGN.md:2273-2283、1994-2071 为准：不做自建沙箱，未审阅代码绝不执行。
-- 输入范围固定为本任务批 0–7 的文字、通知、docx/PDF/Excel、拍照 OCR 和音频；不额外实现网页、Todoist 或聊天机器人。
+- 输入范围固定为本任务批 0–7 的文字、通知、docx/PDF/Excel、相机／相册图片和音频；不额外实现网页、Todoist 或聊天机器人。图片不再内置 OCR，采用[已确认的图片录入设计](../specs/2026-12-08-image-input-design.md)。
 - 继续 XML Views + MDC，AGP 9.4.1、minSdk 26、原生 SQLite；禁止 Room、Root、无障碍/GUI 自动化。Kotlin coroutines 沿用当前代码已有的 `kotlinx.coroutines` 路径；新增 AndroidX 依赖只允许 recyclerview/lifecycle/work-runtime/core 测试所需组件，不引入 Compose。
 - `event 1—N item`；item 的 `schedule|task|memo` 共用一表；未归类用 `event_id=NULL`。
 - 所有 SQLite 时间列统一存规范化 ISO-8601 UTC 字符串，格式固定为 `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`（例如 `2027-01-15T06:08:00.000Z`），不使用 epoch milliseconds；固定宽度 UTC 格式可直接按字典序比较。`Clock.now():Long` 仍为计算提供 epoch milliseconds，仓库写库前转 ISO、读库后转 ISO，Long 只用于计算和仓库边界；DB 中绝不存 epoch。用户原始输入不丢。无日期一律在计算域取 `clock.now()+180 days` 后转 ISO 写入 `due`，`due_inferred=1`、`due_raw` 为原文（完全无时间线索时存原始全文）。明确日期 `due_inferred=0`。
@@ -110,7 +110,7 @@ WHERE deleted_at IS NULL AND merged_into IS NULL AND done=0
 
 内置 bootstrap 解压到 `filesDir/termux`；解释器为 `$PREFIX/bin/python`，`.py` 只作为解释器数据读取。生产 APK 不启动 Termux App、不调用 Root，也不模拟任何 UI。进程并发 1、后台线程优先级、用完退出、stdout/stderr 上限 64KiB、文档工具 90 秒超时。运行时依赖安装必须用户发起；禁止任意 shell 字符串，参数用 argv。
 
-Python 工具 stdout 只返回 `{"ok":true,"text":"...","images":[]}` 或 `{"ok":false,"error":"..."}`。内置 docx→Markdown 只提取段落、表格顺序与图片；用户先看到结果，再确认交给 Analyzer。PDF/Excel/OCR 在批 7 实现。
+Python 工具 stdout 只返回 `{"ok":true,"text":"...","images":[]}` 或 `{"ok":false,"error":"..."}`。内置 docx→Markdown 只提取段落、表格顺序与图片；用户先看到结果，再确认交给 Analyzer。PDF/Excel 和多模态图片录入在批 7 实现；可选 OCR 由用户工具提供，不是内置转换器。
 
 第三方工具默认禁止；开关开启必须展示 DESIGN 2032–2045 的风险文字。新导入或 Agent 生成工具均为 pending，不能执行；用户审阅源码后启用。失效保留脚本和样本，不自动删除。Agent 生成脚本必须先审阅后入库，不能“先试运行再确认”。
 
@@ -127,6 +127,6 @@ Python 工具 stdout 只返回 `{"ok":true,"text":"...","images":[]}` 或 `{"ok"
 3. 最终 Decision 只有 create/update/ignore；DESIGN 早期 link 和整理 attach 不进入单次 Decision。update 的“补字段”数据结构未在最终 JSON 完整定义，计划用 `title/dueText/type/content/dueRaw` 最小集，不擅自支持任意列更新。
 4. `item` 只有 due/next_occurrence，没有显式 end_at；冲突检测默认 60 分钟，长事件范围只能存 content/event.end_at。若需逐 item 自定义时长，应作为新规格变更，而不是执行时隐式加字段。
 5. Eta 源在当前工作区不可见，无法核对真实 AgentLoop API；计划已把“四边界”写成可测接口，取得源码后必须做映射审查。
-6. Termux 自定义 bootstrap、中文 OCR 引擎/模型、whisper.cpp Android 集成及供应商 STT endpoint 都需要锁版本和真机构建验证；DESIGN 未指定具体 commit/模型，计划要求执行时固定并记录，不在文档中编造 hash。
+6. Termux 自定义 bootstrap、whisper.cpp Android 集成及供应商 STT endpoint 都需要锁版本和真机构建验证；DESIGN 未指定具体 commit/模型，计划要求执行时固定并记录，不在文档中编造 hash。图片模型兼容性另按已确认的图片验收清单验证。
 7. DESIGN 同时说 Python 直改共享 DB 与 UI 预览隔离。计划采用 PROPOSE staging + APPLY 短事务，不让 Agent 在长循环中直接改正式表；这是对两项约束的组合实现。
 8. 系统日历在旧实现中是主要输出，但最终铁律要求自有有效集。计划将日历同步降级为可选输出；是否保留及账户选择 UI 尚需确认，不影响 SQLite 主流程验收。
