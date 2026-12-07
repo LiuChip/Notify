@@ -175,6 +175,41 @@ class OrganizeProductionIntegrationTest {
         }
     }
 
+    @Test fun itemQueriesUseFixedScriptsAndApplicationClock() = runBlocking {
+        val graph = AppGraph(context, object : com.example.qqaihelper.data.Clock {
+            override fun now() = 0L
+        })
+        try {
+            val visible = File(vaultDir, "organize_list_items.py")
+            val effective = File(vaultDir, "organize_effective_items.py")
+            val database = context.getDatabasePath(ScheduleDbHelper.DATABASE_NAME)
+            val calls = mutableListOf<List<String>>()
+            val reader = PythonItemReader(visible, effective, database, object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    calls.add(argv)
+                    assertEquals(5_000L, timeoutMs)
+                    return PythonResult.Completed(0,
+                        """{"ok":true,"items":[{"id":42,"title":"Pack","event_id":null,"due":"2099-01-01T00:00:00.000Z","type":"TASK","done":false}]}""", "")
+                }
+            })
+            val tools = com.example.qqaihelper.ui.OrganizeProposalTools(
+                graph, DefaultAgentPermission(), pythonItemReader = reader
+            )
+            val filters = org.json.JSONObject("""{"event_id":null,"done":false}""")
+            val listed = tools.dispatch("unused-for-reads", "list_items", filters)
+            val active = tools.dispatch("unused-for-reads", "query_effective_items", org.json.JSONObject())
+            assertEquals(listOf(
+                listOf("python3", visible.absolutePath, database.absolutePath, filters.toString()),
+                listOf("python3", effective.absolutePath, database.absolutePath, "1970-01-01T00:00:00.000Z")
+            ), calls)
+            assertEquals(42L, listed.getJSONArray("items").getJSONObject(0).getLong("id"))
+            assertEquals(listed.toString(), active.toString())
+            assertFalse(active.has("ok"))
+        } finally {
+            graph.close()
+        }
+    }
+
     @Test fun eventListingIncludesChildCountsWithoutChangingRows() = runBlocking {
         val graph = AppGraph(context)
         try {

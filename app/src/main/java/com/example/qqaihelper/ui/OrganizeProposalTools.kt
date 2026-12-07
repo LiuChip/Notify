@@ -8,6 +8,7 @@ import com.example.qqaihelper.agent.ChangeOperation
 import com.example.qqaihelper.agent.EventRef
 import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.PythonEventReader
+import com.example.qqaihelper.agent.PythonItemReader
 import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.ToolCatalog
 import com.example.qqaihelper.data.AppGraph
@@ -23,7 +24,8 @@ internal class OrganizeProposalTools(
     private val graph: AppGraph,
     private val permission: AgentPermission,
     private val pythonCreateEvent: PythonCreateEventTool? = null,
-    private val pythonEventReader: PythonEventReader? = null
+    private val pythonEventReader: PythonEventReader? = null,
+    private val pythonItemReader: PythonItemReader? = null
 ) {
     private enum class Tool(val wire: String, val arguments: String, val help: String) {
         EVENTS("list_events", "{}", "List events with IDs, titles, status, and child counts"),
@@ -69,7 +71,8 @@ internal class OrganizeProposalTools(
             }
             Tool.ITEMS -> {
                 args.requireKeys()
-                itemResults(graph.items.queryEffective(graph.clock.now()))
+                val now = graph.clock.now()
+                pythonItemReader?.queryEffective(now) ?: itemResults(graph.items.queryEffective(now))
             }
             Tool.LIST_ITEMS -> {
                 require(args.keys().asSequence().all { it in setOf("event_id", "type", "done") })
@@ -83,7 +86,7 @@ internal class OrganizeProposalTools(
                     }
                 } else null
                 val done = if (args.has("done")) args.get("done") as? Boolean ?: error("Expected boolean done") else null
-                itemResults(graph.items.listVisible(eventId, ungrouped, type, done))
+                pythonItemReader?.listVisible(args) ?: itemResults(graph.items.listVisible(eventId, ungrouped, type, done))
             }
             Tool.SIMILAR -> {
                 args.requireKeys("item_id")
