@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.qqaihelper.AiOptionsActivity
 import com.example.qqaihelper.localllm.LocalLlmManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -70,20 +71,28 @@ class OpenAiCompatibleClient(
         val client = baseClient.newBuilder()
             .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .build()
-        return withContext(Dispatchers.IO) {
-            try {
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        // Error bodies may echo credentials or user input.
-                        throw LlmException("LLM HTTP ${response.code}")
-                    }
-                    parseContent(response.body?.string().orEmpty())
+        return try {
+            withContext(Dispatchers.IO) {
+                suspendCancellableCoroutine { continuation ->
+                    val call = client.newCall(request)
+                    // Keep cancellation attached until the response body has been read and closed.
+                    continuation.invokeOnCancellation { call.cancel() }
+                    if (!continuation.isActive) return@suspendCancellableCoroutine
+                    continuation.resumeWith(runCatching {
+                        call.execute().use { response ->
+                            if (!response.isSuccessful) {
+                                // Error bodies may echo credentials or user input.
+                                throw LlmException("LLM HTTP ${response.code}")
+                            }
+                            parseContent(response.body?.string().orEmpty())
+                        }
+                    })
                 }
-            } catch (e: InterruptedIOException) {
-                throw LlmException("LLM 调用超时（${timeoutMs}ms）", e)
-            } catch (e: IOException) {
-                throw LlmException("LLM 传输失败：${e.message}", e)
             }
+        } catch (e: InterruptedIOException) {
+            throw LlmException("LLM 调用超时（${timeoutMs}ms）", e)
+        } catch (e: IOException) {
+            throw LlmException("LLM 传输失败：${e.message}", e)
         }
     }
 

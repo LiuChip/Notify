@@ -3,7 +3,15 @@ package com.example.qqaihelper.ai
 import android.content.Context
 import com.example.qqaihelper.AiOptionsActivity
 import com.example.qqaihelper.localllm.LocalLlmManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
@@ -21,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.IOException
 import java.net.ConnectException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -322,6 +331,41 @@ class OpenAiCompatibleClientTest {
             "callTimeout 应在服务端 1500ms 延迟前提前失败，实际耗时 ${elapsedMs}ms",
             elapsedMs < 1400
         )
+    }
+
+    @Test
+    fun cancellingCoroutineAbortsCallWhileReadingDelayedBody() {
+        server.enqueue(
+            MockResponse().setBody(cannedBody(contentJsonLiteral("late")))
+                .setBodyDelay(5, TimeUnit.SECONDS)
+        )
+        val responseHeadersReceived = CompletableDeferred<Unit>()
+        val callFailedWithCancellation = CompletableDeferred<Boolean>()
+        val client = OkHttpClient.Builder().eventListener(object : EventListener() {
+            override fun responseHeadersEnd(call: Call, response: Response) {
+                responseHeadersReceived.complete(Unit)
+            }
+
+            override fun callFailed(call: Call, ioe: IOException) {
+                callFailedWithCancellation.complete(call.isCanceled())
+            }
+        }).build()
+
+        runBlocking {
+            val request = launch {
+                OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, client)
+                    .complete(SYSTEM, USER, timeoutMs = 10_000)
+            }
+            withTimeout(5_000) { responseHeadersReceived.await() }
+
+            request.cancel()
+            val completedPromptly = withTimeoutOrNull(1_500) {
+                request.join()
+                true
+            }
+            assertEquals("Cancellation should release the caller before the delayed body arrives", true, completedPromptly)
+            assertTrue(withTimeout(1_500) { callFailedWithCancellation.await() })
+        }
     }
 
     @Test
