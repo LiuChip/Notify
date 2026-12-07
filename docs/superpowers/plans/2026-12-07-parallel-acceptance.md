@@ -21,7 +21,7 @@ The code is not feature-complete. Continue the following slices without waiting 
 | Team task | Implementation | Integration dependency |
 | --- | --- | --- |
 | 25 | Stop a cancelled notification from writing after it waits for the SQLite writer. Prove a later notification still runs. | Notification candidate must be rebuilt from the corrected commit. |
-| 26 | Connect camera and gallery OCR to editable preview and explicit submission. | End-to-end offline Chinese OCR still requires a packaged Android engine and model. |
+| 31–32 | Remove built-in OCR and implement an independent multimodal image transport. Task 26 is superseded. | Keep camera/gallery and editable preview; approved user tools depend on Batch 6. See [Task 44 plan](2026-12-08-image-input.md). |
 | 27 | Persist pending tool replacements and record approval atomically before any execution wiring. | Runtime integration and explicit authorization remain separate; pending tools must not execute. |
 
 Physical notification delivery and the full-device regression are verification gates, not prerequisites for these implementation slices. Keep shared Gradle and emulator use serialized.
@@ -53,7 +53,7 @@ All 16 assigned reviews returned. Their conclusions are findings to verify, not 
 | 5C — tools and DOCX | Complete catalog operations and real health checks, including distinguishing failed samples from a skipped check. | Real sample runs and SAF selection through preview, cancel and confirm on a device. |
 | 6A — unknown formats | Connect the pending-proposal flow and approval audit before enabling any execution. | With a benign fixture, confirm never executed while pending, approved conversion, and audited rejection. |
 | 6B — third-party revisions | Persist revision/predecessor relationships; verify risk toggle, explicit authorization and stale-state transitions. | Verify disabling prevents execution, approved replacement runs, and failed/rolled-back replacement preserves its predecessor. |
-| 7A — OCR | Wire camera and gallery routes, editable preview, and cleanup; produce a pinned engine/model payload. | Offline physical-device Chinese OCR, cancellation, rotation and malformed-file checks. |
+| 7A — image input | Wire camera/gallery and editable preview to consent-gated multimodal recognition; remove built-in OCR. Offer manually selected approved image tools when the generic runtime is ready. | [Image acceptance checklist](evidence/batch-7/image-input-acceptance.md): physical inputs, actual provider, no unconfirmed writes, tool permissions and APK inspection. |
 | 7B — audio | Add recording and denied-permission behavior; complete local transcription and preserve cloud consent. | Verify recording on device and approved local/cloud transcript flows; confirm cancel does not create an item. |
 | 7C — documents and model | Verify legacy XLS, long-PDF processing and same-process model reconfiguration. | Confirm each format through the picker; exercise both switch directions without restart, checking inferred date and raw date text. |
 | F — final release | Map the full acceptance checklist to evidence on one candidate SHA. | Verify release build and devices; update and push the final documentation only after all batches are accepted. |
