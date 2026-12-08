@@ -139,7 +139,8 @@ internal class OrganizeDialogFragment : DialogFragment() {
     companion object {
         const val TAG = "organizeCalendar"
         fun show(manager: androidx.fragment.app.FragmentManager) {
-            if (manager.findFragmentByTag(TAG) == null) OrganizeDialogFragment().show(manager, TAG)
+            if (manager.isStateSaved || manager.findFragmentByTag(TAG) != null) return
+            OrganizeDialogFragment().show(manager, TAG)
         }
     }
 }
