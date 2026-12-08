@@ -56,11 +56,12 @@ class HomeNavigationTest {
         launchHome().use { scenario ->
             scenario.onActivity { activity ->
                 val menu = bottomNavOf(activity).menu
-                assertEquals(4, menu.size())
+                assertEquals(5, menu.size())
                 assertEquals(R.id.schedule, menu.getItem(0).itemId)
                 assertEquals(R.id.input, menu.getItem(1).itemId)
-                assertEquals(R.id.tools, menu.getItem(2).itemId)
-                assertEquals(R.id.settings, menu.getItem(3).itemId)
+                assertEquals(R.id.drafts, menu.getItem(2).itemId)
+                assertEquals(R.id.tools, menu.getItem(3).itemId)
+                assertEquals(R.id.settings, menu.getItem(4).itemId)
             }
         }
     }
@@ -73,8 +74,9 @@ class HomeNavigationTest {
                 val menu = bottomNavOf(activity).menu
                 assertEquals("日程", menu.getItem(0).title.toString())
                 assertEquals("录入", menu.getItem(1).title.toString())
-                assertEquals("工具", menu.getItem(2).title.toString())
-                assertEquals("设置", menu.getItem(3).title.toString())
+                assertEquals("草稿箱", menu.getItem(2).title.toString())
+                assertEquals("工具", menu.getItem(3).title.toString())
+                assertEquals("设置", menu.getItem(4).title.toString())
             }
         }
     }
@@ -87,8 +89,9 @@ class HomeNavigationTest {
                 val menu = bottomNavOf(activity).menu
                 assertEquals("Schedule", menu.getItem(0).title.toString())
                 assertEquals("Input", menu.getItem(1).title.toString())
-                assertEquals("Tools", menu.getItem(2).title.toString())
-                assertEquals("Settings", menu.getItem(3).title.toString())
+                assertEquals("Drafts", menu.getItem(2).title.toString())
+                assertEquals("Tools", menu.getItem(3).title.toString())
+                assertEquals("Settings", menu.getItem(4).title.toString())
             }
         }
     }
@@ -119,6 +122,7 @@ class HomeNavigationTest {
 
                 val expected: List<Pair<Int, Class<out Fragment>>> = listOf(
                     R.id.input to InputFragment::class.java,
+                    R.id.drafts to DraftInboxFragment::class.java,
                     R.id.tools to ToolsFragment::class.java,
                     R.id.settings to SettingsFragment::class.java,
                     R.id.schedule to ScheduleFragment::class.java

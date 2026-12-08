@@ -12,6 +12,11 @@
         android:title="@string/tab_input" />
 
     <item
+        android:id="@+id/drafts"
+        android:icon="@android:drawable/ic_menu_view"
+        android:title="@string/tab_drafts" />
+
+    <item
         android:id="@+id/tools"
         android:icon="@android:drawable/ic_menu_compass"
         android:title="@string/tab_tools" />

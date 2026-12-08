@@ -25,6 +25,13 @@
     <!-- ================ 四栏导航（任务 8） ================ -->
     <string name="tab_schedule">日程</string>
     <string name="tab_input">录入</string>
+    <string name="tab_drafts">草稿箱</string>
+    <string name="draft_inbox_empty">暂无待确认草稿</string>
+    <string name="draft_accept">确认</string>
+    <string name="draft_dismiss">忽略</string>
+    <string name="draft_inspect_title">草稿内容</string>
+    <string name="draft_content_preview">原文：%1$s\n建议：%2$s</string>
+    <string name="draft_inspect_content">原文：%1$s\n建议内容：%2$s\n原因：%3$s\n\n确认只会标记为已审阅，不会自动写入日程。</string>
     <string name="tab_tools">工具</string>
     <string name="tab_settings">设置</string>
     <string name="schedule_placeholder">日程页（占位）—— 批 1 任务 13 接入分组日程</string>

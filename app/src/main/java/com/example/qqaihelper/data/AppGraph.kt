@@ -78,7 +78,7 @@ class AppGraph(
     val captureRules: CaptureRuleRepository by lazy { CaptureRuleRepository(appContext, helper) }
     internal val ruleStats = RuleStatsRepository(helper)
     internal val profiles: ProfileRepository = ProfileRepository(helper)
-    private val drafts: DraftRepository = DraftRepository(helper)
+    val drafts: DraftRepository = DraftRepository(helper)
     internal val changeTransactions = ChangeTransactionStore(helper)
     internal val organizer by lazy {
         createOrganizer(DeferredLlmClient { OpenAiCompatibleClient.from(appContext) })

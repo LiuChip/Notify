@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <TextView android:id="@+id/draftSummary" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="?attr/textAppearanceTitleMedium" />
+    <TextView android:id="@+id/draftReason" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="4dp" android:textAppearance="?attr/textAppearanceBodyMedium" />
+    <TextView android:id="@+id/draftPreview" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="6dp" android:textAppearance="?attr/textAppearanceBodySmall" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="end" android:orientation="horizontal">
+        <com.google.android.material.button.MaterialButton android:id="@+id/draftDismiss" style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/draft_dismiss" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/draftAccept" style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/draft_accept" />
+    </LinearLayout>
+</LinearLayout>

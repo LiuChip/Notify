@@ -10,6 +10,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.reminder.ReminderNotifier
 import com.example.qqaihelper.ui.InputFragment
+import com.example.qqaihelper.ui.DraftInboxFragment
 import com.example.qqaihelper.ui.ScheduleFragment
 import com.example.qqaihelper.ui.SettingsFragment
 import com.example.qqaihelper.ui.ToolsFragment
@@ -105,6 +106,7 @@ class HomeActivity : BaseActivity() {
     private fun fragmentFor(itemId: Int): Fragment = when (itemId) {
         R.id.schedule -> ScheduleFragment()
         R.id.input -> InputFragment()
+        R.id.drafts -> DraftInboxFragment()
         R.id.tools -> ToolsFragment()
         R.id.settings -> SettingsFragment()
         else -> ScheduleFragment()
