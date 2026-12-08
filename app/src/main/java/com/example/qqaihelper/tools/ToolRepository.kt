@@ -150,7 +150,7 @@ class ToolRepository(
             check(db.rawQuery("SELECT 1 FROM tool WHERE predecessor_id=? AND approved_at IS NOT NULL AND approved_by IS NOT NULL LIMIT 1", arrayOf(predecessorId.toString())).use { !it.moveToFirst() }) {
                 "Predecessor already has an approved replacement"
             }
-            check(db.rawQuery("SELECT 1 FROM tool WHERE name=? AND status=? LIMIT 1", arrayOf(predecessor.name, STATUS_NORMAL)).use { !it.moveToFirst() }) {
+            check(!hasActiveVersion(db, predecessor.name)) {
                 "Another version is already active"
             }
             val id = insertTool(db, predecessor.name, normalized, description, source, predecessorId)
@@ -191,12 +191,13 @@ class ToolRepository(
         ).use { it.moveToFirst() }
         if (hasApprovedReplacement) return "Predecessor already has an approved replacement"
 
-        val hasActiveVersion = db.rawQuery(
-            "SELECT 1 FROM tool WHERE name=? AND status=? LIMIT 1",
-            arrayOf(candidate.name, STATUS_NORMAL),
-        ).use { it.moveToFirst() }
-        return if (hasActiveVersion) "Another version is already active" else null
+        return if (hasActiveVersion(db, candidate.name)) "Another version is already active" else null
     }
+
+    private fun hasActiveVersion(db: SQLiteDatabase, name: String): Boolean = db.rawQuery(
+        "SELECT 1 FROM tool WHERE name=? AND status=? LIMIT 1",
+        arrayOf(name, STATUS_NORMAL),
+    ).use { it.moveToFirst() }
 
     private fun readReviewSource(candidate: Tool): String {
         val directory = toolsDirectory.canonicalFile
@@ -297,11 +298,12 @@ class ToolRepository(
         arrayOf(id.toString()),
     ).use { !it.moveToFirst() }
 
-    /** Whether a stale tool can be reactivated under the persisted replacement lineage. */
+    /** Whether the catalog can reactivate a stale tool. */
     fun canEnable(id: Long): Boolean {
         val tool = get(id) ?: return false
         return tool.status == STATUS_STALE && tool.predecessorId == null &&
-            hasNoApproval(id) && hasNoApprovedDescendant(id)
+            hasNoApproval(id) && hasNoApprovedDescendant(id) &&
+            !hasActiveVersion(helper.readableDatabase, tool.name)
     }
 
     private fun hasNoApprovedDescendant(id: Long): Boolean = helper.readableDatabase.rawQuery(
@@ -334,6 +336,9 @@ class ToolRepository(
             }
             check(status != STATUS_NORMAL || tool.status == STATUS_NORMAL || hasNoApproval(id)) {
                 "Stale approved replacements cannot be reactivated"
+            }
+            check(status != STATUS_NORMAL || tool.status != STATUS_STALE || !hasActiveVersion(db, tool.name)) {
+                "Another version is already active"
             }
             check(db.update(
                 "tool",

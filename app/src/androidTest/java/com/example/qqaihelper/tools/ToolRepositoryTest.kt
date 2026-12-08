@@ -248,6 +248,25 @@ class ToolRepositoryTest {
     }
 
     @Test
+    fun canEnableRejectsAnActiveIndependentToolWithTheSameName() {
+        val oldRoot = tools.create("parser", listOf("txt"), "Original", "v1", false)
+        tools.setStatus(oldRoot.id, "normal")
+        tools.setStatus(oldRoot.id, "stale")
+        val activeRoot = tools.create("parser", listOf("txt"), "Independent", "v2", false)
+        tools.setStatus(activeRoot.id, "normal")
+
+        assertFalse(tools.canEnable(oldRoot.id))
+        assertThrows(IllegalStateException::class.java) { tools.setStatus(oldRoot.id, "normal") }
+        assertEquals("stale", tools.get(oldRoot.id)?.status)
+        assertEquals("normal", tools.get(activeRoot.id)?.status)
+
+        tools.setStatus(activeRoot.id, "stale")
+        assertTrue(tools.canEnable(oldRoot.id))
+        tools.setStatus(oldRoot.id, "normal")
+        assertEquals("normal", tools.get(oldRoot.id)?.status)
+    }
+
+    @Test
     fun invalidStatusTransitionIsRejectedAndDoesNotChangeState() {
         val pending = tools.create("parser", listOf("txt"), "Read text", "pass", false)
 
