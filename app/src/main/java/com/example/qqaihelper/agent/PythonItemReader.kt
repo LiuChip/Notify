@@ -5,6 +5,11 @@ import com.example.qqaihelper.data.ScheduleTime
 import java.io.File
 import org.json.JSONObject
 
+private fun validOrganizerTimestamp(value: Any?): Boolean =
+    value is String && runCatching {
+        ScheduleTime.iso(ScheduleTime.epoch(value)) == value
+    }.getOrDefault(false)
+
 internal class PythonItemReader(
     private val visibleScript: File,
     private val effectiveScript: File,
@@ -28,10 +33,16 @@ internal class PythonItemReader(
                 val eventId = row.opt("event_id")
                 val type = row.opt("type")
                 val due = row.opt("due") as? String ?: return@all false
-                row.length() == 6 && id > 0 && ids.add(id) && row.opt("title") is String &&
+                val isEffectiveQuery = script == effectiveScript
+                val nextOccurrence = row.opt("next_occurrence")
+                val recurrenceRule = row.opt("rrule")
+                row.length() == (if (isEffectiveQuery) 8 else 6) && id > 0 && ids.add(id) && row.opt("title") is String &&
                     (eventId === JSONObject.NULL || (organizerInteger(eventId) ?: 0) > 0) &&
                     ItemType.entries.any { it.name == type } && row.opt("done") is Boolean &&
-                    runCatching { ScheduleTime.iso(ScheduleTime.epoch(due)) == due }.getOrDefault(false)
+                    (!isEffectiveQuery ||
+                        (nextOccurrence === JSONObject.NULL || validOrganizerTimestamp(nextOccurrence))) &&
+                    (!isEffectiveQuery || recurrenceRule === JSONObject.NULL || recurrenceRule is String) &&
+                    validOrganizerTimestamp(due)
             }
         }
 }
