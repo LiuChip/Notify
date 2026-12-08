@@ -11,7 +11,7 @@ import sys
 
 # Keep the validity predicate and ordering aligned with ItemRepository.EffectiveSql.
 EFFECTIVE_QUERY = """
-SELECT id, title, event_id, due, upper(type) AS type, done
+SELECT id, title, event_id, due, next_occurrence, rrule, upper(type) AS type, done
 FROM v_joined_item
 WHERE deleted_at IS NULL AND merged_into IS NULL AND done = 0
   AND COALESCE(next_occurrence, due) >= ?

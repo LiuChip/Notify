@@ -24,12 +24,14 @@ class OrganizeEffectiveItemsTest(unittest.TestCase):
                 CREATE TABLE event(id INTEGER PRIMARY KEY, status TEXT);
                 INSERT INTO event VALUES (1, 'active'), (2, 'archived');
                 CREATE TABLE item(id INTEGER PRIMARY KEY, title TEXT, event_id INTEGER,
-                    due TEXT, next_occurrence TEXT, type TEXT, done INTEGER,
+                    due TEXT, next_occurrence TEXT, type TEXT, done INTEGER, rrule TEXT,
                     deleted_at TEXT, merged_into INTEGER);
                 CREATE VIEW v_joined_item AS SELECT i.*, e.status AS event_status
                     FROM item i LEFT JOIN event e ON i.event_id = e.id;
             """)
-            connection.executemany("INSERT INTO item VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            connection.executemany("""INSERT INTO item
+                (id, title, event_id, due, next_occurrence, type, done, deleted_at, merged_into)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", [
                 (1, "Future", 1, LATER, None, "task", 0, None, None),
                 (2, "Repeating", 1, EARLIER, NOW, "schedule", 0, None, None),
                 (3, "At cutoff", None, NOW, None, "memo", 0, None, None),
@@ -42,6 +44,7 @@ class OrganizeEffectiveItemsTest(unittest.TestCase):
                 *((i, f"Memo {i}", None, LATER, None, "memo", 0, None, None)
                   for i in range(10, 90)),
             ])
+            connection.execute("UPDATE item SET rrule = 'FREQ=DAILY' WHERE id = 2")
             connection.commit()
 
     def run_tool(self, now):
@@ -56,7 +59,8 @@ class OrganizeEffectiveItemsTest(unittest.TestCase):
         items = reply["items"]
         self.assertEqual([row["id"] for row in items], [2, 3, 1, *range(10, 90)])
         self.assertEqual(items[0], {"id": 2, "title": "Repeating", "event_id": 1,
-                                    "due": EARLIER, "type": "SCHEDULE", "done": False})
+                                    "due": EARLIER, "next_occurrence": NOW,
+                                    "rrule": "FREQ=DAILY", "type": "SCHEDULE", "done": False})
 
     def test_rejects_invalid_or_noncanonical_cutoffs(self):
         for now in ("", "2026-12-07", "2026-12-07T00:00:00Z", "2026-02-30T00:00:00.000Z"):
