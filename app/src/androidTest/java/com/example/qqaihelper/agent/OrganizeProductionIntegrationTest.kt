@@ -5,6 +5,20 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.qqaihelper.ai.LlmClient
+import com.example.qqaihelper.ai.OpenAiCompatibleClient
+import java.net.InetAddress
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.ScheduleDbHelper
 import com.example.qqaihelper.tools.BuiltInOrganizerScripts
@@ -65,6 +79,60 @@ class OrganizeProductionIntegrationTest {
             val second = flow.propose("Create another review event")
             assertTrue(first.id != second.id)
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(second))
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test fun cancellingDelayedModelResponseRollsBackStagingAndAllowsRerun() = runBlocking {
+        org.junit.Assume.assumeTrue(
+            "Packaged Python runtime required",
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true"
+        )
+        val graph = AppGraph(context)
+        try {
+            MockWebServer().use { server ->
+                server.start(InetAddress.getByName("127.0.0.1"), 0)
+                fun modelReply(content: String) = MockResponse().setBody(
+                    JSONObject().put("choices", org.json.JSONArray().put(
+                        JSONObject().put("message", JSONObject().put("content", content))
+                    )).toString()
+                )
+                val create = """{"tool":"create_event","args":{"title":"Quarterly review"}}"""
+                val preview = """{"final":"preview-ready"}"""
+                server.enqueue(modelReply(create))
+                server.enqueue(modelReply(preview).addHeader("X-Delayed-Reply", "yes").setBodyDelay(5, TimeUnit.SECONDS))
+                server.enqueue(modelReply(create))
+                server.enqueue(modelReply(preview))
+                val delayedCall = CompletableDeferred<Call>()
+                val client = OkHttpClient.Builder().eventListener(object : EventListener() {
+                    override fun responseHeadersEnd(call: Call, response: Response) {
+                        if (response.header("X-Delayed-Reply") == "yes") delayedCall.complete(call)
+                    }
+                }).build()
+                val flow = graph.createOrganizer(
+                    OpenAiCompatibleClient(server.url("/v1/chat/completions").toString(), "fixture-key", "fixture-model", client), vault
+                )
+                val proposal = launch { flow.propose("Stage then cancel") }
+                try {
+                    val call = withTimeout(15_000) { delayedCall.await() }
+                    val id = graph.helper.readableDatabase.rawQuery(
+                        "SELECT id FROM change_transaction WHERE status='proposed' AND kind='organizer'", null
+                    ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) }
+                    graph.helper.readableDatabase.rawQuery(
+                        "SELECT COUNT(*) FROM change_operation WHERE transaction_id=?", arrayOf(id)
+                    ).use { cursor -> assertTrue(cursor.moveToFirst()); assertEquals(1, cursor.getInt(0)) }
+                    withTimeout(4_000) { proposal.cancelAndJoin() }
+                    assertTrue(call.isCanceled())
+                    assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, graph.changeTransactions.status(id))
+                    assertTrue(graph.events.listWithSummary().isEmpty())
+                } finally {
+                    proposal.cancelAndJoin()
+                }
+                val next = flow.propose("Try again")
+                assertEquals(1, next.changes.size)
+                assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(next))
+            }
         } finally {
             graph.close()
         }

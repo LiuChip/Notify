@@ -160,6 +160,7 @@ dependencies {
     testImplementation("androidx.test:core-ktx:1.6.1")
     // 任务 9：OpenAiCompatibleClient 的 JVM 传输测试（无真网），版本与 OkHttp 4.12.0 对齐。
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation("androidx.work:work-testing:2.10.1")
