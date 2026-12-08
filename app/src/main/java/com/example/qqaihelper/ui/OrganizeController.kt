@@ -94,8 +94,8 @@ internal class OrganizeController(
                     rollbackProposal(transactionId)
                 } finally { tools.finish(transactionId) }
             }
-        }, tools::dispatch, readInitialContext = { id ->
-            tools.dispatch(id, "query_effective_items", JSONObject())
+        }, tools::dispatch, preflightContext = {
+            tools.readEffectiveItems()
         })
     }
 
@@ -119,8 +119,7 @@ internal class OrganizeController(
                 operationLock.withLock {
                     graph.ensureColdStart()
                     check(runState.state.value.status != com.example.qqaihelper.agent.RunStatus.PREVIEW)
-                    onRead(graph.items.queryEffective(graph.clock.now()).size)
-                    val proposal = loop.propose(request) { onRound(it.round) }
+                    val proposal = loop.propose(request, onProgress = { onRound(it.round) }, onRead = onRead)
                     id = proposal
                     tools.finish(proposal)
                     val generation = runState.state.value.runId

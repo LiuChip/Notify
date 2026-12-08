@@ -37,29 +37,47 @@ class AgentLoop(
     private val runState: RunStateStore,
     private val proposals: ProposalLifecycle,
     private val dispatcher: ProposalToolDispatcher,
-    private val readInitialContext: (suspend (String) -> JSONObject)? = null
+    private val preflightContext: (suspend () -> JSONObject)? = null,
+    private val maxRequestBytes: Int = MAX_REQUEST_BYTES
 ) {
-    suspend fun propose(input: String, onProgress: (RunProgress) -> Unit = {}): String =
-        proposalMutex.withLock { runProposal(input, onProgress) }
+    suspend fun propose(
+        input: String,
+        onProgress: (RunProgress) -> Unit = {},
+        onRead: (Int) -> Unit = {},
+    ): String = proposalMutex.withLock { runProposal(input, onProgress, onRead) }
 
-    private suspend fun runProposal(input: String, onProgress: (RunProgress) -> Unit): String {
+    private suspend fun runProposal(
+        input: String,
+        onProgress: (RunProgress) -> Unit,
+        onRead: (Int) -> Unit,
+    ): String {
         currentCoroutineContext().ensureActive()
         val runId = runState.start()
         var transactionId: String? = null
         var failureStatus = "Calendar proposal failed"
         var discardAsCancellation = false
         try {
-            val tid = proposals.begin()
-            transactionId = tid
-            // The app already created the sole staging transaction for this run.
             val tools = catalog.modelToolsForPrompt().filterNot { it.name in LIFECYCLE_TOOLS }
             val allowed = tools.mapTo(mutableSetOf()) { it.name }
             val system = systemPrompt(tools)
-            val observations = JSONArray()
-            val effectiveItems = readInitialContext?.let { read ->
-                withTimeoutOrNull(ROUND_TIMEOUT_MS) { read(tid).getJSONArray("items") }
+            val preflightItems = preflightContext?.let { read ->
+                withTimeoutOrNull(ROUND_TIMEOUT_MS) { read().getJSONArray("items") }
                     ?: throw AgentLoopFailure("Calendar context read timed out")
             }
+            preflightItems?.let { onRead(it.length()) }
+            val initialRequest = JSONObject().put("request", input).put("observations", JSONArray())
+            preflightItems?.let { initialRequest.put("effective_items", it) }
+            val initialBytes = requestBytes(system, initialRequest.toString())
+            if (initialBytes > maxRequestBytes) {
+                failureStatus = "Calendar context too large: ${preflightItems?.length() ?: 0} rows, $initialBytes bytes"
+                throw AgentLoopFailure(failureStatus)
+            }
+
+            val tid = proposals.begin()
+            transactionId = tid
+            // The app already created the sole staging transaction for this run.
+            val observations = JSONArray()
+            val effectiveItems = preflightItems
             var round = 0
             var idleRounds = 0
             while (true) {
@@ -71,7 +89,9 @@ class AgentLoop(
                     onProgress(RunProgress(runId, RunStatus.PROPOSING, round, progress))
                     val request = JSONObject().put("request", input).put("observations", observations)
                     effectiveItems?.let { request.put("effective_items", it) }
-                    val reply = parse(model.complete(system, request.toString(), ROUND_TIMEOUT_MS))
+                    val serializedRequest = request.toString()
+                    enforceRequestBudget(system, serializedRequest, effectiveItems?.length() ?: 0)
+                    val reply = parse(model.complete(system, serializedRequest, ROUND_TIMEOUT_MS))
                     currentCoroutineContext().ensureActive()
                     if (reply is Reply.Tool) {
                         if (reply.name !in allowed) throw AgentPermissionDenied(reply.name, RunPhase.PROPOSE)
@@ -100,6 +120,9 @@ class AgentLoop(
                 }
             }
         } catch (failure: Throwable) {
+            if (failure is AgentLoopFailure && failure.message?.startsWith("Calendar context too large:") == true) {
+                failureStatus = failure.message!!
+            }
             var cleanupFailed = false
             try {
                 transactionId?.let { tid -> withContext(NonCancellable) { proposals.discard(tid) } }
@@ -129,6 +152,17 @@ class AgentLoop(
             App tools: $metadata
         """.trimIndent()
     }
+
+    private fun enforceRequestBudget(system: String, request: String, rowCount: Int): Int {
+        val bytes = requestBytes(system, request)
+        if (bytes > maxRequestBytes) {
+            throw AgentLoopFailure("Calendar context too large: $rowCount rows, $bytes bytes")
+        }
+        return bytes
+    }
+
+    private fun requestBytes(system: String, request: String): Int =
+        system.toByteArray(Charsets.UTF_8).size + request.toByteArray(Charsets.UTF_8).size
 
     private fun parse(response: String): Reply {
         val body = response.trim()
@@ -189,6 +223,8 @@ class AgentLoop(
 
     private companion object {
         const val ROUND_TIMEOUT_MS = 60_000L
+        /** Hard ceiling for serialized system + user prompt UTF-8 bytes. */
+        const val MAX_REQUEST_BYTES = 1_048_576
         // All loop instances serialize access to staging through cancellation cleanup.
         private val proposalMutex = Mutex()
 

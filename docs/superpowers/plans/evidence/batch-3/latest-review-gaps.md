@@ -2,15 +2,15 @@
 
 Scope: follow-up to the partial organizer review in `acceptance-review.md`. This is an implementation and test checklist; it does not claim batch acceptance.
 
-## Priority 0 — Bound read output and model context
+## Model context and runtime read limits
 
-- `TermuxPythonRunner` allows selected read scripts an aggregate stdout+stderr ceiling of 1 MiB. `BoundedProcess` fails closed at the ceiling; it does not page or truncate. `PythonEventReader` turns overflow into `AgentLoopFailure`.
-- This is not equivalent to provider context support: all effective rows are loaded and serialized into each model request. A response below 1 MiB may still exceed heap, JSON, HTTP-body, or model-context budgets.
-- Add boundary tests at limit and limit+1 for the actual Python runner/adapter, ensuring no partial parse or staged mutation. Add a large mixed-row fixture measuring serialized prompt bytes and provider maximum-context rejection; require no provider call/write or a documented chunk strategy. Do not claim arbitrary-size support.
+- `TermuxPythonRunner` bounds aggregate stdout and stderr for selected read scripts at 1 MiB. `BoundedProcess` fails the read on overflow, and the organizer adapter surfaces a read failure. Boundary verification with the release payload is open.
+- `AgentLoop` measures UTF-8 bytes of the system instructions and the serialized user prompt, including every effective row and accumulated tool observations. The default limit is 1 MiB. The initial check runs before transaction staging. A later round exceeding the limit aborts and discards staging before the next model call. JVM tests exercise the exact limit, an overrun caused by a row with Unicode and escaped characters, and an overrun caused by accumulated tool observations.
+- The byte limit applies to prompt content. HTTP JSON encoding adds overhead, and the provider enforces its own token limit. Provider rejection and release-runtime boundaries still need verification.
 
-## Priority 1 — Complete recurrence projection
+## Recurrence projection
 
-`organize_effective_items.py` filters by `COALESCE(next_occurrence,due)` but currently projects only `id,title,event_id,due,type,done`. Kotlin `PythonItemReader` validates the same limited projection. A recurring item with past original `due` and future `next_occurrence` can be selected correctly, yet the Agent cannot see the next occurrence or recurrence rule. Add strict Python and Kotlin contract tests for one-off and recurring rows; carry `due`, `next_occurrence`, and `rrule` through the typed reader/model context. Ensure existing UI semantics that preserve original `due` are not replaced.
+Both organizer read paths include the original `due`, `next_occurrence`, and `rrule` for effective items. The Kotlin-path emulator test covers an overdue original date and future recurrence. The Python adapter integration tests cover the recurrence fields reaching the model, including explicit nulls for one-off items. The API 35 run passed 71 organizer and tool repository cases. Two tests requiring an APK-packaged Termux payload were excluded from that run.
 
 ## Priority 1 — Process death reconciliation
 

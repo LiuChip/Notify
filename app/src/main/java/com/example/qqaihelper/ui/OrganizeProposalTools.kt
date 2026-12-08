@@ -67,6 +67,12 @@ internal class OrganizeProposalTools(
         return store.adoptStage(request, operation)
     }
 
+    suspend fun readEffectiveItems(): JSONObject {
+        val now = graph.clock.now()
+        return pythonItemReader?.queryEffective(now)
+            ?: itemResults(graph.items.queryEffective(now), includeRecurrence = true)
+    }
+
     suspend fun dispatch(id: String, name: String, args: JSONObject): JSONObject {
         permission.require(name, RunPhase.PROPOSE)
         return when (Tool.entries.single { it.wire == name }) {
@@ -80,8 +86,7 @@ internal class OrganizeProposalTools(
             }
             Tool.ITEMS -> {
                 args.requireKeys()
-                val now = graph.clock.now()
-                pythonItemReader?.queryEffective(now) ?: itemResults(graph.items.queryEffective(now))
+                readEffectiveItems()
             }
             Tool.LIST_ITEMS -> {
                 require(args.keys().asSequence().all { it in setOf("event_id", "type", "done") })
@@ -237,10 +242,16 @@ internal class OrganizeProposalTools(
         return if (shared == 0) 0.0 else shared.toDouble() / (left.size + right.size - shared)
     }
 
-    private fun itemResults(items: List<Item>): JSONObject = JSONObject().put("items", JSONArray(items.map {
-        JSONObject().put("id", it.id).put("title", it.title).put("event_id", it.eventId ?: JSONObject.NULL)
-            .put("due", it.due).put("type", it.type.name).put("done", it.done)
-    }))
+    private fun itemResults(items: List<Item>, includeRecurrence: Boolean = false): JSONObject =
+        JSONObject().put("items", JSONArray(items.map { item ->
+            JSONObject().put("id", item.id).put("title", item.title).put("event_id", item.eventId ?: JSONObject.NULL)
+                .put("due", item.due).put("type", item.type.name).put("done", item.done).apply {
+                    if (includeRecurrence) {
+                        put("next_occurrence", item.nextOccurrence ?: JSONObject.NULL)
+                        put("rrule", item.rrule ?: JSONObject.NULL)
+                    }
+                }
+        }))
 
     private fun JSONObject.distinctIds(minimum: Int): List<Long> {
         val values = getJSONArray("ids")

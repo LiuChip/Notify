@@ -525,8 +525,15 @@ class OrganizeProductionIntegrationTest {
                 override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
                     calls.add(argv)
                     assertEquals(5_000L, timeoutMs)
-                    return PythonResult.Completed(0,
-                        """{"ok":true,"items":[{"id":42,"title":"Pack","event_id":null,"due":"2099-01-01T00:00:00.000Z","type":"TASK","done":false}]}""", "")
+                    val row = org.json.JSONObject(
+                        """{"id":42,"title":"Pack","event_id":null,"due":"2099-01-01T00:00:00.000Z","type":"TASK","done":false}"""
+                    )
+                    if (argv[1] == effective.absolutePath) {
+                        row.put("next_occurrence", org.json.JSONObject.NULL)
+                        row.put("rrule", org.json.JSONObject.NULL)
+                    }
+                    return PythonResult.Completed(0, org.json.JSONObject().put("ok", true)
+                        .put("items", org.json.JSONArray().put(row)).toString(), "")
                 }
             })
             val tools = com.example.qqaihelper.ui.OrganizeProposalTools(
@@ -540,6 +547,11 @@ class OrganizeProductionIntegrationTest {
                 listOf("python3", effective.absolutePath, database.absolutePath, "1970-01-01T00:00:00.000Z")
             ), calls)
             assertEquals(42L, listed.getJSONArray("items").getJSONObject(0).getLong("id"))
+            val activeRow = active.getJSONArray("items").getJSONObject(0)
+            assertTrue(activeRow.has("next_occurrence") && activeRow.isNull("next_occurrence"))
+            assertTrue(activeRow.has("rrule") && activeRow.isNull("rrule"))
+            activeRow.remove("next_occurrence")
+            activeRow.remove("rrule")
             assertEquals(listed.toString(), active.toString())
             assertFalse(active.has("ok"))
         } finally {
@@ -562,6 +574,29 @@ class OrganizeProductionIntegrationTest {
             assertEquals(0, result.getInt("task_done"))
             assertEquals(0, result.getInt("schedule_count"))
             assertEquals(1, graph.events.listWithSummary().single().itemCount)
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test fun kotlinEffectiveItemsExposeOriginalDueAndRecurrence() = runBlocking {
+        val graph = AppGraph(context, object : com.example.qqaihelper.data.Clock {
+            override fun now() = java.time.Instant.parse("2026-12-09T00:00:00Z").toEpochMilli()
+        })
+        try {
+            val db = graph.helper.writableDatabase
+            val due = "2026-12-07T08:00:00.000Z"
+            val next = "2026-12-14T08:00:00.000Z"
+            db.execSQL(
+                "INSERT INTO item(title,type,due,next_occurrence,rrule,created_at) VALUES('Weekly','schedule',?,?,?,?)",
+                arrayOf(due, next, "FREQ=WEEKLY", due),
+            )
+            val tools = com.example.qqaihelper.ui.OrganizeProposalTools(graph, DefaultAgentPermission())
+            val row = tools.readEffectiveItems().getJSONArray("items").getJSONObject(0)
+            assertEquals("Weekly", row.getString("title"))
+            assertEquals(due, row.getString("due"))
+            assertEquals(next, row.optString("next_occurrence"))
+            assertEquals("FREQ=WEEKLY", row.optString("rrule"))
         } finally {
             graph.close()
         }
@@ -816,7 +851,7 @@ class OrganizeProductionIntegrationTest {
                 override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
                     assertEquals(effectiveScript.absolutePath, argv[1])
                     return PythonResult.Completed(0,
-                        """{"ok":true,"items":[{"id":42,"title":"Pack for trip","event_id":null,"due":"2099-01-01T00:00:00.000Z","type":"TASK","done":false}]}""", "")
+                        """{"ok":true,"items":[{"id":42,"title":"Pack for trip","event_id":null,"due":"2099-01-01T00:00:00.000Z","type":"TASK","done":false,"next_occurrence":"2099-01-08T00:00:00.000Z","rrule":"FREQ=WEEKLY"}]}""", "")
                 }
             })
             var calls = 0
@@ -831,7 +866,10 @@ class OrganizeProductionIntegrationTest {
                         2 -> {
                             val observed = org.json.JSONObject(user).getJSONArray("observations")
                                 .getJSONObject(0).getJSONObject("result").getJSONArray("items")
-                            assertEquals("Pack for trip", observed.getJSONObject(0).getString("title"))
+                            val row = observed.getJSONObject(0)
+                            assertEquals("Pack for trip", row.getString("title"))
+                            assertEquals("2099-01-08T00:00:00.000Z", row.getString("next_occurrence"))
+                            assertEquals("FREQ=WEEKLY", row.getString("rrule"))
                             """{"tool":"create_event","args":{"title":"Trip"}}"""
                         }
                         3 -> """{"final":"preview-ready"}"""
