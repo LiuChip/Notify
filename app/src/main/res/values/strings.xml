@@ -5,6 +5,13 @@
     <string name="docx_preview_text">文档文字</string>
     <string name="docx_preview_image">文档图片 %1$d</string>
     <string name="docx_preview_confirm">确认并分析</string>
+    <string name="pdf_preview_title">PDF 预览</string>
+    <string name="pdf_preview_notice">可逐页查看和编辑。确认后关闭预览，编辑不会保存，也不会进行分析。</string>
+    <string name="pdf_preview_position">第 %1$d / %2$d 页 · 第 %3$d / %4$d 段</string>
+    <string name="pdf_preview_page_text">本页文字</string>
+    <string name="pdf_preview_previous">上一页</string>
+    <string name="pdf_preview_next">下一页</string>
+    <string name="pdf_preview_confirm">确认预览</string>
     <string name="docx_pick">选择文档</string>
     <string name="docx_runtime_unavailable">当前版本没有可用的文档转换运行时</string>
     <string name="docx_open_failed">无法打开或预览此文档</string>
@@ -359,11 +366,4 @@
     <string name="ai_image_model_key_saved">同一站点可留空以保留已存密钥</string>
     <string name="ai_image_model_name">模型名称</string>
     <string name="ai_image_model_invalid">请检查 HTTPS 接口、密钥和模型名称；更换站点时请输入密钥。</string>
-    <string name="tools_replacement_unapproved">替代版本待审核</string>
-    <string name="tools_replacement_approved">替代版本已批准 · %1$s · %2$s</string>
-    <string name="tools_status_enable_action">启用工具</string>
-    <string name="tools_status_disable_action">停用工具</string>
-    <string name="tools_status_enabled">工具已启用。</string>
-    <string name="tools_status_disabled">工具已停用。</string>
-    <string name="tools_status_failed">无法更改工具状态。</string>
 </resources>

@@ -3,6 +3,8 @@ package com.example.qqaihelper.tools
 import java.io.Closeable
 
 internal data class ConfirmedDocument(val text: String, val documentUri: String)
+internal data class PdfPreviewPage(val pageNumber: Int, val chunkIndex: Int, val text: String)
+internal data class ConfirmedPdfPreview(val documentUri: String, val pages: List<PdfPreviewPage>)
 
 /** Owns a local preview until the UI confirms or dismisses it. Use from a single thread. */
 internal class DocumentPreviewSession(
@@ -13,8 +15,26 @@ internal class DocumentPreviewSession(
     val markdown get() = preview.markdown
     val images get() = preview.images
 
+    private val editedPdfPages = preview.chunks.flatMap { chunk ->
+        chunk.pageTexts.mapIndexed { offset, text ->
+            PdfPreviewPage(chunk.startPage + offset, chunk.index, text)
+        }
+    }.toMutableList()
+    val pdfPages: List<PdfPreviewPage> = java.util.Collections.unmodifiableList(editedPdfPages)
+    val pdfChunkCount get() = preview.chunks.size
+
+    fun editPdfPage(position: Int, text: String) {
+        if (!closed) editedPdfPages[position] = editedPdfPages[position].copy(text = text)
+    }
+
+    fun confirmPdf(): ConfirmedPdfPreview? {
+        if (closed || pdfPages.isEmpty()) return null
+        close()
+        return ConfirmedPdfPreview(documentUri, pdfPages.toList())
+    }
+
     fun confirm(editedText: String): ConfirmedDocument? {
-        if (closed || editedText.isBlank()) return null
+        if (closed || pdfPages.isNotEmpty() || editedText.isBlank()) return null
         close()
         return ConfirmedDocument(editedText, documentUri)
     }

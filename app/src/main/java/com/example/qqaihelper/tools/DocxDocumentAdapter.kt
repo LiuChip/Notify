@@ -28,7 +28,14 @@ class DocxPreviewException(val reason: Reason) : IOException(reason.name) {
     }
 }
 
-data class PdfChunk internal constructor(val index: Int, val startPage: Int, val endPage: Int, val file: File, val text: String)
+data class PdfChunk internal constructor(
+    val index: Int,
+    val startPage: Int,
+    val endPage: Int,
+    val file: File,
+    val text: String,
+    val pageTexts: List<String> = text.split("\n\n")
+)
 
 class DocxPreview internal constructor(
     val markdown: String,
@@ -240,7 +247,7 @@ class DocxDocumentAdapter(
                 if (reader.peek() != JsonToken.END_DOCUMENT) fail(Reason.INVALID_OUTPUT)
             }
             if (pageTexts.size != item.endPage - item.startPage + 1) fail(Reason.INVALID_OUTPUT)
-            PdfChunk(item.index, item.startPage, item.endPage, chunkFile, pageTexts.joinToString("\n\n"))
+            PdfChunk(item.index, item.startPage, item.endPage, chunkFile, pageTexts.joinToString("\n\n"), pageTexts.toList())
         }
         if (expectedPage - 1 != totalPages) fail(Reason.INVALID_OUTPUT)
         return chunks

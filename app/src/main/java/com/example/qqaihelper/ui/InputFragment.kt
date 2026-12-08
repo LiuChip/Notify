@@ -34,6 +34,7 @@ import com.example.qqaihelper.tools.DocumentFormat
 import com.example.qqaihelper.tools.DocumentPreviewSession
 import com.example.qqaihelper.tools.DocxPreviewException
 import com.example.qqaihelper.tools.showDocxPreviewDialog
+import com.example.qqaihelper.tools.showPdfPreviewDialog
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -270,8 +271,12 @@ class InputFragment : Fragment() {
                     .parse(context.contentResolver, uri)
                 val session = DocumentPreviewSession(uri.toString(), preview)
                 try {
-                    documentDialog = showDocxPreviewDialog(requireContext(), session) { document ->
-                        viewModel.analyzeConfirmedDocument(document.text, document.documentUri)
+                    documentDialog = if (format == DocumentFormat.PDF) {
+                        showPdfPreviewDialog(requireContext(), session) { /* Preview only. */ }
+                    } else {
+                        showDocxPreviewDialog(requireContext(), session) { document ->
+                            viewModel.analyzeConfirmedDocument(document.text, document.documentUri)
+                        }
                     }
                 } catch (failure: RuntimeException) {
                     session.close()

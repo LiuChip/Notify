@@ -100,6 +100,23 @@ class DocxDocumentAdapterTest {
         assertEquals(0, root.listFiles()!!.size)
     }
 
+    @Test fun preservesExactPageTextAndBoundariesWithinAChunk() = runBlocking {
+        val root = temp.newFolder()
+        val adapter = DocxDocumentAdapter(root, File(root, "pdf.py"), runner { args, _ ->
+            val output = File(args[3])
+            val chunk = File(output, "chunk-0001.json").apply {
+                writeText("""{"pages":[{"number":1,"text":"First\n\nParagraph"},{"number":2,"text":""},{"number":3,"text":" Last "}]}""")
+            }
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(chunk.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            File(output, "manifest.json").writeText("""{"version":1,"pages":3,"chunks":[{"index":1,"startPage":1,"endPage":3,"file":"chunk-0001.json","bytes":${chunk.length()},"sha256":"$hash"}]}""")
+            PythonResult.Completed(0, """{"ok":true,"manifest":"manifest.json"}""", "")
+        }, DocumentFormat.PDF)
+        adapter.parse { "pdf".byteInputStream() }.use {
+            assertEquals(listOf("First\n\nParagraph", "", " Last "), it.chunks.single().pageTexts)
+        }
+    }
+
     @Test fun rejectsPdfManifestWithTraversalAndCleansWorkspace() = runBlocking {
         val root = temp.newFolder()
         val adapter = DocxDocumentAdapter(root, File(root, "pdf.py"), runner { args, _ ->
@@ -198,6 +215,40 @@ class DocxDocumentAdapterTest {
         session.close()
         assertNull(session.confirm("Edited"))
         assertEquals(0, root.listFiles()!!.size)
+    }
+
+    @Test fun confirmsEditedPdfPagesInOrderAndReleasesChunkFiles() {
+        val workspace = temp.newFolder()
+        val first = File(workspace, "chunk-0001.json").apply { writeText("fixture") }
+        val last = File(workspace, "chunk-0002.json").apply { writeText("fixture") }
+        val session = DocumentPreviewSession("content://test/pdf", DocxPreview("Flat", emptyList(), workspace, listOf(
+            PdfChunk(1, 1, 2, first, "First\n\nParagraph\n\n" , listOf("First\n\nParagraph", "")),
+            PdfChunk(2, 3, 3, last, "Last", listOf("Last"))
+        )))
+        assertNull(session.confirm("Flat"))
+        assertTrue(first.exists())
+        assertEquals("First\n\nParagraph", session.pdfPages[0].text)
+        assertEquals("", session.pdfPages[1].text)
+        assertEquals("Last", session.pdfPages[2].text)
+        session.editPdfPage(2, "Edited last")
+        session.editPdfPage(0, "Edited first")
+        val confirmed = checkNotNull(session.confirmPdf())
+        assertEquals("content://test/pdf", confirmed.documentUri)
+        assertEquals(listOf(1, 1, 2), confirmed.pages.map { it.chunkIndex })
+        assertEquals(listOf(1, 2, 3), confirmed.pages.map { it.pageNumber })
+        assertEquals(listOf("Edited first", "", "Edited last"), confirmed.pages.map { it.text })
+        assertFalse(workspace.exists())
+        assertNull(session.confirmPdf())
+    }
+
+    @Test fun cancelledPdfPreviewReleasesItsFilesAndCannotBeConfirmed() {
+        val workspace = temp.newFolder()
+        val chunk = File(workspace, "chunk-0001.json").apply { writeText("fixture") }
+        val session = DocumentPreviewSession("content://test/pdf", DocxPreview("Flat", emptyList(), workspace,
+            listOf(PdfChunk(1, 1, 1, chunk, "First", listOf("First")))))
+        session.close()
+        assertFalse(chunk.exists())
+        assertNull(session.confirmPdf())
     }
 
     private suspend fun localPreview(root: File): DocxPreview =
