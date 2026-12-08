@@ -52,7 +52,22 @@ Check that the current suite reports eight passing tests and zero skips. It open
 
 No release payload is checked in. The release reproducibility gate requires a reviewed stage assembled from the pinned source, toolchain, patches, and dependencies.
 
-Two retained packaging runs produced byte-identical data ZIPs and staged launcher copies. The ZIP SHA-256 is `c39be45163267dcb0ac08233f02d6e5bf0afbf6baca60bb41be888ef25080b1b` and the launcher SHA-256 is `ab4e48dde5643bf60195972148bb0d7b8d2086b0a03821cb3e96b17a8b4dde49`. This checks packaging determinism for a fixed input stage. The later experimental XLSX payload uses data ZIP SHA-256 `43854ea890cd835a950cd78ae926e8dc2317742f04a79781e94deafb92ab470f`. Two independent release builds covering the extensions and dependencies remain pending.
+### Release input inventory
+
+The locally cached Linux NDK r28c ZIP passed SHA-256 verification (`dfb20d396df28ca02a8c708314b814a4d961dc9074f9a161932746f815aa552f`). Termux's parent commit `2de2878d08bd90ec345d1d37b61f79885cf16c4d` immediately before the r29 transition still pairs r28c with Python 3.12.12. The inspected first Python 3.14 recipe (`b4bbc294d9e6b934bcc901c4846a641589e9f586`) uses r29 and the Python 3.14.10 bump (`c967baa883a6819a4dcaff352275d6efdac2bbcc`) uses r30. The current package recipe and the project's r28c stage gate therefore need an explicit compatibility decision and a fresh Android test run.
+
+The following PyPI wheels were downloaded and verified against their SHA-256 pins. Retain the complete `.dist-info` directories, including the notices listed below, when assembling the release data stage. The four wheels have also passed ZIP integrity checks.
+
+| Wheel | SHA-256 | Notices inside `.dist-info` |
+| --- | --- | --- |
+| `pypdf-7.1.0-py3-none-any.whl` | `47cca6b24bdcf4c4d65b5f7b8b972535c61710a061261e737688777cfd9a7bfb` | `licenses/LICENSE` |
+| `openpyxl-3.1.5-py2.py3-none-any.whl` | `5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2` | `LICENCE.rst` |
+| `et_xmlfile-2.0.0-py3-none-any.whl` | `7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa` | `AUTHORS.txt`, `LICENCE.python`, `LICENCE.rst` |
+| `defusedxml-0.7.1-py2.py3-none-any.whl` | `a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61` | `LICENSE` |
+
+The experimental payload with all four wheel metadata directories passed 8 runtime and 33 organizer tests on an ARM64 Android 15 emulator, with zero failures or skips. The APK contained the verified data ZIP byte for byte. Two fresh packaging runs from copies of the same stage produced identical ZIPs and native-library directories. The ZIP SHA-256 is `118730b6d70a6db335e9b67de9bdcd0666ff3a9c80442c8da7d9df65366ef351`. The same payload also passed all eight runtime tests on an ARM64 Android 15 emulator with a 16 KiB page size. The debug APK measured 23,957,713 bytes, passed APK Signature Scheme v2 and 16 KiB ZIP alignment checks, and all 32 ARM64 ELF libraries had LOAD alignment of 16 KiB or greater. Independent clean-source builds and physical-device tests remain pending.
+
+Two earlier packaging runs produced byte-identical data ZIPs and staged launcher copies. The ZIP SHA-256 is `c39be45163267dcb0ac08233f02d6e5bf0afbf6baca60bb41be888ef25080b1b` and the launcher SHA-256 is `ab4e48dde5643bf60195972148bb0d7b8d2086b0a03821cb3e96b17a8b4dde49`. This checks packaging determinism for a fixed input stage. The later experimental XLSX payload uses data ZIP SHA-256 `43854ea890cd835a950cd78ae926e8dc2317742f04a79781e94deafb92ab470f`. Two independent release builds covering the extensions and dependencies remain pending.
 
 ### Upstream builder extraction probe
 
