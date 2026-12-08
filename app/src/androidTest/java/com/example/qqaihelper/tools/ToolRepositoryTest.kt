@@ -221,6 +221,33 @@ class ToolRepositoryTest {
     }
 
     @Test
+    fun canEnableUsesRepositoryLineageForStaleRootsAndApprovedReplacements() {
+        val root = tools.create("parser", listOf("txt"), "Original", "v1", false)
+        tools.setStatus(root.id, "normal")
+        tools.setStatus(root.id, "stale")
+        val child = tools.createReplacement(root.id, listOf("txt"), "Second", "v2")
+        tools.approveReplacement(child.id, "reviewer", "2026-12-07T12:00:00Z")
+        tools.setStatus(child.id, "stale")
+
+        assertFalse(tools.canEnable(root.id))
+        assertFalse(tools.canEnable(child.id))
+        assertThrows(IllegalStateException::class.java) { tools.setStatus(root.id, "normal") }
+        assertThrows(IllegalStateException::class.java) { tools.setStatus(child.id, "normal") }
+    }
+
+    @Test
+    fun canEnableAllowsRepairWhenOnlyUnapprovedDescendantsExist() {
+        val root = tools.create("parser", listOf("txt"), "Original", "v1", false)
+        tools.setStatus(root.id, "normal")
+        tools.setStatus(root.id, "stale")
+        tools.createReplacement(root.id, listOf("txt"), "Candidate", "v2")
+
+        assertTrue(tools.canEnable(root.id))
+        tools.setStatus(root.id, "normal")
+        assertFalse(tools.canEnable(root.id))
+    }
+
+    @Test
     fun invalidStatusTransitionIsRejectedAndDoesNotChangeState() {
         val pending = tools.create("parser", listOf("txt"), "Read text", "pass", false)
 

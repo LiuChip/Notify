@@ -2,6 +2,7 @@ package com.example.qqaihelper.tools
 
 import android.content.ContentValues
 import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
 import java.nio.ByteBuffer
@@ -163,12 +164,38 @@ class ToolRepository(
 
     internal data class ReplacementReview(val candidate: Tool, val predecessor: Tool, val source: String)
 
+    internal fun canReviewReplacement(candidate: Tool): Boolean {
+        if (candidate.status != STATUS_PENDING) return false
+        val predecessor = candidate.predecessorId?.let(::get) ?: return false
+        return replacementEligibilityError(helper.readableDatabase, candidate, predecessor) == null
+    }
+
     internal fun reviewReplacement(candidateId: Long): ReplacementReview {
         val candidate = checkNotNull(get(candidateId)) { "Replacement no longer exists" }
         val predecessorId = checkNotNull(candidate.predecessorId) { "Tool is not a replacement" }
         val predecessor = checkNotNull(get(predecessorId)) { "Predecessor no longer exists" }
-        check(candidate.status == STATUS_PENDING && predecessor.status == STATUS_STALE) { "Replacement is no longer approvable" }
+        replacementEligibilityError(helper.readableDatabase, candidate, predecessor)?.let { error(it) }
         return ReplacementReview(candidate, predecessor, readReviewSource(candidate))
+    }
+
+    private fun replacementEligibilityError(db: SQLiteDatabase, candidate: Tool, predecessor: Tool): String? {
+        if (candidate.status != STATUS_PENDING || predecessor.status != STATUS_STALE) {
+            return "Replacement is no longer approvable"
+        }
+        if (candidate.name != predecessor.name || candidate.extensions != predecessor.extensions) {
+            return "Replacement no longer matches predecessor"
+        }
+        val hasApprovedReplacement = db.rawQuery(
+            "SELECT 1 FROM tool WHERE predecessor_id=? AND approved_at IS NOT NULL AND approved_by IS NOT NULL LIMIT 1",
+            arrayOf(predecessor.id.toString()),
+        ).use { it.moveToFirst() }
+        if (hasApprovedReplacement) return "Predecessor already has an approved replacement"
+
+        val hasActiveVersion = db.rawQuery(
+            "SELECT 1 FROM tool WHERE name=? AND status=? LIMIT 1",
+            arrayOf(candidate.name, STATUS_NORMAL),
+        ).use { it.moveToFirst() }
+        return if (hasActiveVersion) "Another version is already active" else null
     }
 
     private fun readReviewSource(candidate: Tool): String {
@@ -212,14 +239,7 @@ class ToolRepository(
             val candidate = get(candidateId) ?: throw NoSuchElementException("Unknown tool: $candidateId")
             val predecessorId = candidate.predecessorId ?: throw IllegalArgumentException("Tool is not a replacement")
             val predecessor = get(predecessorId) ?: throw IllegalStateException("Predecessor does not exist")
-            check(candidate.status == STATUS_PENDING && predecessor.status == STATUS_STALE) { "Replacement is no longer approvable" }
-            check(candidate.name == predecessor.name && candidate.extensions == predecessor.extensions) { "Replacement no longer matches predecessor" }
-            check(db.rawQuery("SELECT 1 FROM tool WHERE predecessor_id=? AND approved_at IS NOT NULL AND approved_by IS NOT NULL LIMIT 1", arrayOf(predecessorId.toString())).use { !it.moveToFirst() }) {
-                "Predecessor already has an approved replacement"
-            }
-            check(db.rawQuery("SELECT 1 FROM tool WHERE name=? AND status=? LIMIT 1", arrayOf(candidate.name, STATUS_NORMAL)).use { !it.moveToFirst() }) {
-                "Another version is already active"
-            }
+            replacementEligibilityError(db, candidate, predecessor)?.let { error(it) }
             if (review != null) {
                 check(candidate == review.candidate && predecessor == review.predecessor &&
                     readReviewSource(candidate) == review.source) { "Replacement changed since review" }
@@ -272,6 +292,27 @@ class ToolRepository(
         }
     }
 
+    private fun hasNoApproval(id: Long): Boolean = helper.readableDatabase.rawQuery(
+        "SELECT 1 FROM tool WHERE id=? AND approved_at IS NOT NULL AND approved_by IS NOT NULL",
+        arrayOf(id.toString()),
+    ).use { !it.moveToFirst() }
+
+    /** Whether a stale tool can be reactivated under the persisted replacement lineage. */
+    fun canEnable(id: Long): Boolean {
+        val tool = get(id) ?: return false
+        return tool.status == STATUS_STALE && tool.predecessorId == null &&
+            hasNoApproval(id) && hasNoApprovedDescendant(id)
+    }
+
+    private fun hasNoApprovedDescendant(id: Long): Boolean = helper.readableDatabase.rawQuery(
+            "WITH RECURSIVE descendants(id) AS (" +
+                "SELECT id FROM tool WHERE predecessor_id=? " +
+                "UNION SELECT child.id FROM tool child JOIN descendants parent ON child.predecessor_id=parent.id" +
+                ") SELECT 1 FROM tool WHERE id IN (SELECT id FROM descendants) " +
+                "AND approved_at IS NOT NULL AND approved_by IS NOT NULL LIMIT 1",
+            arrayOf(id.toString()),
+        ).use { !it.moveToFirst() }
+
     fun setStatus(id: Long, status: String) {
         require(status in STATUSES) { "Unknown tool status: $status" }
         val db = helper.writableDatabase
@@ -288,20 +329,10 @@ class ToolRepository(
             check(status != STATUS_NORMAL || tool.predecessorId == null) {
                 "Replacement tools require explicit approval"
             }
-            check(status != STATUS_NORMAL || tool.status == STATUS_NORMAL || db.rawQuery(
-                "WITH RECURSIVE descendants(id) AS (" +
-                    "SELECT id FROM tool WHERE predecessor_id=? " +
-                    "UNION SELECT child.id FROM tool child JOIN descendants parent ON child.predecessor_id=parent.id" +
-                    ") SELECT 1 FROM tool WHERE id IN (SELECT id FROM descendants) " +
-                    "AND approved_at IS NOT NULL AND approved_by IS NOT NULL LIMIT 1",
-                arrayOf(id.toString()),
-            ).use { !it.moveToFirst() }) {
+            check(status != STATUS_NORMAL || tool.status == STATUS_NORMAL || hasNoApprovedDescendant(id)) {
                 "A predecessor with an approved descendant cannot be reactivated"
             }
-            check(status != STATUS_NORMAL || tool.status == STATUS_NORMAL || db.rawQuery(
-                "SELECT 1 FROM tool WHERE id=? AND approved_at IS NOT NULL AND approved_by IS NOT NULL",
-                arrayOf(id.toString()),
-            ).use { !it.moveToFirst() }) {
+            check(status != STATUS_NORMAL || tool.status == STATUS_NORMAL || hasNoApproval(id)) {
                 "Stale approved replacements cannot be reactivated"
             }
             check(db.update(

@@ -71,14 +71,16 @@ class ToolsFragmentTest {
     fun catalogShowsPerReplacementApprovalAndCanDisableActiveTool() = withReplacement { scenario, repository, candidate ->
         val dialog = scenario.openReview()
         scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
-        scenario.awaitToolsText("Replacement approved.")
-        scenario.awaitToolsText("Replacement approved · local-device-user")
+        scenario.awaitToolsText("Disable tool")
+        val approval = checkNotNull(repository.approvalFor(candidate.id))
         scenario.onActivity { activity ->
+            val approvalText = activity.getString(R.string.tools_replacement_approved, "local-device-user", approval.approvedAt)
+            assertTrue(approvalText in visibleText(activity.toolsView()))
             val matches = ArrayList<View>()
-            activity.toolsView().findViewsWithText(matches, "Disable tool")
+            activity.toolsView().findViewsWithText(matches, "Disable tool", View.FIND_VIEWS_WITH_TEXT)
             matches.single().performClick()
         }
-        scenario.awaitToolsText("Tool disabled.")
+        scenario.awaitToolsText("Disable tool", present = false)
         assertEquals(ToolRepository.STATUS_STALE, repository.get(candidate.id)?.status)
     }
 
@@ -93,9 +95,41 @@ class ToolsFragmentTest {
 
         val dialog = scenario.openReview()
         scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
-        scenario.awaitToolsText("Replacement approved.")
+        // The catalog refresh clears the transient success message and renders the active tool action.
+        scenario.awaitToolsText("Disable tool")
         assertEquals(ToolRepository.STATUS_NORMAL, repository.get(candidate.id)?.status)
         assertEquals("local-device-user", repository.approvalFor(candidate.id)?.approvedBy)
+    }
+
+    @Test
+    fun reviewActionDisappearsWhenPredecessorIsReactivated() = withReplacement { scenario, repository, candidate ->
+        scenario.awaitToolsText("Review replacement")
+        repository.setStatus(checkNotNull(candidate.predecessorId), ToolRepository.STATUS_NORMAL)
+
+        scenario.recreate()
+        scenario.openToolsTab()
+        scenario.awaitToolsText(candidate.description)
+        scenario.onActivity { activity ->
+            assertTrue("Review action shown for an active predecessor", "Review replacement" !in visibleText(activity.toolsView()))
+        }
+    }
+
+    @Test
+    fun reviewActionIsHiddenWhenAnotherReplacementWasAlreadyApproved() = withReplacement { scenario, repository, candidate ->
+        val sibling = repository.createReplacement(
+            checkNotNull(candidate.predecessorId), listOf("txt"), "Approved sibling", "# approved source",
+        )
+        repository.approveReplacement(sibling.id, "reviewer", "2026-12-07T12:00:00Z")
+        repository.setStatus(sibling.id, ToolRepository.STATUS_STALE)
+
+        scenario.recreate()
+        scenario.openToolsTab()
+        scenario.awaitToolsText(sibling.description)
+        scenario.onActivity { activity ->
+            val text = visibleText(activity.toolsView())
+            assertTrue(candidate.description in text)
+            assertTrue("Review action shown despite an approved sibling", "Review replacement" !in text)
+        }
     }
 
     @Test
@@ -144,7 +178,7 @@ class ToolsFragmentTest {
         activity.supportFragmentManager.executePendingTransactions()
     }
 
-    private fun ActivityScenario<HomeActivity>.awaitToolsText(expected: String) {
+    private fun ActivityScenario<HomeActivity>.awaitToolsText(expected: String, present: Boolean = true) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         var actual = emptyList<String>()
         do {
@@ -152,10 +186,10 @@ class ToolsFragmentTest {
             onActivity { activity ->
                 actual = visibleText(activity.toolsView())
             }
-            if (expected in actual) return
+            if ((expected in actual) == present) return
             Thread.sleep(10)
         } while (System.nanoTime() < deadline)
-        assertTrue("Expected '$expected' in visible Tools text: $actual", expected in actual)
+        assertEquals("Expected presence of '$expected' in visible Tools text: $actual", present, expected in actual)
     }
 
     private fun HomeActivity.toolsView(): View =

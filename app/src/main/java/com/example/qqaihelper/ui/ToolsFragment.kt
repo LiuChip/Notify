@@ -52,8 +52,10 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
 
         refresh = {
             scope.launch {
-                val tools = try {
-                    withContext(Dispatchers.IO) { repository.listByLru() }
+                val rows = try {
+                    withContext(Dispatchers.IO) {
+                        repository.listByLru().map { tool -> tool to repository.canReviewReplacement(tool) }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -62,11 +64,11 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                     return@launch
                 }
                 catalog.removeAllViews()
-                if (tools.isEmpty()) showMessage(R.string.tools_catalog_empty)
+                if (rows.isEmpty()) showMessage(R.string.tools_catalog_empty)
                 else {
                     message.isVisible = false
-                    tools.forEach { tool ->
-                        catalog.addTool(tool, repository, { review(tool) }) { id, enabled ->
+                    rows.forEach { (tool, canReview) ->
+                        catalog.addTool(tool, repository, canReview, { review(tool) }) { id, enabled ->
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) {
@@ -153,6 +155,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
     private fun LinearLayout.addTool(
         tool: ToolRepository.Tool,
         repository: ToolRepository,
+        canReview: Boolean,
         review: () -> Unit,
         status: (Long, Boolean) -> Unit,
     ) {
@@ -182,13 +185,13 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                 else getString(R.string.tools_replacement_approved, approval.approvedBy, approval.approvedAt)
             })
         }
-        if (tool.status == ToolRepository.STATUS_PENDING && tool.predecessorId != null) {
+        if (canReview) {
             row.addView(MaterialButton(context).apply { setText(R.string.tools_review_action); setOnClickListener { review() } })
         }
         if (tool.status == ToolRepository.STATUS_NORMAL && !tool.builtin) {
             row.addView(MaterialButton(context).apply { setText(R.string.tools_status_disable_action); setOnClickListener { status(tool.id, false) } })
         } else if (tool.status == ToolRepository.STATUS_STALE && !tool.builtin &&
-            (tool.predecessorId == null || repository.approvalFor(tool.id) == null)) {
+            repository.canEnable(tool.id)) {
             row.addView(MaterialButton(context).apply { setText(R.string.tools_status_enable_action); setOnClickListener { status(tool.id, true) } })
         }
         addView(row)
