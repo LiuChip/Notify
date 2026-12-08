@@ -748,6 +748,14 @@ class OrganizeProductionIntegrationTest {
     }
 
     @Test fun lostRollbackAcknowledgementStillCancelsPreviewAndAllowsNextProposal() = runBlocking {
+        checkRollbackTimeout(afterWrite = true)
+    }
+
+    @Test fun rollbackTimeoutBeforeWritePreservesPreviewAndAllowsRetry() = runBlocking {
+        checkRollbackTimeout(afterWrite = false)
+    }
+
+    private suspend fun checkRollbackTimeout(afterWrite: Boolean) {
         org.junit.Assume.assumeTrue(
             "Packaged Python runtime required",
             androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true"
@@ -766,8 +774,12 @@ class OrganizeProductionIntegrationTest {
             var dropped = false
             val faultRunner = object : PythonRunner {
                 override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
-                    val actual = runner.run(argv, timeoutMs)
-                    if (!dropped && argv.getOrNull(1) == rollback.absolutePath) {
+                    if (dropped || argv.getOrNull(1) != rollback.absolutePath) {
+                        return runner.run(argv, timeoutMs)
+                    }
+                    dropped = true
+                    if (afterWrite) {
+                        val actual = runner.run(argv, timeoutMs)
                         assertTrue(actual is PythonResult.Completed && actual.exitCode == 0)
                         graph.helper.readableDatabase.rawQuery(
                             "SELECT status FROM change_transaction WHERE id=? AND lifecycle_id=?",
@@ -776,10 +788,8 @@ class OrganizeProductionIntegrationTest {
                             assertTrue(it.moveToFirst())
                             assertEquals("rolled_back", it.getString(0))
                         }
-                        dropped = true
-                        return PythonResult.TimedOut
                     }
-                    return actual
+                    return PythonResult.TimedOut
                 }
             }
             val responses = ArrayDeque(List(2) {
@@ -789,6 +799,12 @@ class OrganizeProductionIntegrationTest {
                 override suspend fun complete(system: String, user: String, timeoutMs: Long): String = responses.removeFirst()
             }, vault, loadTransactions = { PythonBeginTransaction(begin, rollback, faultRunner) })
             val review = flow.propose("cancel this proposal")
+            if (!afterWrite) {
+                val failure = runCatching { flow.cancel(review) }.exceptionOrNull()
+                assertTrue("A timeout before the write must surface as a failure", failure is AgentLoopFailure)
+                assertEquals(ChangeTransactionStore.Status.PROPOSED, graph.changeTransactions.status(review.id))
+                assertTrue(graph.events.listWithSummary().isEmpty())
+            }
             assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(review))
             assertTrue(dropped)
             assertTrue(graph.events.listWithSummary().isEmpty())
