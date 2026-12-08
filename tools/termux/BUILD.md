@@ -39,7 +39,7 @@ bash ./gradlew :app:connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.packagedPython=true
 ```
 
-Confirm that the report shows one passing test and zero skips. The test opens the digest and archive from the installed APK, starts its interpreter with the app's normal loader and runner, and checks the output of a fixed Python script. It does not verify Python extension modules, organizer queries or writes, or Termux build provenance. A passing run with a standalone CPython fixture verifies startup only; repeat it with the formal Termux payload before release.
+Check that the current suite reports eight passing tests and zero skips. It opens the digest and archive from the installed APK, starts the interpreter with the app's normal loader and runner, and checks script execution, SSL initialization, zlib, SQLite, organizer transaction rollback, and DOCX, PDF, and XLSX previews. Repeat the suite with the pinned Termux build intended for release and record its provenance separately.
 
 ## Reproducibility and safety
 
@@ -50,7 +50,9 @@ Confirm that the report shows one passing test and zero skips. The test opens th
 
 ## Current status
 
-No payload is checked in yet. `build_bootstrap.sh` intentionally fails until an independently reviewed, pinned STAGE exists. A real NDK build can be performed once the source/patch pins and license bundle are approved.
+No release payload is checked in. The release reproducibility gate requires a reviewed stage assembled from the pinned source, toolchain, patches, and dependencies.
+
+Two retained packaging runs produced byte-identical data ZIPs and staged launcher copies. The ZIP SHA-256 is `c39be45163267dcb0ac08233f02d6e5bf0afbf6baca60bb41be888ef25080b1b` and the launcher SHA-256 is `ab4e48dde5643bf60195972148bb0d7b8d2086b0a03821cb3e96b17a8b4dde49`. This checks packaging determinism for a fixed input stage. The later experimental XLSX payload uses data ZIP SHA-256 `43854ea890cd835a950cd78ae926e8dc2317742f04a79781e94deafb92ab470f`. Two independent release builds covering the extensions and dependencies remain pending.
 
 ### Upstream builder extraction probe
 
@@ -119,4 +121,4 @@ A subsequent DOCX test reproduced a missing `math` module in that payload. The D
 
 The PDF regression first returned `DocxPreviewException: CONVERSION_FAILED` with the DOCX-only payload. The experimental PDF payload adds `pypdf==7.1.0` and its distribution metadata under `lib/python3/site-packages/`. It also maps `_bisect`, `_blake2`, `_md5`, `_posixsubprocess`, `_random`, `_sha1`, `_sha2`, `_sha3`, `select`, and `unicodedata` from the same Termux ARM64 Python package with their Termux RUNPATH removed. The bootstrap verifier passed. On the ARM64 Android 15 emulator, `PackagedPythonIntegrationTest` passed all six tests with zero failures or skips. The PDF test used the production `AppGraph.documentAdapter` entry point and asserted the order of both pages, Markdown escaping, and preview workspace cleanup.
 
-The XLSX regression first returned `DocxPreviewException: CONVERSION_FAILED` with the PDF payload. The experimental XLSX payload adds `openpyxl==3.1.5`, `et_xmlfile==2.0.0`, and `defusedxml==0.7.1` under `lib/python3/site-packages/` and maps `_csv`, `_decimal`, and `array` from the same Termux ARM64 Python package. The bootstrap verifier passed. On the ARM64 Android 15 emulator, `PackagedPythonIntegrationTest` passed all seven tests with zero failures or skips. The XLSX test used `AppGraph.documentAdapter` and verified sheet order, date value, merged cell handling, Markdown escaping, and cleanup. Physical-device verification remains pending.
+The XLSX regression first returned `DocxPreviewException: CONVERSION_FAILED` with the PDF payload. The experimental XLSX payload adds `openpyxl==3.1.5`, `et_xmlfile==2.0.0`, and `defusedxml==0.7.1` under `lib/python3/site-packages/` and maps `_csv`, `_decimal`, and `array` from the same Termux ARM64 Python package. The bootstrap verifier passed. On the ARM64 Android 15 emulator, `PackagedPythonIntegrationTest` passed all seven tests with zero failures or skips. The XLSX test used `AppGraph.documentAdapter` and verified sheet order, date value, merged cell handling, Markdown escaping, and cleanup. Physical-device verification remains pending. A subsequent ARM64 API 35 emulator run reported `getconf PAGE_SIZE` of `16384` and passed 28 instrumented cases with zero skips: eight packaged Python cases and 20 tool repository cases. The first run surfaced a stale PDF test expectation for separate page headings. The rerun checks the page-range heading together with the ordered individual page texts. Inspection of this ZIP confirms the three XLSX modules are present as source files. Their distribution metadata and license texts are absent, and the embedded manifest covers only the launcher and standard-library archive. The release inventory still needs to trace every bundled Python and native dependency to its pinned source and include the required notices.

@@ -89,7 +89,11 @@ class PackagedPythonIntegrationTest {
             adapter.parse {
                 instrumentation.context.assets.open("packaged-two-pages.pdf")
             }.use { preview ->
-                assertEquals("## Page 1\n\nFirst \\*meeting\\*\n\n## Page 2\n\nSecond reminder", preview.markdown)
+                assertEquals("## Page 1–2\n\nFirst \\*meeting\\*\n\nSecond reminder", preview.markdown)
+                val chunk = preview.chunks.single()
+                assertEquals(1, chunk.startPage)
+                assertEquals(2, chunk.endPage)
+                assertEquals(listOf("First \\*meeting\\*", "Second reminder"), chunk.pageTexts)
                 assertTrue(preview.images.isEmpty())
             }
             assertTrue(checkNotNull(previews.list()).isEmpty())
