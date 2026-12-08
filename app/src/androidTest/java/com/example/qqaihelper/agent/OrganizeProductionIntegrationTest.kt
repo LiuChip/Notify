@@ -1,6 +1,7 @@
 package com.example.qqaihelper.agent
 
 import android.content.Context
+import android.content.Intent
 import android.content.DialogInterface
 import android.view.View
 import android.view.ViewGroup
@@ -43,6 +44,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotEquals
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1036,6 +1038,131 @@ class OrganizeProductionIntegrationTest {
             runtimeRoot.deleteRecursively()
         }
     }
+
+    @Test fun kotlinFallbackProcessDeathRollsBackStagedProposal() {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val target = instrumentation.targetContext
+        val token = "organizer-boundary-${UUID.randomUUID()}"
+        val launch = processFixtureIntent(target, token, OrganizerProcessBoundaryActivity.ACTION_STAGE)
+        val stage = launchBoundary(instrumentation, target, launch, token)
+        val id = stage.getString("id")
+        val oldPid = stage.getInt("pid")
+        assertNotEquals("Fixture must run in an isolated process", android.os.Process.myPid(), oldPid)
+        assertEquals("PROPOSED", stage.getString("status"))
+        signalFile(target, token).delete()
+        stopBoundaryProcess(instrumentation, target, oldPid)
+        val recovery = launchBoundary(instrumentation, target,
+            processFixtureIntent(target, token, OrganizerProcessBoundaryActivity.ACTION_RECOVER, id), token)
+        assertNotEquals(oldPid, recovery.getInt("pid"))
+        assertEquals("ROLLED_BACK", recovery.getString("status"))
+        assertEquals(0, recovery.getInt("event_count"))
+        assertEquals("PROPOSED", recovery.getString("fresh_status"))
+        stopBoundaryProcess(instrumentation, target, recovery.getInt("pid"))
+        signalFile(target, token).delete()
+        File(target.noBackupFilesDir, OrganizerProcessBoundaryActivity.VAULT_DIR).deleteRecursively()
+        target.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+    }
+
+    @Test fun packagedTermuxProcessDeathRecoversCommittedUndoWithoutReapplying() {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        assumePackagedPython(instrumentation)
+        val target = instrumentation.targetContext
+        val token = "organizer-boundary-${UUID.randomUUID()}"
+        var fixturePid: Int? = null
+        try {
+            val applyIntent = processFixtureIntent(target, token, OrganizerProcessBoundaryActivity.ACTION_APPLY)
+            val applied = launchBoundary(instrumentation, target, applyIntent, token, expectSignal = false)
+            val appliedId = applied.getString("id")
+            val appliedPid = applied.getInt("pid")
+            val persisted = File(target.noBackupFilesDir, OrganizerProcessBoundaryActivity.VAULT_DIR)
+                .listFiles().orEmpty().any { it.name == appliedId }
+            assertTrue("Commit fixture did not persist undo token before withholding acknowledgement", persisted)
+
+            stopBoundaryProcess(instrumentation, target, appliedPid)
+            fixturePid = null
+            val recovery = launchBoundary(instrumentation, target,
+                processFixtureIntent(target, token, OrganizerProcessBoundaryActivity.ACTION_RECOVER, appliedId), token)
+            fixturePid = recovery.getInt("pid")
+            assertNotEquals("Fixture process PID must change after lost commit acknowledgement", appliedPid, fixturePid)
+            assertEquals("APPLIED", recovery.getString("status"))
+            assertEquals("APPLIED", applied.getString("status"))
+            assertEquals(appliedId, recovery.getString("undo_id"))
+            assertEquals(1, recovery.getInt("event_count"))
+            assertEquals("PROPOSED", recovery.getString("fresh_status"))
+        } finally {
+            fixturePid?.let { stopBoundaryProcess(instrumentation, target, it) }
+            signalFile(target, token).delete()
+            File(target.noBackupFilesDir, OrganizerProcessBoundaryActivity.VAULT_DIR).deleteRecursively()
+            target.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        }
+    }
+
+    private fun processFixtureIntent(target: Context, token: String, action: String, id: String? = null) =
+        Intent(target, OrganizerProcessBoundaryActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            .putExtra(OrganizerProcessBoundaryActivity.ACTION_EXTRA, action)
+            .putExtra(OrganizerProcessBoundaryActivity.TOKEN_EXTRA, token)
+            .putExtra(OrganizerProcessBoundaryActivity.ID_EXTRA, id)
+
+    private fun signalFile(target: Context, token: String) = File(target.cacheDir, token)
+
+    private fun assumePackagedPython(instrumentation: android.app.Instrumentation) {
+        org.junit.Assume.assumeTrue("Packaged Termux runtime is required",
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true")
+    }
+
+    private fun launchBoundary(
+        instrumentation: android.app.Instrumentation,
+        target: Context,
+        intent: Intent,
+        token: String,
+        expectSignal: Boolean = true
+    ): JSONObject {
+        try {
+            signalFile(target, token).delete()
+            File(target.cacheDir, "$token.committed").delete()
+            target.startActivity(intent)
+            // Cross-process ActivityMonitor delivery is not reliable for this debug-only process fixture;
+            // the shared-file signal is the authoritative handshake.
+            val signal = signalFile(target, token)
+            val deadline = android.os.SystemClock.uptimeMillis() + 45_000
+            if (expectSignal) {
+                while (!signal.isFile && android.os.SystemClock.uptimeMillis() < deadline) Thread.sleep(25)
+                check(signal.isFile) { "Process fixture did not publish its signal file" }
+                val result = JSONObject(signal.readText())
+                val payload = result.getString("result")
+                check(!payload.startsWith("ERROR:")) { "Process fixture failed: $payload" }
+                return JSONObject(payload).put("pid", result.getInt("pid"))
+            }
+            val committed = File(target.cacheDir, "$token.committed")
+            while (!committed.isFile && !signal.isFile && android.os.SystemClock.uptimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            check(!signal.isFile) { "Commit fixture failed: ${JSONObject(signal.readText()).getString("result")}" }
+            check(committed.isFile) { "Commit was not durably reported before acknowledgement loss" }
+            return JSONObject(committed.readText())
+        } finally {
+            // The fixture keeps its process alive after publishing the handshake by design.
+        }
+    }
+
+    private fun stopBoundaryProcess(instrumentation: android.app.Instrumentation, target: Context, pid: Int) {
+        check(pid > 0 && pid != android.os.Process.myPid()) { "Invalid fixture PID: $pid" }
+        if (getProcessPid(instrumentation, target) != pid) return
+        android.os.Process.killProcess(pid)
+        val deadline = android.os.SystemClock.uptimeMillis() + 10_000
+        while (getProcessPid(instrumentation, target) == pid) {
+            check(android.os.SystemClock.uptimeMillis() < deadline) { "Fixture process $pid did not exit" }
+            Thread.sleep(25)
+        }
+    }
+
+    private fun getProcessPid(instrumentation: android.app.Instrumentation, target: Context): Int? =
+        instrumentation.uiAutomation.executeShellCommand("pidof ${target.packageName}:organizer_process_boundary")
+            .use { descriptor ->
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText()
+                    .trim().split(Regex("\\s+")).first().toIntOrNull()
+            }
 
     @Test fun lostCommitAcknowledgementRecoversAppliedTransactionAndUndoCredential() = runBlocking {
         checkWriterTimeout(WriterOperation.COMMIT, afterWrite = true)

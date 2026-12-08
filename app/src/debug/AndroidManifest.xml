@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="com.example.qqaihelper.agent.OrganizerProcessBoundaryActivity"
+            android:label="Organizer process test fixture"
+            android:exported="false"
+            android:allowTaskReparenting="false"
+            android:process=":organizer_process_boundary" />
+    </application>
+</manifest>

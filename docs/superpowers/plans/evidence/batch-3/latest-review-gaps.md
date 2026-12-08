@@ -14,7 +14,12 @@ Both organizer read paths include the original `due`, `next_occurrence`, and `rr
 
 ## Priority 1 — Process death reconciliation
 
-AppGraph cold-start recovery marks stale `proposed` transactions rolled back; run/UI state itself is in memory. Add process-boundary integration coverage: begin and stage a proposal; destroy/recreate process and graph; assert rollback, unchanged business tables, no preview available, and a fresh proposal succeeds. Also simulate death after commit before acknowledgement and prove persisted applied status and undo-vault token are discoverable without reapplying.
+On 2026-12-09, both targeted process-death tests passed on the ARM64 Android 15 (API 35) emulator, with no skips. A non-exported debug activity runs in a separate process. The instrumentation waits for a staging or commit signal, kills that process, verifies the PID changes, and starts cold-start recovery in the replacement process.
+
+- The Kotlin path restores the staged transaction as `ROLLED_BACK`, leaves the event table empty, and can stage a fresh proposal.
+- The experimental packaged Termux path commits before the acknowledgement reaches the caller. The replacement process reads the `APPLIED` transaction and its persisted undo credential, sees exactly one event, and can stage a fresh proposal.
+
+The tests check persisted transaction status and event counts. Preview UI restoration and physical-device behavior still require separate verification.
 
 ## Priority 2 — Backend and release parity
 
