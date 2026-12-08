@@ -2,4 +2,10 @@
 <resources>
     <string name="tools_catalog_empty">No tools in the catalog yet.</string>
     <string name="tools_catalog_read_error">Could not load the tool catalog.</string>
+    <string name="tools_review_action">Review replacement</string>
+    <string name="tools_review_confirm">Approve replacement</string>
+    <string name="tools_review_details">Tool: %1$s (%2$s)\nPrevious: %3$s\nReplacement: %4$s\n\nApproval activates this replacement and records the local-device user and time. Reviewing and approving do not run the script.\n\nSource:\n%5$s</string>
+    <string name="tools_review_unavailable">This replacement cannot be reviewed. Its source may be unavailable or too large.</string>
+    <string name="tools_review_failed">Could not approve this replacement. Review it again.</string>
+    <string name="tools_review_success">Replacement approved.</string>
 </resources>

@@ -4,6 +4,10 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
 import org.json.JSONArray
 
 /** Persistent metadata and private source storage for document tools. */
@@ -157,7 +161,47 @@ class ToolRepository(
         }
     }
 
-    fun approveReplacement(candidateId: Long, approvedBy: String, approvedAt: String) {
+    internal data class ReplacementReview(val candidate: Tool, val predecessor: Tool, val source: String)
+
+    internal fun reviewReplacement(candidateId: Long): ReplacementReview {
+        val candidate = checkNotNull(get(candidateId)) { "Replacement no longer exists" }
+        val predecessorId = checkNotNull(candidate.predecessorId) { "Tool is not a replacement" }
+        val predecessor = checkNotNull(get(predecessorId)) { "Predecessor no longer exists" }
+        check(candidate.status == STATUS_PENDING && predecessor.status == STATUS_STALE) { "Replacement is no longer approvable" }
+        return ReplacementReview(candidate, predecessor, readReviewSource(candidate))
+    }
+
+    private fun readReviewSource(candidate: Tool): String {
+        val directory = toolsDirectory.canonicalFile
+        val file = File(directory, "${candidate.id}.py")
+        val path = file.toPath()
+        check(file.path == candidate.scriptPath && file.canonicalFile == file &&
+            Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) { "Replacement source is unavailable" }
+        val bytes = Files.newInputStream(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
+            val buffer = ByteArray(64 * 1024 + 1)
+            var size = 0
+            while (size < buffer.size) {
+                val count = input.read(buffer, size, buffer.size - size)
+                if (count < 0) break
+                size += count
+            }
+            check(size in 1 until buffer.size) { "Replacement source is outside the review size limit" }
+            ByteBuffer.wrap(buffer, 0, size)
+        }
+        return Charsets.UTF_8.newDecoder().decode(bytes).toString().also { source ->
+            check(source.isNotBlank() && source.none { it.isISOControl() && it !in "\n\r\t" }) {
+                "Replacement source cannot be displayed safely"
+            }
+        }
+    }
+
+    internal fun approveReviewedReplacement(review: ReplacementReview, approvedBy: String, approvedAt: String) =
+        approveReplacement(review.candidate.id, approvedBy, approvedAt, review)
+
+    fun approveReplacement(candidateId: Long, approvedBy: String, approvedAt: String) =
+        approveReplacement(candidateId, approvedBy, approvedAt, null)
+
+    private fun approveReplacement(candidateId: Long, approvedBy: String, approvedAt: String, review: ReplacementReview?) {
         require(approvedBy.isNotBlank()) { "Approval actor must not be blank" }
         require(approvedAt.matches(ISO_UTC_PATTERN) && runCatching { java.time.Instant.parse(approvedAt) }.isSuccess) {
             "Approval timestamp must be normalized ISO UTC"
@@ -175,6 +219,10 @@ class ToolRepository(
             }
             check(db.rawQuery("SELECT 1 FROM tool WHERE name=? AND status=? LIMIT 1", arrayOf(candidate.name, STATUS_NORMAL)).use { !it.moveToFirst() }) {
                 "Another version is already active"
+            }
+            if (review != null) {
+                check(candidate == review.candidate && predecessor == review.predecessor &&
+                    readReviewSource(candidate) == review.source) { "Replacement changed since review" }
             }
             check(db.update("tool", ContentValues().apply {
                 put("status", STATUS_NORMAL)

@@ -3,4 +3,10 @@
     <dimen name="tools_catalog_spacing">12dp</dimen>
     <string name="tools_catalog_empty">工具目录中暂无工具。</string>
     <string name="tools_catalog_read_error">无法加载工具目录。</string>
+    <string name="tools_review_action">审核替换版本</string>
+    <string name="tools_review_confirm">批准替换版本</string>
+    <string name="tools_review_details">工具：%1$s（%2$s）\n原版本：%3$s\n替换版本：%4$s\n\n批准会激活替换版本，并记录本机用户和时间。审核与批准均不会运行脚本。\n\n源码：\n%5$s</string>
+    <string name="tools_review_unavailable">无法审核此替换版本。源码可能不可用或过大。</string>
+    <string name="tools_review_failed">无法批准此替换版本，请重新审核。</string>
+    <string name="tools_review_success">已批准替换版本。</string>
 </resources>
