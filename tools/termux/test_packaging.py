@@ -64,18 +64,99 @@ class PackagingFixtures(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('ZIP missing standard-library data', result.stderr)
 
-    def run_verify(self, segments, interpreter='/system/bin/linker64'):
-        # Exercise report validation with fixture output, not a forged ELF binary.
+    def run_verify(self, segments='  LOAD 0x4000\n', interpreter='/system/bin/linker64',
+                   *, libraries=None):
+        # Simulate llvm-readelf output for each input path using plain fixture files.
         readelf = self.base/'llvm-readelf'
-        readelf.write_text('#!/bin/sh\nprintf "%s" "$FIXTURE_ELF_REPORT"\n')
+        readelf.write_text('#!/bin/sh\nfor artifact do :; done\n'
+                           'cat "$FIXTURE_ELF_REPORTS/${artifact##*/}.txt"\n')
         readelf.chmod(0o755)
+        reports = self.base/'elf-reports'
+        reports.mkdir(exist_ok=True)
         loader = (f'  INTERP 0x0\n      [Requesting program interpreter: {interpreter}]\n'
                   if interpreter else '')
+        (reports/'libpython3.so.txt').write_text('Machine: AArch64\nType: DYN (PIE)\n'+segments+loader)
+        for name, report in (libraries or {}).items():
+            (reports/f'{name}.txt').write_text(report)
         env = dict(os.environ, PATH=f'{self.base}{os.pathsep}{os.environ["PATH"]}',
-                   FIXTURE_ELF_REPORT='Machine: AArch64\nType: DYN\n'+segments+loader)
+                   FIXTURE_ELF_REPORTS=str(reports))
         verifier = SCRIPT.with_name('verify_bootstrap.sh')
         return subprocess.run(['bash', str(verifier), str(self.base/'out')],
                               env=env, capture_output=True, text=True)
+
+    def test_verifier_rejects_invalid_elf_in_unreferenced_module(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        name = 'libmodule.so'
+        native = self.base/'out/jniLibs/arm64-v8a'
+        (native/name).write_bytes(b'fixture module')
+        for report, error in (
+            ('Machine: AMD x86-64\nType: DYN\n  LOAD 0x4000\n  AArch64 fixture note\n',
+             'ELF is not AArch64'),
+            ('Machine: AArch64\nType: EXEC\n  LOAD 0x4000\n  DYNAMIC 0x4000\n',
+             'ELF is not ET_DYN'),
+            ('Machine: AArch64\nType: DYN\n', 'ELF has no LOAD segments'),
+            ('Machine: AArch64\nType: DYN\n  LOAD 0x4000\n  LOAD 0x1000\n',
+             'Invalid LOAD segment alignment'),
+            ('Machine: AArch64\nType: DYN\n  LOAD 0x4000\n  INTERP 0x0\n'
+             '      [Requesting program interpreter: /system/bin/linker64]\n',
+             'Unexpected program interpreter'),
+        ):
+            with self.subTest(error=error):
+                result = self.run_verify(libraries={name: report})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(name, result.stderr)
+                self.assertIn(error, result.stderr)
+
+    def test_verifier_rejects_invalid_packaged_paths(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        out = self.base/'out'
+        jni = out/'jniLibs'
+        native = jni/'arm64-v8a'
+        outside = self.base/'outside.so'
+        outside.write_bytes(b'fixture outside library')
+        for entry, kind in (
+            (native/'liblinked.so', 'link'),
+            (native/'libdangling.so', 'dangling link'),
+            (native/'libversioned.so.1', 'file'),
+            (native/'libmodule with spaces.so', 'file'),
+            (native/'nested', 'directory'),
+            (jni/'armeabi-v7a', 'directory'),
+            (jni/'stray.txt', 'file'),
+        ):
+            with self.subTest(entry=entry):
+                if kind.endswith('link'):
+                    entry.symlink_to(outside if kind == 'link' else self.base/'missing.so')
+                elif kind == 'directory':
+                    entry.mkdir()
+                else:
+                    entry.write_bytes(b'fixture extra entry')
+                try:
+                    result = self.run_verify()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f'Unsupported native payload path: {entry.relative_to(out)}',
+                                  result.stderr)
+                finally:
+                    if kind == 'directory':
+                        entry.rmdir()
+                    else:
+                        entry.unlink()
+
+    def test_verifier_rejects_linked_packaged_directories(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        out = self.base/'out'
+        for relative in ('jniLibs', 'jniLibs/arm64-v8a'):
+            with self.subTest(relative=relative):
+                entry = out/relative
+                outside = self.base/'outside-directory'
+                entry.rename(outside)
+                entry.symlink_to(outside, target_is_directory=True)
+                try:
+                    result = self.run_verify()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f'Unsupported native payload path: {relative}', result.stderr)
+                finally:
+                    entry.unlink()
+                    outside.rename(entry)
 
     def test_verifier_rejects_unbundled_launcher_dependency(self):
         self.assertEqual(self.run_pack().returncode, 0)
@@ -91,8 +172,35 @@ class PackagingFixtures(unittest.TestCase):
         needed = ('  LOAD 0x4000\n'
                   '  0x1 (NEEDED) Shared library: [libc.so]\n'
                   '  0x1 (NEEDED) Shared library: [libpython3.14.so]\n')
-        result = self.run_verify(needed)
+        library = 'Machine: AArch64\nType: DYN (Shared object file)\n  LOAD 0x8000\n'
+        result = self.run_verify(needed, libraries={'libpython3.14.so': library})
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_verifier_requires_dependency_closure_for_all_packaged_elfs(self):
+        self.assertEqual(self.run_pack().returncode, 0)
+        out = self.base/'out'
+        native = out/'jniLibs/arm64-v8a'
+        launcher_segments = '  LOAD 0x4000\n  0x1 (NEEDED) Shared library: [libcore.so]\n'
+        library_header = 'Machine: AArch64\nType: DYN (Shared object file)\n  LOAD 0x4000\n'
+        library_reports = {'libcore.so': library_header, 'libmodule.so': library_header}
+        for name in library_reports:
+            (native/name).write_bytes(b'fixture library')
+        missing = 'libother.so'
+        for name in library_reports:
+            with self.subTest(name=name):
+                reports = dict(library_reports)
+                reports[name] += f'  0x1 (NEEDED) Shared library: [{missing}]\n'
+                result = self.run_verify(launcher_segments, libraries=reports)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(name, result.stderr)
+                self.assertIn(f'Missing dependency: {missing}', result.stderr)
+
+        library_reports['libcore.so'] += '  0x1 (NEEDED) Shared library: [libmodule.so]\n'
+        library_reports['libmodule.so'] += '  0x1 (NEEDED) Shared library: [libm.so]\n'
+        result = self.run_verify(launcher_segments, libraries=library_reports)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected_report = (self.base/'elf-reports/libpython3.so.txt').read_bytes()
+        self.assertEqual((out/'elf-report.txt').read_bytes(), expected_report)
 
     def test_verifier_requires_android_64_bit_program_interpreter(self):
         self.assertEqual(self.run_pack().returncode, 0)
