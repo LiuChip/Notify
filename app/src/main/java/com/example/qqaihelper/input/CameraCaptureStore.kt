@@ -11,17 +11,17 @@ import java.util.UUID
 
 internal class CameraCaptureStore(context: Context) {
     private val appContext = context.applicationContext
-    private val directory = File(appContext.cacheDir, "ocr-captures")
+    private val directory = File(appContext.cacheDir, "image-captures")
     private val authority = "${appContext.packageName}.fileprovider"
 
     data class Capture(val name: String, val uri: Uri)
 
     fun create(): Capture {
         if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
-            throw IOException("Could not create OCR capture directory")
+            throw IOException("Could not create image capture directory")
         }
         val file = File(directory, "capture-${UUID.randomUUID()}.jpg")
-        if (!file.createNewFile()) throw IOException("Could not reserve OCR capture file")
+        if (!file.createNewFile()) throw IOException("Could not reserve image capture file")
         return try {
             capture(file)
         } catch (failure: RuntimeException) {

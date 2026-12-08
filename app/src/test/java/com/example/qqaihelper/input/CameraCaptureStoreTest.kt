@@ -3,6 +3,7 @@ package com.example.qqaihelper.input
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.FileProvider
+import java.io.File
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Before
 import org.junit.Assert.*
@@ -28,6 +29,7 @@ class CameraCaptureStoreTest {
         val store = CameraCaptureStore(context)
         val capture = store.create()
         try {
+            assertTrue(File(context.cacheDir, "image-captures/${capture.name}").exists())
             assertEquals("content", capture.uri.scheme)
             assertEquals("${context.packageName}.fileprovider", capture.uri.authority)
             val recreated = CameraCaptureStore(context)

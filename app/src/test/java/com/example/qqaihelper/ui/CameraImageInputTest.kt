@@ -44,7 +44,7 @@ import org.robolectric.annotation.LooperMode
 class CameraImageInputTest {
     @get:Rule val folder = TemporaryFolder()
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val captureDir get() = File(context.cacheDir, "ocr-captures")
+    private val captureDir get() = File(context.cacheDir, "image-captures")
     private val captures get() = captureDir.listFiles().orEmpty().map { it.name }.toSet()
 
     @Before fun bindProvider() {
