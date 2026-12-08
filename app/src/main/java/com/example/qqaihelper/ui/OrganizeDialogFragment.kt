@@ -127,11 +127,8 @@ internal class OrganizeDialogFragment : DialogFragment() {
         abandonOnce()
     }
 
-    override fun onDismiss(dialog: android.content.DialogInterface) {
-        abandonOnce()
-        super.onDismiss(dialog)
-    }
-
+    // DialogFragment also dismisses its window during recreation. Explicit cancellation
+    // is handled above, and permanent removal is handled by the ViewModel's onCleared.
     private fun abandonOnce() {
         if (!exitHandled && ::vm.isInitialized) {
             exitHandled = true

@@ -1,6 +1,17 @@
 package com.example.qqaihelper.agent
 
 import android.content.Context
+import android.content.DialogInterface
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import androidx.appcompat.app.AlertDialog
+import androidx.fragment.app.DialogFragment
+import androidx.test.core.app.ActivityScenario
+import com.example.qqaihelper.AiOptionsActivity
+import com.example.qqaihelper.HomeActivity
+import com.example.qqaihelper.R
+import kotlinx.coroutines.delay
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -136,6 +147,110 @@ class OrganizeProductionIntegrationTest {
         } finally {
             graph.close()
         }
+    }
+
+    @Test fun activityRecreationKeepsPendingReviewUntilExplicitConfirmation() = runBlocking {
+        val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        val settingKeys = listOf(
+            AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY,
+            AiOptionsActivity.KEY_MODEL_NAME, AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED
+        )
+        val previousSettings = prefs.all.filterKeys { it in settingKeys }
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        HomeActivity.resetGraphForTests()
+        try {
+            MockWebServer().use { server ->
+                server.start(InetAddress.getByName("127.0.0.1"), 0)
+                for (content in listOf(
+                    """{"tool":"create_event","args":{"title":"Recreated review"}}""",
+                    """{"final":"preview-ready"}"""
+                )) {
+                    server.enqueue(MockResponse().setBody(JSONObject().put("choices", org.json.JSONArray().put(
+                        JSONObject().put("message", JSONObject().put("content", content))
+                    )).toString()))
+                }
+                prefs.edit().putString("api_url", server.url("/v1/chat/completions").toString())
+                    .putString("api_key", "fixture-key").putString("model_name", "fixture-model")
+                    .putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false).commit()
+                val graph = HomeActivity.graphFor(context)
+                graph.ensureColdStart()
+                ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+                    fun dialogIn(activity: HomeActivity): AlertDialog? {
+                        val schedule = activity.supportFragmentManager.findFragmentById(R.id.fragmentContainer)
+                        return (schedule?.childFragmentManager?.findFragmentByTag("organizeCalendar")
+                            as? DialogFragment)?.dialog as? AlertDialog
+                    }
+                    suspend fun awaitConfirmation(phase: String) {
+                        val ready = kotlinx.coroutines.withTimeoutOrNull(10_000) {
+                            var visible = false
+                            while (!visible) {
+                                scenario.onActivity { activity ->
+                                    val button = dialogIn(activity)?.getButton(DialogInterface.BUTTON_NEGATIVE)
+                                    visible = button?.visibility == View.VISIBLE && button.isEnabled
+                                }
+                                if (!visible) delay(25)
+                            }
+                            true
+                        }
+                        assertEquals("Confirmation $phase, model requests=${server.requestCount}", true, ready)
+                    }
+                    scenario.onActivity { activity ->
+                        activity.findViewById<View>(R.id.scheduleOrganize).performClick()
+                        activity.supportFragmentManager.findFragmentById(R.id.fragmentContainer)!!
+                            .childFragmentManager.executePendingTransactions()
+                    }
+                    scenario.onActivity { activity ->
+                        val dialog = requireNotNull(dialogIn(activity))
+                        val editor = requireNotNull((dialog.window!!.decorView as ViewGroup).findPrompt())
+                        editor.setText("Create one event")
+                        dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                    }
+                    awaitConfirmation("before recreation")
+                    val id = graph.helper.readableDatabase.rawQuery(
+                        "SELECT id FROM change_transaction WHERE status='proposed' AND kind='organizer'", null
+                    ).use { cursor -> assertTrue(cursor.moveToFirst()); cursor.getString(0) }
+                    assertTrue(graph.events.listWithSummary().isEmpty())
+                    scenario.recreate()
+                    awaitConfirmation("after recreation, transaction=${graph.changeTransactions.status(id)}")
+                    assertEquals(ChangeTransactionStore.Status.PROPOSED, graph.changeTransactions.status(id))
+                    assertTrue(graph.events.listWithSummary().isEmpty())
+                    scenario.onActivity { activity ->
+                        requireNotNull(dialogIn(activity)).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                    }
+                    withTimeout(10_000) {
+                        while (graph.changeTransactions.status(id) != ChangeTransactionStore.Status.APPLIED) {
+                            delay(25)
+                        }
+                    }
+                    assertEquals("Recreated review", graph.events.listWithSummary().single().title)
+                    assertEquals(2, server.requestCount)
+                }
+            }
+        } finally {
+            HomeActivity.resetGraphForTests()
+            prefs.edit().apply {
+                for (key in settingKeys) {
+                    when (val value = previousSettings[key]) {
+                        is String -> putString(key, value)
+                        is Boolean -> putBoolean(key, value)
+                        else -> remove(key)
+                    }
+                }
+            }.commit()
+        }
+    }
+
+    private fun ViewGroup.findPrompt(): EditText? {
+        for (index in 0 until childCount) {
+            when (val child = getChildAt(index)) {
+                is EditText -> return child
+                is ViewGroup -> child.findPrompt()?.let { return it }
+            }
+        }
+        return null
     }
 
     @Test fun confirmedDiffIsUndoableFromANewGraph() = runBlocking {
