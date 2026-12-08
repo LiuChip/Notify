@@ -55,12 +55,50 @@ class DocxDocumentAdapterTest {
                 staged = File(args[2])
                 assertEquals("input.$extension", staged!!.name)
                 assertEquals("sample", staged!!.readText())
-                PythonResult.Completed(0, """{"ok":true,"text":"# Sample","images":[]}""", "")
+                if (format == DocumentFormat.PDF) {
+                    val out = File(args[3])
+                    val chunk = File(out, "chunk-0001.json").apply { writeText("""{"pages":[{"number":1,"text":"Sample"}]}""") }
+                    val hash = java.security.MessageDigest.getInstance("SHA-256").digest(chunk.readBytes())
+                        .joinToString("") { "%02x".format(it) }
+                    File(out, "manifest.json").writeText("""{"version":1,"pages":1,"chunks":[{"index":1,"startPage":1,"endPage":1,"file":"chunk-0001.json","bytes":${chunk.length()},"sha256":"$hash"}]}""")
+                    PythonResult.Completed(0, """{"ok":true,"manifest":"manifest.json"}""", "")
+                } else PythonResult.Completed(0, """{"ok":true,"text":"# Sample","images":[]}""", "")
             }, format)
             adapter.parse { "sample".byteInputStream() }.use { assertEquals("# Sample", it.markdown) }
             assertFalse(staged!!.exists())
             assertEquals(0, root.listFiles()!!.size)
         }
+    }
+
+    @Test fun readsValidatedPdfChunksFromManifest() = runBlocking {
+        val root = temp.newFolder()
+        val script = File(root, "pdf.py")
+        val adapter = DocxDocumentAdapter(root, script, runner { args, _ ->
+            val output = File(args[3])
+            val chunk = File(output, "chunk-0001.json").apply { writeText("""{"pages":[{"number":1,"text":"Hello"}]}""") }
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(chunk.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            File(output, "manifest.json").writeText("""{"version":1,"pages":1,"chunks":[{"index":1,"startPage":1,"endPage":1,"file":"chunk-0001.json","bytes":${chunk.length()},"sha256":"$hash"}]}""")
+            PythonResult.Completed(0, """{"ok":true,"manifest":"manifest.json"}""", "")
+        }, DocumentFormat.PDF)
+        adapter.parse { "pdf".byteInputStream() }.use {
+            assertEquals("## Page 1\n\nHello", it.markdown)
+            assertEquals(1, it.chunks.size)
+            assertEquals(1, it.chunks.single().startPage)
+            assertEquals("Hello", it.chunks.single().text)
+            assertEquals("chunk-0001.json", it.chunks.single().file.name)
+        }
+        assertEquals(0, root.listFiles()!!.size)
+    }
+
+    @Test fun rejectsPdfManifestWithTraversalAndCleansWorkspace() = runBlocking {
+        val root = temp.newFolder()
+        val adapter = DocxDocumentAdapter(root, File(root, "pdf.py"), runner { args, _ ->
+            File(args[3], "manifest.json").writeText("""{"version":1,"pages":1,"chunks":[{"index":1,"startPage":1,"endPage":1,"file":"../escape","bytes":1,"sha256":"${"0".repeat(64)}"}]}""")
+            PythonResult.Completed(0, """{"ok":true,"manifest":"manifest.json"}""", "")
+        }, DocumentFormat.PDF)
+        expectFailure(DocxPreviewException.Reason.INVALID_OUTPUT) { adapter.parse { "pdf".byteInputStream() } }
+        assertEquals(0, root.listFiles()!!.size)
     }
 
     @Test fun rejectsNonLocalImagesAndCleansWorkspace() = runBlocking {

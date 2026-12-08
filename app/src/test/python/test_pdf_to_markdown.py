@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -30,16 +31,33 @@ def make_pdf(path, pages, password=None):
 
 class PdfToMarkdownTest(unittest.TestCase):
     def convert(self, path):
-        completed = subprocess.run([sys.executable, str(SCRIPT), str(path), str(path.parent / "images")],
+        output = path.parent / "output"
+        output.mkdir(exist_ok=True)
+        completed = subprocess.run([sys.executable, str(SCRIPT), str(path), str(output)],
                                    capture_output=True, check=True, timeout=10)
         return json.loads(completed.stdout)
 
-    def test_preserves_page_order_and_escapes_markdown(self):
+    def test_stages_bounded_page_chunks_and_manifest(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "two-pages.pdf"
+            output = Path(directory) / "output"
+            output.mkdir()
             make_pdf(path, ["First *meeting*", "Second reminder"])
-            self.assertEqual(self.convert(path), {"ok": True, "images": [],
-                "text": "## Page 1\n\nFirst \\*meeting\\*\n\n## Page 2\n\nSecond reminder"})
+            result = self.convert(path)
+            self.assertEqual(result, {"ok": True, "manifest": "manifest.json"})
+            manifest = json.loads((output / "manifest.json").read_text())
+            self.assertEqual(manifest["version"], 1)
+            self.assertEqual(manifest["pages"], 2)
+            self.assertEqual(manifest["chunks"][0]["index"], 1)
+            self.assertEqual((manifest["chunks"][0]["startPage"], manifest["chunks"][0]["endPage"]), (1, 2))
+            self.assertEqual(manifest["chunks"][0]["file"], "chunk-0001.json")
+            chunk_bytes = (output / "chunk-0001.json").read_bytes()
+            self.assertEqual(manifest["chunks"][0]["bytes"], len(chunk_bytes))
+            self.assertEqual(manifest["chunks"][0]["sha256"], hashlib.sha256(chunk_bytes).hexdigest())
+            self.assertEqual(json.loads(chunk_bytes), {"pages": [
+                {"number": 1, "text": "First \\*meeting\\*"},
+                {"number": 2, "text": "Second reminder"},
+            ]})
 
     def test_rejects_encrypted_pdf(self):
         with TemporaryDirectory() as directory:
@@ -59,11 +77,14 @@ class PdfToMarkdownTest(unittest.TestCase):
             make_pdf(path, [None])
             self.assertEqual(self.convert(path), {"ok": False, "error": "PDF has no extractable text"})
 
-    def test_rejects_oversize_preview_without_truncation(self):
+    def test_rejects_oversize_chunk_without_truncation(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "large.pdf"
+            output = Path(directory) / "output"
+            output.mkdir()
             make_pdf(path, ["a" * 66_000])
-            self.assertEqual(self.convert(path), {"ok": False, "error": "PDF preview exceeds the output limit"})
+            self.assertEqual(self.convert(path), {"ok": False, "error": "PDF chunk exceeds the output limit"})
+            self.assertEqual(list(output.iterdir()), [])
 
 
 if __name__ == "__main__":
