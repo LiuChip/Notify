@@ -64,7 +64,16 @@ class DocxDocumentAdapterTest {
                     PythonResult.Completed(0, """{"ok":true,"manifest":"manifest.json"}""", "")
                 } else PythonResult.Completed(0, """{"ok":true,"text":"# Sample","images":[]}""", "")
             }, format)
-            adapter.parse { "sample".byteInputStream() }.use { assertEquals("# Sample", it.markdown) }
+            adapter.parse { "sample".byteInputStream() }.use {
+                if (format == DocumentFormat.PDF) {
+                    assertEquals("## Page 1\n\nSample", it.markdown)
+                    assertEquals(1, it.chunks.size)
+                    assertEquals("Sample", it.chunks.single().text)
+                } else {
+                    assertEquals("# Sample", it.markdown)
+                    assertTrue(it.chunks.isEmpty())
+                }
+            }
             assertFalse(staged!!.exists())
             assertEquals(0, root.listFiles()!!.size)
         }
