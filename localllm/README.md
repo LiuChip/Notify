@@ -40,8 +40,17 @@ localllm/
 powershell -ExecutionPolicy Bypass -File .\localllm\build_native.ps1
 ```
 
-需要 Android NDK（默认 `%LOCALAPPDATA%\Android\Sdk\ndk\27.2.12479018`）、`cmake`、`ninja`。
-脚本会构建 `libMNN.so`（开启 `MNN_BUILD_LLM`）与 `liblocalllm.so`，并拷入 `jniLibs`。
+需要 Android NDK r28c（28.2.13676358；默认检查 `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT`，再查找 `$ANDROID_SDK_ROOT/ndk`、`$ANDROID_HOME/ndk`，否则查找 `%LOCALAPPDATA%\Android\Sdk\ndk`）、CMake（>=3.22）和 Ninja。项目在 [`mnn-source.json`](mnn-source.json) 锁定 MNN 3.6.1 源码版本和 commit；从 `messageAIHelper` 根目录用 PowerShell 执行以下命令准备干净源码：
+
+```powershell
+$lock = Get-Content .\localllm\mnn-source.json -Raw | ConvertFrom-Json
+git clone --filter=blob:none --no-checkout $lock.repository .\localllm\build\mnn-src
+git -C .\localllm\build\mnn-src fetch --depth=1 origin $lock.commit
+git -C .\localllm\build\mnn-src checkout --detach $lock.commit
+powershell -ExecutionPolicy Bypass -File .\localllm\build_native.ps1
+```
+
+脚本校验源码 commit 与锁文件一致，构建仅限 `arm64-v8a`、默认最多两个并行任务；`-NdkRoot` 可覆盖 NDK 路径、`-Jobs` 可调整并行度、`-Clean` 可清除本地构建目录。MNN 与 JNI 都启用 `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON` 和 `-Wl,-z,max-page-size=16384`，且 `verify_16kb.py` 在构建成功后检查所有 PT_LOAD，失败时不拷贝产物。`libc++_shared.so` 使用 Android NDK 预编译版本。注意：本流程验证 ELF 对齐；APK ZIP 对齐和真实设备行为仍需单独验证。
 
 ## 移除方式
 
