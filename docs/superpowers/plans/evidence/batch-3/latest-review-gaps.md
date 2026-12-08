@@ -23,7 +23,9 @@ The tests check persisted transaction status and event counts. Preview UI restor
 
 ## Priority 2 — Backend and release parity
 
-Kotlin fallback exists when packaged Python is absent; most experimental acceptance used the APK's Termux payload, not the formal pinned/reproducible release artifact. Run the same mixed recurrence fixture through each declared backend; assert exact row IDs/projection, preview/cancel/apply/undo outcomes, and that tests actually selected the intended backend. Document whether runtime absence means Kotlin fallback or fail-closed for release.
+On 2026-12-09, the ARM64 API 35 emulator passed all 33 organizer integration tests with the experimental packaged Python payload. The paired recurrence tests seed 43 items and check the same 40 effective IDs in order, their recurrence fields, and the preview, cancel, apply and undo outcomes. The packaged test records the successful Python script calls through an explicitly configured controller. Factory-based tests in the same suite cover the app's normal organizer wiring.
+
+The activity recreation test now allows 30 seconds for the preview because its original 10-second test window elapsed during Python operations on the emulator. Production timeouts are unchanged. Kotlin fallback exists when packaged Python is absent. Running this suite with the pinned release payload and validating physical-device behavior remain open.
 
 ## Evidence boundary
 

@@ -1,5 +1,6 @@
 package com.example.qqaihelper.agent
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.DialogInterface
@@ -30,8 +31,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.Clock
+import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleDbHelper
 import com.example.qqaihelper.tools.BuiltInOrganizerScripts
 import com.example.qqaihelper.ui.OrganizeController
@@ -186,7 +191,7 @@ class OrganizeProductionIntegrationTest {
                             as? DialogFragment)?.dialog as? AlertDialog
                     }
                     suspend fun awaitConfirmation(phase: String) {
-                        val ready = kotlinx.coroutines.withTimeoutOrNull(10_000) {
+                        val ready = kotlinx.coroutines.withTimeoutOrNull(30_000) {
                             var visible = false
                             while (!visible) {
                                 scenario.onActivity { activity ->
@@ -287,6 +292,270 @@ class OrganizeProductionIntegrationTest {
         } finally {
             second.close()
         }
+    }
+
+    @Test fun kotlinRecurringOrganizerReviewsCancelsAppliesAndUndoes() = runBlocking {
+        checkRecurringOrganizer(packaged = false)
+    }
+
+    @Test fun packagedTermuxRecurringOrganizerReviewsCancelsAppliesAndUndoes() = runBlocking {
+        org.junit.Assume.assumeTrue(
+            "Packaged Termux runtime required",
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true"
+        )
+        checkRecurringOrganizer(packaged = true)
+    }
+
+    private suspend fun checkRecurringOrganizer(packaged: Boolean) {
+        val now = "2035-01-02T03:04:05.000Z"
+        val past = "2035-01-01T03:04:05.000Z"
+        val tomorrow = "2035-01-03T03:04:05.000Z"
+        val later = "2099-01-01T00:00:00.000Z"
+        val weekly = "FREQ=WEEKLY;BYDAY=WE"
+        val daily = "FREQ=DAILY"
+        val mergedTitle = "Combined meeting notes"
+        val eventTitle = "Follow-up review"
+        val graph = AppGraph(context, object : Clock {
+            override fun now() = Instant.parse(now).toEpochMilli()
+        })
+        var taskForCleanup: Long? = null
+        try {
+            graph.ensureColdStart()
+            val db = graph.helper.writableDatabase
+            val oldEvent = graph.events.createManual("Current event", null, null, graph.clock.now())
+            // Keep 40 effective rows alongside an expired, a completed, and a deleted row.
+            val ids = (1..43).associateWith { number ->
+                db.insertOrThrow("item", null, ContentValues().apply {
+                    val type = when (number) {
+                        3, 5 -> "schedule"
+                        4, 6 -> "task"
+                        else -> "memo"
+                    }
+                    put("title", "$type $number")
+                    put("type", type)
+                    val due = when (number) {
+                        3, 4 -> past
+                        5 -> "2000-01-01T03:04:05.000Z"
+                        else -> later
+                    }
+                    put("due", due)
+                    put("created_at", due.coerceAtMost(past))
+                    put("content", "Original content $number")
+                    if (number == 3) {
+                        put("next_occurrence", tomorrow)
+                        put("rrule", weekly)
+                    }
+                    if (number == 4 || number == 5) {
+                        put("event_id", oldEvent)
+                        // The expired occurrence also predates the device clock used by the Kotlin writer.
+                        put("next_occurrence", if (number == 4) now else "2000-01-02T03:04:05.000Z")
+                        put("rrule", daily)
+                    }
+                    if (number == 6) put("done", 1)
+                    if (number == 7) put("deleted_at", past)
+                })
+            }
+            val task = ids.getValue(4)
+            taskForCleanup = task
+            val sources = listOf(ids.getValue(1), ids.getValue(2))
+            val effectiveIds = (listOf(4, 3, 1, 2) + (8..43)).map(ids::getValue)
+
+            fun assertProjection(rows: JSONArray) {
+                assertEquals(effectiveIds, (0 until rows.length()).map { rows.getJSONObject(it).getLong("id") })
+                val taskRow = rows.getJSONObject(0)
+                assertEquals("TASK", taskRow.getString("type"))
+                assertEquals(oldEvent, taskRow.getLong("event_id"))
+                assertEquals(past, taskRow.getString("due"))
+                assertEquals(now, taskRow.getString("next_occurrence"))
+                assertEquals(daily, taskRow.getString("rrule"))
+                val scheduleRow = rows.getJSONObject(1)
+                assertEquals("SCHEDULE", scheduleRow.getString("type"))
+                assertEquals(past, scheduleRow.getString("due"))
+                assertEquals(tomorrow, scheduleRow.getString("next_occurrence"))
+                assertEquals(weekly, scheduleRow.getString("rrule"))
+                for (index in 2 until rows.length()) {
+                    val memo = rows.getJSONObject(index)
+                    assertEquals("MEMO", memo.getString("type"))
+                    assertEquals(later, memo.getString("due"))
+                    assertEquals(JSONObject.NULL, memo.get("next_occurrence"))
+                    assertEquals(JSONObject.NULL, memo.get("rrule"))
+                }
+            }
+
+            var rounds = 0
+            val model = object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                    val request = JSONObject(user)
+                    val observations = request.getJSONArray("observations")
+                    val round = rounds++ % 5
+                    assertEquals(round, observations.length())
+                    fun result(index: Int, tool: String): JSONObject {
+                        val observation = observations.getJSONObject(index)
+                        assertEquals(tool, observation.getString("tool"))
+                        return observation.getJSONObject("result")
+                    }
+                    return when (round) {
+                        0 -> {
+                            assertProjection(request.getJSONArray("effective_items"))
+                            """{"tool":"query_effective_items","args":{}}"""
+                        }
+                        1 -> {
+                            assertProjection(result(0, "query_effective_items").getJSONArray("items"))
+                            """{"tool":"merge_items","args":{"ids":[${sources.joinToString(",")}],"title":"$mergedTitle"}}"""
+                        }
+                        2 -> {
+                            assertTrue(result(1, "merge_items").getBoolean("staged"))
+                            """{"tool":"create_event","args":{"title":"$eventTitle"}}"""
+                        }
+                        3 -> {
+                            val ref = result(2, "create_event").getString("event_ref")
+                            """{"tool":"attach_item","args":{"item_id":$task,"event_ref":"$ref"}}"""
+                        }
+                        else -> {
+                            assertTrue(result(3, "attach_item").getBoolean("staged"))
+                            """{"final":"preview-ready"}"""
+                        }
+                    }
+                }
+            }
+
+            val pythonCalls = mutableListOf<String>()
+            val flow = if (packaged) packagedRecurringOrganizer(graph, model, pythonCalls) else {
+                OrganizeController(graph, model, vault,
+                    pythonCreateEvent = null, pythonEventReader = null, pythonItemReader = null,
+                    loadPythonTools = { null }, loadWriters = { null }, loadTransactions = { null })
+            }
+            val proposalScripts = listOf(
+                "organize_effective_items.py", "organize_begin_transaction.py", "organize_effective_items.py",
+                "organize_create_event.py", "organize_stage_operation.py",
+                "organize_create_event.py", "organize_stage_operation.py",
+                "organize_create_event.py", "organize_stage_operation.py"
+            )
+            fun assertPythonCalls(expected: List<String>) {
+                assertEquals(if (packaged) expected else emptyList<String>(), pythonCalls.toList())
+                pythonCalls.clear()
+            }
+
+            fun persistedIds() = db.rawQuery("SELECT id FROM item ORDER BY id", null).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.getLong(0)) }
+            }
+            val beforeItems = ids.values.map { checkNotNull(graph.items.get(it)) }
+            val beforeEvent = checkNotNull(graph.events.get(oldEvent))
+            fun assertOriginalRows() {
+                assertEquals(ids.values.toList(), persistedIds())
+                assertEquals(beforeItems, ids.values.map(graph.items::get))
+                assertEquals(listOf(oldEvent), graph.events.listWithSummary().map { it.id })
+                assertEquals(beforeEvent, graph.events.get(oldEvent))
+                assertEquals(effectiveIds, graph.items.queryEffective(graph.clock.now()).map { it.id })
+            }
+            suspend fun propose(): OrganizeController.Review {
+                val review = flow.propose("Merge meeting notes and move the recurring task into a new event")
+                assertPythonCalls(proposalScripts)
+                assertEquals(ChangeTransactionStore.Status.PROPOSED, graph.changeTransactions.status(review.id))
+                val changes = review.changes.map { it.description }
+                assertEquals(3, changes.size)
+                assertTrue(changes[0].contains(mergedTitle))
+                assertTrue(changes[1].contains(eventTitle))
+                assertTrue(changes[2].contains("\"$eventTitle\" (new event)"))
+                assertOriginalRows()
+                return review
+            }
+
+            val cancelled = propose()
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.cancel(cancelled))
+            assertPythonCalls(listOf("organize_rollback_transaction.py"))
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, graph.changeTransactions.status(cancelled.id))
+            assertOriginalRows()
+            assertNull(flow.latestUndo())
+
+            val confirmed = propose()
+            assertNotEquals(cancelled.id, confirmed.id)
+            assertEquals(10, rounds)
+            assertEquals(ChangeTransactionStore.Status.APPLIED, flow.apply(confirmed).status)
+            assertPythonCalls(listOf("organize_commit.py"))
+            assertEquals(ChangeTransactionStore.Status.APPLIED, graph.changeTransactions.status(confirmed.id))
+            val events = graph.events.listWithSummary()
+            val created = events.single { it.id != oldEvent }
+            assertEquals(eventTitle, created.title)
+            assertEquals("active", created.status)
+            assertEquals(1, created.itemCount)
+            assertEquals(1, created.taskOpen)
+            assertEquals("archived", events.single { it.id == oldEvent }.status)
+            val effective = graph.items.queryEffective(graph.clock.now())
+            val merged = effective.single { it.title == mergedTitle }
+            assertEquals(ItemType.MEMO, merged.type)
+            assertEquals(later, merged.due)
+            val sourceIds = JSONObject(checkNotNull(merged.sourceItems)).getJSONArray("source_ids")
+            assertEquals(sources, (0 until sourceIds.length()).map(sourceIds::getLong))
+            assertEquals(ids.values.toList() + merged.id, persistedIds())
+            assertEquals(effectiveIds.filterNot { it in sources } + merged.id, effective.map { it.id })
+            assertEquals(beforeItems.map { item ->
+                when (item.id) {
+                    task -> item.copy(eventId = created.id)
+                    in sources -> item.copy(mergedInto = merged.id)
+                    else -> item
+                }
+            }, ids.values.map(graph.items::get))
+            assertEquals(confirmed.id, flow.latestUndo())
+
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, flow.undo(confirmed.id).status)
+            assertPythonCalls(listOf("organize_undo.py"))
+            assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, graph.changeTransactions.status(confirmed.id))
+            assertOriginalRows()
+            assertNull(flow.latestUndo())
+        } finally {
+            taskForCleanup?.let { com.example.qqaihelper.reminder.ReminderScheduler(context).cancel(it) }
+            graph.close()
+        }
+    }
+
+    private fun packagedRecurringOrganizer(
+        graph: AppGraph,
+        model: LlmClient,
+        calls: MutableList<String>
+    ): OrganizeController {
+        val root = File(vaultDir, "packaged")
+        val scripts = BuiltInOrganizerScripts(File(root, "scripts"), context.assets).install().associateBy(File::getName)
+        val effective = scripts.getValue("organize_effective_items.py")
+        val visible = scripts.getValue("organize_list_items.py")
+        val events = scripts.getValue("organize_list_events.py")
+        val similar = scripts.getValue("organize_similar_items.py")
+        val actual = checkNotNull(PackagedPythonRuntime(
+            File(context.applicationInfo.nativeLibraryDir), File(root, "runtime"), context.assets::open
+        ).open(scripts.values, largeReadScripts = listOf(effective, visible, events, similar))) {
+            "Packaged organizer requires the APK's Python executable and bootstrap payload"
+        }
+        val recordingRunner = object : PythonRunner {
+            override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                val script = File(argv[1])
+                assertEquals(scripts.getValue(script.name).absolutePath, script.absolutePath)
+                val result = actual.run(argv, timeoutMs)
+                assertTrue("Packaged ${script.name} must complete successfully",
+                    result is PythonResult.Completed && result.exitCode == 0)
+                calls += script.name
+                return result
+            }
+        }
+        val requests = File(root, "requests")
+        return OrganizeController(graph, model, vault,
+            loadPythonTools = {
+                OrganizeController.PythonTools(
+                    PythonCreateEventTool(scripts.getValue("organize_create_event.py"), recordingRunner),
+                    PythonEventReader(events, graph.databaseFile, recordingRunner),
+                    PythonItemReader(visible, effective, graph.databaseFile, recordingRunner, similar),
+                    PythonStageOperation(scripts.getValue("organize_stage_operation.py"), recordingRunner)
+                )
+            },
+            loadWriters = {
+                OrganizeController.Writers(
+                    PythonOrganizerWriter(scripts.getValue("organize_commit.py"), requests, recordingRunner),
+                    PythonOrganizerWriter(scripts.getValue("organize_undo.py"), requests, recordingRunner)
+                )
+            },
+            loadTransactions = {
+                PythonBeginTransaction(scripts.getValue("organize_begin_transaction.py"),
+                    scripts.getValue("organize_rollback_transaction.py"), recordingRunner)
+            })
     }
 
     @Test fun packagedTermuxReadsFortyItemsAndSupportsReviewAndUndo() = runBlocking {
