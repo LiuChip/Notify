@@ -42,87 +42,105 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         val graph = HomeActivity.graphFor(appContext)
         val repository = ToolRepository(graph.helper, File(appContext.noBackupFilesDir, "tools"))
         var reviewing = false
+        lateinit var refresh: () -> Unit
+        lateinit var review: (ToolRepository.Tool) -> Unit
 
         fun showMessage(resource: Int) {
             message.setText(resource)
             message.isVisible = true
         }
 
-        fun review(tool: ToolRepository.Tool, button: View) {
-            if (reviewing) return
-            reviewing = true
+        refresh = {
             scope.launch {
-                val review = try {
-                    withContext(Dispatchers.IO) { repository.reviewReplacement(tool.id) }
+                val tools = try {
+                    withContext(Dispatchers.IO) { repository.listByLru() }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    reviewing = false
-                    showMessage(R.string.tools_review_unavailable)
+                } catch (e: Exception) {
+                    Log.w("ToolsFragment", "Could not read tool catalog", e)
+                    showMessage(R.string.tools_catalog_read_error)
                     return@launch
                 }
-                var confirming = false
-                reviewDialog = showReplacementReview(review) {
-                    confirming = true
-                    scope.launch {
-                        try {
-                            withContext(Dispatchers.IO) {
-                                repository.approveReviewedReplacement(
-                                    review, "local-device-user", Instant.ofEpochMilli(graph.clock.now()).toString(),
-                                )
+                catalog.removeAllViews()
+                if (tools.isEmpty()) showMessage(R.string.tools_catalog_empty)
+                else {
+                    message.isVisible = false
+                    tools.forEach { tool ->
+                        catalog.addTool(tool, repository, { review(tool) }) { id, enabled ->
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        repository.setStatus(id, if (enabled) ToolRepository.STATUS_NORMAL else ToolRepository.STATUS_STALE)
+                                    }
+                                    showMessage(if (enabled) R.string.tools_status_enabled else R.string.tools_status_disabled)
+                                    refresh()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    showMessage(R.string.tools_status_failed)
+                                }
                             }
-                            button.isVisible = false
-                            showMessage(R.string.tools_review_success)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            showMessage(R.string.tools_review_failed)
-                        } finally {
-                            reviewing = false
                         }
-                    }
-                }.also { dialog ->
-                    dialog.setOnDismissListener {
-                        reviewDialog = null
-                        if (!confirming) reviewing = false
                     }
                 }
             }
         }
 
-        scope.launch {
-            val tools = try {
-                withContext(Dispatchers.IO) { repository.listByLru() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("ToolsFragment", "Could not read tool catalog", e)
-                showMessage(R.string.tools_catalog_read_error)
-                return@launch
-            }
-            if (tools.isEmpty()) {
-                showMessage(R.string.tools_catalog_empty)
-            } else {
-                tools.forEach { tool -> catalog.addTool(tool, ::review) }
+        review = { tool ->
+            if (!reviewing) {
+                reviewing = true
+                scope.launch {
+                    val result = try {
+                        withContext(Dispatchers.IO) { repository.reviewReplacement(tool.id) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        reviewing = false
+                        showMessage(R.string.tools_review_unavailable)
+                        return@launch
+                    }
+                    var confirming = false
+                    reviewDialog = showReplacementReview(result) {
+                        confirming = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    repository.approveReviewedReplacement(result, "local-device-user", Instant.ofEpochMilli(graph.clock.now()).toString())
+                                }
+                                showMessage(R.string.tools_review_success)
+                                refresh()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                showMessage(R.string.tools_review_failed)
+                            } finally {
+                                reviewing = false
+                            }
+                        }
+                    }.also { dialog ->
+                        dialog.setOnDismissListener {
+                            reviewDialog = null
+                            if (!confirming) reviewing = false
+                        }
+                    }
+                }
             }
         }
+        refresh()
     }
 
     private fun showReplacementReview(review: ToolRepository.ReplacementReview, confirm: () -> Unit): AlertDialog {
         val context = requireContext()
         val content = TextView(context).apply {
-            // Plain text, with script lines preserved for review.
             typeface = Typeface.MONOSPACE
             val spacing = resources.getDimensionPixelSize(R.dimen.tools_catalog_spacing)
             setPadding(spacing, spacing, spacing, spacing)
-            text = getString(
-                R.string.tools_review_details,
+            text = getString(R.string.tools_review_details,
                 review.predecessor.name,
                 review.candidate.extensions.joinToString(", ") { ".$it" },
                 review.predecessor.description,
                 review.candidate.description,
-                review.source,
-            )
+                review.source)
         }
         return MaterialAlertDialogBuilder(context)
             .setTitle(R.string.tools_review_action)
@@ -132,7 +150,12 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
             .show()
     }
 
-    private fun LinearLayout.addTool(tool: ToolRepository.Tool, review: (ToolRepository.Tool, View) -> Unit) {
+    private fun LinearLayout.addTool(
+        tool: ToolRepository.Tool,
+        repository: ToolRepository,
+        review: () -> Unit,
+        status: (Long, Boolean) -> Unit,
+    ) {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val spacing = resources.getDimensionPixelSize(R.dimen.tools_catalog_spacing)
@@ -151,11 +174,22 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
             TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
             text = tool.description
         })
-        if (tool.status == ToolRepository.STATUS_PENDING && tool.predecessorId != null) {
-            row.addView(MaterialButton(context).apply {
-                setText(R.string.tools_review_action)
-                setOnClickListener { review(tool, it) }
+        if (tool.predecessorId != null) {
+            val approval = repository.approvalFor(tool.id)
+            row.addView(TextView(context).apply {
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                text = if (approval == null) getString(R.string.tools_replacement_unapproved)
+                else getString(R.string.tools_replacement_approved, approval.approvedBy, approval.approvedAt)
             })
+        }
+        if (tool.status == ToolRepository.STATUS_PENDING && tool.predecessorId != null) {
+            row.addView(MaterialButton(context).apply { setText(R.string.tools_review_action); setOnClickListener { review() } })
+        }
+        if (tool.status == ToolRepository.STATUS_NORMAL && !tool.builtin) {
+            row.addView(MaterialButton(context).apply { setText(R.string.tools_status_disable_action); setOnClickListener { status(tool.id, false) } })
+        } else if (tool.status == ToolRepository.STATUS_STALE && !tool.builtin &&
+            (tool.predecessorId == null || repository.approvalFor(tool.id) == null)) {
+            row.addView(MaterialButton(context).apply { setText(R.string.tools_status_enable_action); setOnClickListener { status(tool.id, true) } })
         }
         addView(row)
     }

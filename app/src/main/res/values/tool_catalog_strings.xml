@@ -9,4 +9,11 @@
     <string name="tools_review_unavailable">无法审核此替换版本。源码可能不可用或过大。</string>
     <string name="tools_review_failed">无法批准此替换版本，请重新审核。</string>
     <string name="tools_review_success">已批准替换版本。</string>
+    <string name="tools_replacement_unapproved">替换版本待审核</string>
+    <string name="tools_replacement_approved">替换版本已批准 · %1$s · %2$s</string>
+    <string name="tools_status_enable_action">启用工具</string>
+    <string name="tools_status_disable_action">停用工具</string>
+    <string name="tools_status_enabled">工具已启用。</string>
+    <string name="tools_status_disabled">工具已停用。</string>
+    <string name="tools_status_failed">无法更改工具状态。</string>
 </resources>

@@ -68,6 +68,21 @@ class ToolsFragmentTest {
     }
 
     @Test
+    fun catalogShowsPerReplacementApprovalAndCanDisableActiveTool() = withReplacement { scenario, repository, candidate ->
+        val dialog = scenario.openReview()
+        scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+        scenario.awaitToolsText("Replacement approved.")
+        scenario.awaitToolsText("Replacement approved · local-device-user")
+        scenario.onActivity { activity ->
+            val matches = ArrayList<View>()
+            activity.toolsView().findViewsWithText(matches, "Disable tool")
+            matches.single().performClick()
+        }
+        scenario.awaitToolsText("Tool disabled.")
+        assertEquals(ToolRepository.STATUS_STALE, repository.get(candidate.id)?.status)
+    }
+
+    @Test
     fun replacementRequiresExplicitConfirmation() = withReplacement { scenario, repository, candidate ->
         scenario.openReview().let { dialog ->
             assertTrue(visibleText(dialog.window!!.decorView).any { it.contains("# reviewed source") })

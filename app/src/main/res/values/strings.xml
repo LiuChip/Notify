@@ -359,4 +359,11 @@
     <string name="ai_image_model_key_saved">同一站点可留空以保留已存密钥</string>
     <string name="ai_image_model_name">模型名称</string>
     <string name="ai_image_model_invalid">请检查 HTTPS 接口、密钥和模型名称；更换站点时请输入密钥。</string>
+    <string name="tools_replacement_unapproved">替代版本待审核</string>
+    <string name="tools_replacement_approved">替代版本已批准 · %1$s · %2$s</string>
+    <string name="tools_status_enable_action">启用工具</string>
+    <string name="tools_status_disable_action">停用工具</string>
+    <string name="tools_status_enabled">工具已启用。</string>
+    <string name="tools_status_disabled">工具已停用。</string>
+    <string name="tools_status_failed">无法更改工具状态。</string>
 </resources>

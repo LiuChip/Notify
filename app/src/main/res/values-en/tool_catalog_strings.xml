@@ -8,4 +8,11 @@
     <string name="tools_review_unavailable">This replacement cannot be reviewed. Its source may be unavailable or too large.</string>
     <string name="tools_review_failed">Could not approve this replacement. Review it again.</string>
     <string name="tools_review_success">Replacement approved.</string>
+    <string name="tools_replacement_unapproved">Replacement pending review</string>
+    <string name="tools_replacement_approved">Replacement approved · %1$s · %2$s</string>
+    <string name="tools_status_enable_action">Enable tool</string>
+    <string name="tools_status_disable_action">Disable tool</string>
+    <string name="tools_status_enabled">Tool enabled.</string>
+    <string name="tools_status_disabled">Tool disabled.</string>
+    <string name="tools_status_failed">Could not change tool status.</string>
 </resources>
