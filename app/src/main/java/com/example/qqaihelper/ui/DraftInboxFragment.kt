@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -28,7 +29,11 @@ class DraftInboxFragment : Fragment() {
     override fun onViewCreated(view: View, state: Bundle?) {
         val empty = view.findViewById<TextView>(R.id.draftInboxEmpty)
         val adapter = DraftInboxAdapter(
-            onAccept = { viewModel.accept(it.id) },
+            onAccept = {
+                if (!viewModel.accept(it.id)) {
+                    Toast.makeText(requireContext(), R.string.draft_proposal_invalid, Toast.LENGTH_LONG).show()
+                }
+            },
             onDismiss = { viewModel.dismiss(it.id) }
         )
         view.findViewById<RecyclerView>(R.id.draftInboxList).apply {
@@ -39,6 +44,16 @@ class DraftInboxFragment : Fragment() {
             adapter.submitList(entries)
             empty.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
         }
+        viewModel.editDraftId.observe(viewLifecycleOwner) { id ->
+            if (id != null) {
+                viewModel.editOpened()
+                startActivity(ItemEditActivity.createDraftIntent(requireContext(), id))
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
         viewModel.refresh()
     }
 }

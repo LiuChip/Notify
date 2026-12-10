@@ -98,6 +98,23 @@ class DecisionApplier(
         }.also(::syncReminders)
     }
 
+    /** Applies already-parsed document decisions together, with no model calls under the write lock. */
+    internal fun applyDocumentBatch(
+        decisions: List<Pair<AnalysisRequest, Decision>>,
+        ensureActive: () -> Unit
+    ): List<AnalysisResult> {
+        val db = helper.writableDatabase
+        return db.inTransaction {
+            val now = clock.now()
+            decisions.map { (request, decision) ->
+                ensureActive()
+                // Include any items staged by earlier chunks in the conflict check.
+                val effective = itemRepository.queryEffective(now)
+                applyInTransaction(request, decision, effective, null, db, now)
+            }.also { ensureActive() }
+        }.also { results -> results.forEach(::syncReminders) }
+    }
+
     /** Returns null only when no writes were made and the caller must replan. */
     internal fun applyQueuedNotification(
         request: AnalysisRequest,

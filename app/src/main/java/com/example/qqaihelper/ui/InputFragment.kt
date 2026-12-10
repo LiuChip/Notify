@@ -181,6 +181,9 @@ class InputFragment : Fragment() {
             result.text = when (state) {
                 is AnalysisState.Success -> "已创建 ${state.itemIds.size} 条"
                 is AnalysisState.Draft -> "已转入草稿"
+                is AnalysisState.DocumentResult -> getString(
+                    R.string.pdf_analysis_result, state.itemIds.size, state.draftIds.size
+                )
                 is AnalysisState.Ignored -> "已忽略（仅记录审计）"
                 is AnalysisState.Error -> state.message
                 else -> ""
@@ -272,7 +275,9 @@ class InputFragment : Fragment() {
                 val session = DocumentPreviewSession(uri.toString(), preview)
                 try {
                     documentDialog = if (format == DocumentFormat.PDF) {
-                        showPdfPreviewDialog(requireContext(), session) { /* Preview only. */ }
+                        showPdfPreviewDialog(requireContext(), session) { document ->
+                            viewModel.analyzeConfirmedPdf(document.toAnalysisChunks(), document.documentUri)
+                        }
                     } else {
                         showDocxPreviewDialog(requireContext(), session) { document ->
                             viewModel.analyzeConfirmedDocument(document.text, document.documentUri)

@@ -33,4 +33,6 @@
     <string name="item_edit_event_invalid">所选事件已不可用，请选择其他事件或未归类。</string>
     <string name="item_edit_save_failed">未能保存条目。请重试。</string>
     <string name="item_edit_reminder_failed">条目已保存，但未能同步系统提醒。</string>
+    <string name="draft_proposal_invalid">此草稿的建议无法转换为条目。</string>
+    <string name="draft_new_event">新建事件</string>
 </resources>

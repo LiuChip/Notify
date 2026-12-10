@@ -29,6 +29,7 @@ class ToolRepository(
         val failureCount: Int,
         val builtin: Boolean,
         val predecessorId: Long?,
+        val recoveryReason: String?,
     )
 
     data class Approval(val approvedBy: String, val approvedAt: String)
@@ -162,7 +163,12 @@ class ToolRepository(
         }
     }
 
-    internal data class ReplacementReview(val candidate: Tool, val predecessor: Tool, val source: String)
+    internal data class ReplacementReview(
+        val candidate: Tool,
+        val predecessor: Tool,
+        val source: String,
+        val predecessorSource: String?,
+    )
 
     internal fun canReviewReplacement(candidate: Tool): Boolean {
         if (candidate.status != STATUS_PENDING) return false
@@ -175,7 +181,17 @@ class ToolRepository(
         val predecessorId = checkNotNull(candidate.predecessorId) { "Tool is not a replacement" }
         val predecessor = checkNotNull(get(predecessorId)) { "Predecessor no longer exists" }
         replacementEligibilityError(helper.readableDatabase, candidate, predecessor)?.let { error(it) }
-        return ReplacementReview(candidate, predecessor, readReviewSource(candidate))
+        return ReplacementReview(candidate, predecessor, readReviewSource(candidate), readPredecessorSource(predecessor))
+    }
+
+    private fun readPredecessorSource(tool: Tool): String? = try {
+        readReviewSource(tool)
+    } catch (_: java.io.IOException) {
+        null
+    } catch (_: IllegalStateException) {
+        null
+    } catch (_: SecurityException) {
+        null
     }
 
     private fun replacementEligibilityError(db: SQLiteDatabase, candidate: Tool, predecessor: Tool): String? {
@@ -199,14 +215,20 @@ class ToolRepository(
         arrayOf(name, STATUS_NORMAL),
     ).use { it.moveToFirst() }
 
-    private fun readReviewSource(candidate: Tool): String {
+    internal fun readManualRepairSource(toolId: Long): String {
+        val tool = get(toolId) ?: throw NoSuchElementException("Unknown tool: $toolId")
+        check(!tool.builtin && tool.status == STATUS_STALE) { "Only stale third-party tools can be edited" }
+        return readReviewSource(tool)
+    }
+
+    private fun readReviewSource(tool: Tool): String {
         val directory = toolsDirectory.canonicalFile
-        val file = File(directory, "${candidate.id}.py")
+        val file = if (tool.builtin) File(tool.scriptPath) else File(directory, "${tool.id}.py")
         val path = file.toPath()
-        check(file.path == candidate.scriptPath && file.canonicalFile == file &&
+        check(file.path == tool.scriptPath && file.parentFile == directory && file.canonicalFile == file &&
             Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) { "Replacement source is unavailable" }
         val bytes = Files.newInputStream(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
-            val buffer = ByteArray(64 * 1024 + 1)
+            val buffer = ByteArray(MAX_REVIEW_SOURCE_BYTES + 1)
             var size = 0
             while (size < buffer.size) {
                 val count = input.read(buffer, size, buffer.size - size)
@@ -243,7 +265,10 @@ class ToolRepository(
             replacementEligibilityError(db, candidate, predecessor)?.let { error(it) }
             if (review != null) {
                 check(candidate == review.candidate && predecessor == review.predecessor &&
-                    readReviewSource(candidate) == review.source) { "Replacement changed since review" }
+                    readReviewSource(candidate) == review.source &&
+                    readPredecessorSource(predecessor) == review.predecessorSource) {
+                    "Replacement changed since review"
+                }
             }
             check(db.update("tool", ContentValues().apply {
                 put("status", STATUS_NORMAL)
@@ -352,6 +377,69 @@ class ToolRepository(
         }
     }
 
+    /** Persist third-party execution failures and make the third consecutive failure stale. */
+    internal fun recordThirdPartyFailure(id: Long, reason: String): String {
+        require(reason.isNotBlank()) { "A recovery reason is required" }
+        val changed = helper.writableDatabase.compileStatement(
+            "UPDATE tool SET failure_count=failure_count+1, recovery_reason=?, " +
+                "status=CASE WHEN ?='sample_mismatch' OR failure_count+1>=3 THEN 'stale' ELSE status END " +
+                "WHERE id=? AND builtin=0 AND status='normal'",
+        ).use { statement ->
+            statement.bindString(1, reason)
+            statement.bindString(2, reason)
+            statement.bindLong(3, id)
+            statement.executeUpdateDelete()
+        }
+        check(changed == 1) { "Only active third-party tools can record execution failures" }
+        return checkNotNull(get(id)).status
+    }
+
+    /** Clear the consecutive failure streak after a successful active third-party execution. */
+    internal fun recordThirdPartySuccess(id: Long) {
+        val changed = helper.writableDatabase.update(
+            "tool",
+            ContentValues().apply { put("failure_count", 0); putNull("recovery_reason") },
+            "id=? AND builtin=0 AND status=?",
+            arrayOf(id.toString(), STATUS_NORMAL),
+        )
+        check(changed == 1) { "Only active third-party tools can record execution success" }
+    }
+
+    internal fun recoveryReason(id: Long): String? = helper.readableDatabase.query(
+        "tool", arrayOf("recovery_reason"), "id=?", arrayOf(id.toString()), null, null, null,
+    ).use { cursor ->
+        if (!cursor.moveToFirst() || cursor.isNull(0)) null else cursor.getString(0)
+    }
+
+    /** Register the APK-owned converter without resetting status or usage on restart. */
+    internal fun registerDocxHealthSample(script: File, sample: File, digest: String) {
+        val root = ensurePrivateToolsDirectory()
+        require(script.parentFile?.canonicalFile == root && sample.parentFile?.canonicalFile == root)
+        require(Files.isRegularFile(script.toPath(), LinkOption.NOFOLLOW_LINKS))
+        require(Files.isRegularFile(sample.toPath(), LinkOption.NOFOLLOW_LINKS))
+        require(HEALTH_DIGEST.matches(digest))
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            val metadata = ContentValues().apply {
+                put("sample_path", sample.canonicalPath)
+                put("expected_sha256", digest)
+            }
+            if (db.update("tool", metadata, "builtin=1 AND script_path=?", arrayOf(script.canonicalPath)) == 0) {
+                metadata.put("builtin", 1)
+                metadata.put("script_path", script.canonicalPath)
+                metadata.put("name", "DOCX to Markdown")
+                metadata.put("extensions_json", "[\"docx\"]")
+                metadata.put("description", "Convert a Word document to Markdown locally")
+                metadata.put("status", STATUS_NORMAL)
+                db.insertOrThrow("tool", null, metadata)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     internal data class HealthSample(val file: File, val expectedSha256: String, val storedPath: String)
 
     internal fun builtInHealthSample(id: Long): HealthSample? {
@@ -366,11 +454,12 @@ class ToolRepository(
         val (path, digest) = metadata
         if (!HEALTH_DIGEST.matches(digest)) return null
         return try {
-            val root = toolsDirectory.canonicalFile.toPath()
+            val rootFile = toolsDirectory.canonicalFile
+            val root = rootFile.toPath()
             val stored = File(path)
-            if (!stored.isAbsolute) return null
+            if (!stored.isAbsolute || Files.isSymbolicLink(stored.toPath())) return null
             val file = stored.canonicalFile
-            if (!file.toPath().startsWith(root) || !file.isFile || !file.canRead()) return null
+            if (!file.toPath().startsWith(root) || !Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || !file.canRead()) return null
             HealthSample(file, digest, path)
         } catch (_: java.io.IOException) {
             null
@@ -379,9 +468,13 @@ class ToolRepository(
         }
     }
 
-    internal fun recordBuiltInHealth(tool: Tool, sample: HealthSample?, matched: Boolean): Boolean {
-        val outcome = if (matched) "success_count=success_count+1"
-            else "failure_count=failure_count+1, status='stale'"
+    internal fun recordBuiltInHealth(tool: Tool, sample: HealthSample?, matched: Boolean, executionSucceeded: Boolean): Boolean {
+        // Output contract changes stale immediately; transient execution failures stale after 3 consecutive runs.
+        val outcome = when {
+            matched -> "success_count=success_count+1, failure_count=0"
+            executionSucceeded -> "failure_count=failure_count+1, status='stale'"
+            else -> "failure_count=failure_count+1, status=CASE WHEN failure_count+1>=3 THEN 'stale' ELSE status END"
+        }
         val sampleSelection = if (sample == null) "" else " AND sample_path=? AND expected_sha256=?"
         return helper.writableDatabase.compileStatement(
             "UPDATE tool SET use_count=use_count+1, $outcome " +
@@ -440,10 +533,12 @@ class ToolRepository(
             predecessorId = getLong(getColumnIndexOrThrow("predecessor_id")).takeIf {
                 !isNull(getColumnIndexOrThrow("predecessor_id"))
             },
+            recoveryReason = getString(getColumnIndexOrThrow("recovery_reason")),
         )
     }
 
     companion object {
+        internal const val MAX_REVIEW_SOURCE_BYTES = 64 * 1024
         const val STATUS_PENDING = "pending"
         const val STATUS_NORMAL = "normal"
         const val STATUS_STALE = "stale"
@@ -453,7 +548,7 @@ class ToolRepository(
         private val ISO_UTC_PATTERN = Regex("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z")
         private val TOOL_COLUMNS = arrayOf(
             "id", "name", "extensions_json", "description", "script_path", "status", "last_used",
-            "use_count", "success_count", "failure_count", "builtin", "predecessor_id",
+            "use_count", "success_count", "failure_count", "builtin", "predecessor_id", "recovery_reason",
         )
     }
 }

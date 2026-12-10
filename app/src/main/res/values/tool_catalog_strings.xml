@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <dimen name="tools_catalog_spacing">12dp</dimen>
+    <string name="tools_health_action">检查内置工具</string>
+    <string name="tools_health_summary">工具体检：%1$d 个正常，%2$d 个失效，%3$d 个未知</string>
+    <string name="tools_health_failed">无法检查内置工具。</string>
     <string name="tools_catalog_empty">工具目录中暂无工具。</string>
     <string name="tools_catalog_read_error">无法加载工具目录。</string>
+    <item type="id" name="toolRepairSource" />
+    <string name="tools_repair_action">手动修复</string>
+    <string name="tools_repair_save">保存待审版本</string>
+    <string name="tools_repair_failed">无法保存或读取修复版本。请检查工具状态、第三方工具设置和源码大小。</string>
     <string name="tools_review_action">审核替换版本</string>
     <string name="tools_review_confirm">批准替换版本</string>
-    <string name="tools_review_details">工具：%1$s（%2$s）\n原版本：%3$s\n替换版本：%4$s\n\n批准会激活替换版本，并记录本机用户和时间。审核与批准均不会运行脚本。\n\n源码：\n%5$s</string>
+    <string name="tools_review_details">工具：%1$s（%2$s）\n原版本：%3$s\n替换版本：%4$s\n\n批准会激活替换版本，并记录本机用户和时间。审核与批准均不会运行脚本。\n\n原版源码：\n%5$s\n\n替换版源码：\n%6$s</string>
+    <string name="tools_review_previous_source_unavailable">无法读取原版源码。</string>
     <string name="tools_review_unavailable">无法审核此替换版本。源码可能不可用或过大。</string>
     <string name="tools_review_failed">无法批准此替换版本，请重新审核。</string>
     <string name="tools_review_success">已批准替换版本。</string>

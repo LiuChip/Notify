@@ -251,6 +251,81 @@ class TextInputIntegrationTest {
     }
 
     @Test
+    fun confirmedPdfChunksAreMergedAndAppliedAfterEveryAnalysisSucceeds() {
+        val clock = FixedClock(NOW)
+        var calls = 0
+        val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                calls++
+                return """{"action":"create","confidence":0.9,"reason":"PDF chunk $calls","title":"PDF item $calls","due_text":"2027-05-0${calls}T14:00:00.000Z","type":"task"}"""
+            }
+        }, clock)
+        val viewModel = InputViewModel(coordinator, DecisionApplier(items, events, drafts, helper, clock)) {
+            items.queryEffective(NOW)
+        }
+
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            viewModel.analyzeConfirmedPdf(listOf("First confirmed section", "Second confirmed section"), "content://test.pdf")
+        }
+        val state = awaitState(viewModel)
+
+        assertTrue("Unexpected analysis state: $state", state is AnalysisState.DocumentResult)
+        val result = state as AnalysisState.DocumentResult
+        assertEquals(2, calls)
+        assertEquals(2, result.itemIds.size)
+        assertTrue(result.draftIds.isEmpty())
+        assertEquals(setOf("PDF item 1", "PDF item 2"), result.itemIds.mapNotNull(items::get).map { it.title }.toSet())
+        assertEquals(2L, countRows("item"))
+    }
+
+    @Test
+    fun confirmedPdfChunksUseFullContextAndDoNotWriteUntilAllChunksAnalyze() {
+        val clock = FixedClock(NOW)
+        val existing = db.insertOrThrow("item", null, android.content.ContentValues().apply {
+            put("type", "memo")
+            put("title", "Existing agenda item")
+            put("due", "2028-01-01T00:00:00.000Z")
+            put("created_at", "2027-01-01T00:00:00.000Z")
+        })
+        profiles.insert("Existing profile fact", 0.9, "test", null, NOW)
+        var calls = 0
+        val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                calls++
+                val prompt = user
+                val effectiveJson = prompt.substringAfter("【当前有效日程】\n").substringAfter('\n').substringBefore('\n')
+                val effective = org.json.JSONArray(effectiveJson)
+                assertEquals(1, effective.length())
+                assertEquals(existing, effective.getJSONObject(0).getLong("id"))
+                assertTrue(prompt.contains("Existing profile fact"))
+                assertTrue(prompt.contains("Confirmed page $calls"))
+                if (calls == 1) {
+                    return """{"action":"create","confidence":0.9,"reason":"PDF","title":"First chunk","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
+                }
+                throw IllegalStateException("second chunk failed")
+            }
+        }, clock)
+        val viewModel = InputViewModel(coordinator, DecisionApplier(items, events, drafts, helper, clock)) {
+            items.queryEffective(NOW)
+        }
+
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            viewModel.analyzeConfirmedPdf(listOf("Confirmed page 1", "Confirmed page 2"), "content://test.pdf")
+        }
+        val state = awaitState(viewModel)
+
+        assertTrue("Unexpected analysis state: $state", state is AnalysisState.Error)
+        assertEquals(2, calls)
+        assertEquals(1L, countRows("item"))
+        assertEquals(0L, countRows("draft"))
+        assertEquals(0L, countRows("audit_log"))
+        db.rawQuery("SELECT use_count FROM profile LIMIT 1", null).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0L, it.getLong(0))
+        }
+    }
+
+    @Test
     fun confirmedDocumentAnalysisUsesEditedTextAndSharedContext() {
         val clock = FixedClock(NOW)
         val existing = db.insertOrThrow("item", null, android.content.ContentValues().apply {

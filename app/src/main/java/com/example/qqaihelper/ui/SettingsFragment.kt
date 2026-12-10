@@ -31,11 +31,17 @@ class SettingsFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        view.findViewById<View>(R.id.securitySettingsButton).setOnClickListener {
+            startActivity(Intent(requireContext(), SecuritySettingsActivity::class.java))
+        }
         view.findViewById<View>(R.id.profileSettingsButton).setOnClickListener {
             startActivity(Intent(requireContext(), ProfileActivity::class.java))
         }
         view.findViewById<View>(R.id.captureRulesSettingsButton).setOnClickListener {
             startActivity(Intent(requireContext(), RulesActivity::class.java))
+        }
+        view.findViewById<View>(R.id.securitySettingsButton).setOnClickListener {
+            startActivity(Intent(requireContext(), SecuritySettingsActivity::class.java))
         }
         view.findViewById<View>(R.id.legacyMainActivityButton).setOnClickListener {
             startActivity(Intent(requireContext(), MainActivity::class.java))

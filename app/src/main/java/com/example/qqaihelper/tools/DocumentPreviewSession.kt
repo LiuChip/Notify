@@ -4,7 +4,13 @@ import java.io.Closeable
 
 internal data class ConfirmedDocument(val text: String, val documentUri: String)
 internal data class PdfPreviewPage(val pageNumber: Int, val chunkIndex: Int, val text: String)
-internal data class ConfirmedPdfPreview(val documentUri: String, val pages: List<PdfPreviewPage>)
+internal data class ConfirmedPdfPreview(val documentUri: String, val pages: List<PdfPreviewPage>) {
+    fun toAnalysisChunks(): List<String> = pages.groupBy { it.chunkIndex }.values
+        .filter { chunk -> chunk.any { it.text.isNotBlank() } }
+        .map { chunk ->
+            chunk.joinToString("\n\n") { page -> "## Page ${page.pageNumber}\n\n${page.text}" }
+        }
+}
 
 /** Owns a local preview until the UI confirms or dismisses it. Use from a single thread. */
 internal class DocumentPreviewSession(

@@ -7,6 +7,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.qqaihelper.HomeActivity
 import java.time.Duration
 
 /** Registers background health checks separately from ordinary schedule maintenance. */
@@ -30,8 +31,7 @@ internal object ToolHealthScheduler {
 class ToolHealthWorker(context: Context, parameters: WorkerParameters) :
     CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
-        // There is no verified production Python runtime in the APK yet. Do not
-        // run scripts or record artificial health results in builds without it.
+        HomeActivity.graphFor(applicationContext).checkBuiltInToolHealth()
         return Result.success()
     }
 }

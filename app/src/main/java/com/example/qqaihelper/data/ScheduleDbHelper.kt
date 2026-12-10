@@ -126,7 +126,7 @@ class ScheduleDbHelper(
               failure_count   INTEGER NOT NULL DEFAULT 0,
               sample_path     TEXT,
               expected_sha256 TEXT,
-              builtin         INTEGER NOT NULL DEFAULT 0${if (version >= 4) ",\n              predecessor_id INTEGER REFERENCES tool(id) ON DELETE SET NULL,\n              approved_at TEXT,\n              approved_by TEXT" else ""}
+              builtin         INTEGER NOT NULL DEFAULT 0${if (version >= 4) ",\n              predecessor_id INTEGER REFERENCES tool(id) ON DELETE SET NULL,\n              approved_at TEXT,\n              approved_by TEXT" else ""}${if (version >= 5) ",\n              recovery_reason TEXT" else ""}
             )
             """.trimIndent()
         )
@@ -195,16 +195,19 @@ class ScheduleDbHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..3 && newVersion == DATABASE_VERSION) {
+        require(oldVersion in 1..4 && newVersion == DATABASE_VERSION) {
             "Unsupported schedule database upgrade: $oldVersion -> $newVersion"
         }
         if (oldVersion < 3) upgradeOrganizerMetadata(db)
-        val toolExists = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool'", null).use { it.moveToFirst() }
-        if (toolExists) upgradeToolsToV4(db)
-        else {
-            db.execSQL("CREATE TABLE tool (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, extensions_json TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL, script_path TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', last_used TEXT, use_count INTEGER NOT NULL DEFAULT 0, success_count INTEGER NOT NULL DEFAULT 0, failure_count INTEGER NOT NULL DEFAULT 0, sample_path TEXT, expected_sha256 TEXT, builtin INTEGER NOT NULL DEFAULT 0, predecessor_id INTEGER REFERENCES tool(id) ON DELETE SET NULL, approved_at TEXT, approved_by TEXT)")
-            db.execSQL("CREATE UNIQUE INDEX tool_one_normal_per_name ON tool(name) WHERE status='normal'")
+        if (oldVersion < 4) {
+            val toolExists = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool'", null).use { it.moveToFirst() }
+            if (toolExists) upgradeToolsToV4(db)
+            else {
+                db.execSQL("CREATE TABLE tool (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, extensions_json TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL, script_path TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', last_used TEXT, use_count INTEGER NOT NULL DEFAULT 0, success_count INTEGER NOT NULL DEFAULT 0, failure_count INTEGER NOT NULL DEFAULT 0, sample_path TEXT, expected_sha256 TEXT, builtin INTEGER NOT NULL DEFAULT 0, predecessor_id INTEGER REFERENCES tool(id) ON DELETE SET NULL, approved_at TEXT, approved_by TEXT)")
+                db.execSQL("CREATE UNIQUE INDEX tool_one_normal_per_name ON tool(name) WHERE status='normal'")
+            }
         }
+        if (oldVersion < 5) db.execSQL("ALTER TABLE tool ADD COLUMN recovery_reason TEXT")
     }
 
     private fun upgradeOrganizerMetadata(db: SQLiteDatabase) {
@@ -301,6 +304,6 @@ class ScheduleDbHelper(
 
     companion object {
         const val DATABASE_NAME = "schedule.db"
-        const val DATABASE_VERSION = 4
+        const val DATABASE_VERSION = 5
     }
 }

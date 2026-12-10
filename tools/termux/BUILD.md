@@ -67,6 +67,16 @@ The following PyPI wheels were downloaded and verified against their SHA-256 pin
 
 The experimental payload with all four wheel metadata directories passed 8 runtime and 33 organizer tests on an ARM64 Android 15 emulator, with zero failures or skips. The APK contained the verified data ZIP byte for byte. Two fresh packaging runs from copies of the same stage produced identical ZIPs and native-library directories. The ZIP SHA-256 is `118730b6d70a6db335e9b67de9bdcd0666ff3a9c80442c8da7d9df65366ef351`. The same payload also passed all eight runtime tests on an ARM64 Android 15 emulator with a 16 KiB page size. The debug APK measured 23,957,713 bytes, passed APK Signature Scheme v2 and 16 KiB ZIP alignment checks, and all 32 ARM64 ELF libraries had LOAD alignment of 16 KiB or greater. Independent clean-source builds and physical-device tests remain pending.
 
+### Reassemble the experimental r30 payload
+
+Place the six `.deb` files listed below in one input directory and the four pinned wheels in another. Make the pinned `linux/amd64` builder image available locally. Supply the NDK r28c directory for `llvm-readelf` and use an output path that does not exist. The byte-for-byte ZIP comparison was verified with host Python 3.14.4 and zlib 1.2.12. ZIP compression bytes may vary with the host zlib version.
+
+```sh
+bash tools/termux/repack_experimental.sh "$DEB_DIR" "$WHEEL_DIR" "$NDK_DIR" "$NEW_OUTPUT_DIR"
+```
+
+The script checks each package digest, runs the container without network access, and writes the verified archive and `NATIVE-SHA256SUMS` under `NEW_OUTPUT_DIR/payload`. It reproduced the emulator-tested ZIP and all 29 staged ARM64 ELFs byte for byte. The 564-member standard-library ZIP matched independently, and each staged ELF's `.text` digest matched its source ELF. NDK r28c verifies the ELF layout here. The cached binaries were produced by the experimental r30 build, whose full build-time APT dependency snapshot is still required for clean-source qualification. The [notice inventory](licenses/README.md) records the sources and hashes of the runtime license copies.
+
 Two earlier packaging runs produced byte-identical data ZIPs and staged launcher copies. The ZIP SHA-256 is `c39be45163267dcb0ac08233f02d6e5bf0afbf6baca60bb41be888ef25080b1b` and the launcher SHA-256 is `ab4e48dde5643bf60195972148bb0d7b8d2086b0a03821cb3e96b17a8b4dde49`. This checks packaging determinism for a fixed input stage. The later experimental XLSX payload uses data ZIP SHA-256 `43854ea890cd835a950cd78ae926e8dc2317742f04a79781e94deafb92ab470f`. Two independent release builds covering the extensions and dependencies remain pending.
 
 ### Upstream builder extraction probe
@@ -119,6 +129,13 @@ For the initial smoke test, extract the Python package and four cached ARM64 dep
 | `zlib_1.4_aarch64.deb` | `e3027565ae50bcd8ba5113c988b589754ae192c9cc3e6afbe3e4ed7c06b2598e` |
 | `openssl_1:3.6.5_aarch64.deb` | `a2fb7856875e63ef6b90442752e05974813372c3ca86d2513a78ea43c67a0f8b` |
 | `libsqlite_3.54.1-2_aarch64.deb` | `3f6368dbaa1faf4d6edf2844f6312d5eea25ebf1aea5912bd5cf622f7cb0083c` |
+| `libexpat_2.11.0_aarch64.deb` (added for the DOCX trial) | `ac744cb7cd047997da4410ca11d356ca9c952aa474b14a0032414d5677e0fbf1` |
+
+For the offline reconstruction, use `dpkg-deb --fsys-tarfile` piped into `bsdtar -xf -` to collect the six verified packages under one scratch root. Copy the native files from `data/data/com.termux/files/usr` with `cp -L` so `libexpat.so.1` resolves to `libexpat.so.1.14.0`. Map `bin/python3.14` to `libpython3.so`, and map the app's CPython extension allowlist from `lib/python3.14/lib-dynload/<module>.cpython-314-aarch64-linux-android.so` to `libpython_ext_<module>.so`. Keep `libpython3.14.so`, `libandroid-support.so` and `libsqlite3.so` under their original names. Map `libexpat.so.1`, `libz.so.1`, `libssl.so.3` and `libcrypto.so.3` to `libtermux_expat.so`, `libtermux_z.so`, `libtermux_ssl.so` and `libtermux_crypto.so` respectively.
+
+Using `patchelf` 0.18.0 in that image, invoke `--set-soname` on the four renamed libraries, then `--remove-rpath` on any copy with a search path, then `--replace-needed` for each renamed dependency in the remaining `DT_NEEDED` order. Apply each operation separately. Use `--page-size 16384` for these operations, with `--page-size 65536` for `libtermux_expat.so`, `libpython_ext_binascii.so` and `libpython_ext_pyexpat.so` to reproduce the staged bytes. This option governs ELF rewriting. The APK was also tested on a 16 KiB Android emulator.
+
+Recreate `python314.zip` as a stored ZIP with the default `ZipInfo` timestamp, in sorted path order. Add regular, non-symlink `.py` sources from the package's `lib/python3.14` using their paths relative to that directory. Skip `site-packages`, `test`, `config-3.14-aarch64-linux-android` and `lib-dynload`. The resulting archive hashes to `d2783fa339f25a6c1aad0efe4ed2ded1e9e3abe0969171b72f3c1d0683b772fe`. All 285 files from the four pinned wheels, including metadata and license files, also matched the experimental APK data ZIP byte for byte.
 
 Starting with the launcher and the `_ssl`, `_sqlite3`, and `zlib` extensions, recursively resolving `DT_NEEDED` within the extracted prefix found six bundled libraries: `libandroid-support.so`, `libpython3.14.so`, `libssl.so.3`, `libcrypto.so.3`, `libsqlite3.so`, and `libz.so.1`. All ten inspected ELF files were AArch64. The only dependencies left to the Android system were `libc.so`, `libm.so`, `libdl.so`, and `liblog.so`. This verifies the static dependency graph for those four entry points only. At this stage, APK naming, Python's discovery of native modules, runtime-loaded dependencies, and Android execution were still unverified.
 

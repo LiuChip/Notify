@@ -5,8 +5,13 @@ import android.os.Bundle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.qqaihelper.ai.DecisionParseException
+import com.example.qqaihelper.ai.DecisionParser
+import com.example.qqaihelper.data.Action
 import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.DraftEntry
 import com.example.qqaihelper.data.EventSummary
+import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.RecurrenceCalculator
@@ -14,6 +19,8 @@ import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.reminder.ReminderScheduler
 import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeParseException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +32,8 @@ class ItemEditViewModel(
     private val graph: AppGraph,
     private val itemId: Long,
     private val savedState: SavedStateHandle,
-    private val zone: ZoneId = ZoneId.systemDefault()
+    private val zone: ZoneId = ZoneId.systemDefault(),
+    private val sourceDraftId: Long? = null
 ) : ViewModel() {
     data class Draft(
         val title: String,
@@ -43,10 +51,12 @@ class ItemEditViewModel(
         val error: Error? = null,
         val saving: Boolean = false,
         val saved: Boolean = false,
-        val reminderFailed: Boolean = false
+        val reminderFailed: Boolean = false,
+        val savedItemId: Long? = null,
+        val createsEventByDefault: Boolean = false
     )
 
-    enum class Error { UNAVAILABLE, LOAD, TITLE, DUE, EVENT, CONFLICT, RECURRENCE, SAVE }
+    enum class Error { UNAVAILABLE, INVALID_PROPOSAL, LOAD, TITLE, DUE, EVENT, CONFLICT, RECURRENCE, SAVE }
     enum class Shortcut { TODAY, TOMORROW, WEEK, MONTH, SIX_MONTHS }
 
     private val scheduler = ReminderScheduler(graph.appContextValue)
@@ -57,6 +67,7 @@ class ItemEditViewModel(
         viewModelScope.launch {
             val loaded = try {
                 withContext(Dispatchers.IO) {
+                    sourceDraftId?.let { return@withContext loadProposal(it) }
                     val item = graph.items.get(itemId)
                     if (item == null || item.deletedAt != null || item.mergedInto != null) {
                         State(error = Error.UNAVAILABLE)
@@ -111,6 +122,7 @@ class ItemEditViewModel(
             val result = try {
                 withContext(Dispatchers.IO) {
                     val now = graph.clock.now()
+                    sourceDraftId?.let { return@withContext saveProposal(it, current, draft, now) }
                     // Read the latest row and write in the same transaction so hidden fields
                     // changed while the editor was open are not overwritten from a stale copy.
                     val affectedEventIds = graph.items.editAvailable(itemId, now) { item ->
@@ -149,7 +161,7 @@ class ItemEditViewModel(
                     } catch (_: RuntimeException) {
                         true
                     }
-                    current.copy(saved = true, reminderFailed = reminderFailed, error = null)
+                    current.copy(saved = true, savedItemId = itemId, reminderFailed = reminderFailed, error = null)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -162,6 +174,69 @@ class ItemEditViewModel(
             }
             mutableState.value = result
         }
+    }
+
+    private fun loadProposal(id: Long): State {
+        val entry = graph.drafts.getPending(id) ?: return State(error = Error.UNAVAILABLE)
+        val proposal = entry.editableDecision() ?: return State(error = Error.INVALID_PROPOSAL)
+        val events = graph.events.listWithSummary()
+        val notification = entry.source.equals(InputSource.NOTIFICATION.name, ignoreCase = true)
+        val target = proposal.targetEventId?.takeIf { eventId ->
+            (proposal.action == Action.UPDATE || !notification) &&
+                events.any { it.id == eventId && it.status != "archived" }
+        }
+        val explicitDue = sequenceOf(proposal.dueText, proposal.dueRaw).filterNotNull()
+            .firstNotNullOfOrNull { text ->
+                try {
+                    if (ScheduleTime.PATTERN.matches(text)) {
+                        ScheduleTime.epoch(text).takeIf { ScheduleTime.iso(it) == text }
+                    } else null
+                } catch (_: DateTimeParseException) {
+                    null
+                }
+            }
+        val inferred = explicitDue == null
+        val rawDue = proposal.dueRaw?.takeIf { it.isNotBlank() }
+            ?: if (inferred) proposal.dueText?.takeIf { it.isNotBlank() } ?: entry.rawContent else null
+        val due = explicitDue ?: (graph.clock.now() + TimeUnit.DAYS.toMillis(180))
+        return State(
+            draft = Draft(
+                proposal.title?.takeIf { it.isNotBlank() } ?: entry.rawContent.take(50),
+                proposal.type ?: ItemType.MEMO, due, inferred, target, proposal.content.orEmpty()
+            ),
+            events = events,
+            dueRaw = rawDue,
+            createsEventByDefault = notification
+        )
+    }
+
+    private fun saveProposal(id: Long, current: State, draft: Draft, now: Long): State {
+        val title = draft.title.trim()
+        val timestamp = ScheduleTime.iso(now)
+        var eventId = draft.eventId
+        val createdItemId = graph.drafts.applyPending(id) {
+            if (eventId == null && current.createsEventByDefault) {
+                eventId = graph.events.createManual(title, startAt = null, endAt = null, now = now)
+            }
+            graph.items.create(
+                Item(
+                    id = 0, eventId = eventId, type = draft.type, title = title,
+                    due = ScheduleTime.iso(requireNotNull(draft.due)), dueInferred = draft.dueInferred,
+                    dueRaw = current.dueRaw, nextOccurrence = null, rrule = null, done = false,
+                    content = draft.content.ifBlank { null }, sourceItems = null, mergedInto = null,
+                    deletedAt = null, sourceApp = null, sourceSender = null, importance = null,
+                    aiCreated = false, createdAt = timestamp, updatedAt = null
+                ), now
+            )
+        } ?: return current.copy(error = Error.UNAVAILABLE)
+        val reminderFailed = try {
+            scheduler.reconcile(createdItemId)
+            eventId?.let(scheduler::reconcileEvent)
+            false
+        } catch (_: RuntimeException) {
+            true
+        }
+        return current.copy(saved = true, savedItemId = createdItemId, reminderFailed = reminderFailed)
     }
 
     private fun change(transform: Draft.() -> Draft) {
@@ -205,4 +280,12 @@ class ItemEditViewModel(
         const val DRAFT_KEY = "item_edit_draft"
         const val BASELINE_KEY = "item_edit_baseline"
     }
+}
+
+internal fun DraftEntry.editableDecision() = try {
+    DecisionParser.parse(proposedJson).takeIf {
+        it.action != Action.IGNORE && (!it.title.isNullOrBlank() || rawContent.isNotBlank())
+    }
+} catch (_: DecisionParseException) {
+    null
 }

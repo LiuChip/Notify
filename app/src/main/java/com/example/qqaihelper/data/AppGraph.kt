@@ -7,6 +7,7 @@ import com.example.qqaihelper.agent.PackagedPythonRuntime
 import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
+import com.example.qqaihelper.agent.PythonResult
 import com.example.qqaihelper.agent.PythonStageOperation
 import com.example.qqaihelper.agent.PythonBeginTransaction
 import com.example.qqaihelper.agent.PythonOrganizerWriter
@@ -22,6 +23,11 @@ import com.example.qqaihelper.ai.LlmClient
 import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.reminder.ReminderRecoveryWorker
 import com.example.qqaihelper.reminder.ReminderScheduler
+import com.example.qqaihelper.tools.BuiltInDocxHealthSample
+import com.example.qqaihelper.tools.ToolRepository
+import com.example.qqaihelper.tools.ToolImporter
+import com.example.qqaihelper.tools.ThirdPartyToolPolicy
+import com.example.qqaihelper.tools.ToolHealthChecker
 import com.example.qqaihelper.tools.ToolHealthScheduler
 import com.example.qqaihelper.ui.OrganizeController
 import com.example.qqaihelper.ui.OrganizeUndoVault
@@ -355,6 +361,42 @@ class AppGraph(
         error("Unreachable notification failure-retry state")
     }
 
+    private val privateTools = File(appContext.noBackupFilesDir, "tools")
+    internal val toolRepository = ToolRepository(helper, privateTools)
+    internal val thirdPartyToolPolicy by lazy { ThirdPartyToolPolicy(appContext) }
+    internal val toolImporter by lazy {
+        ToolImporter(
+            policy = thirdPartyToolPolicy,
+            repository = toolRepository,
+            stagingDirectory = File(appContext.cacheDir, "third-party-tool-import"),
+            openUri = appContext.contentResolver::openInputStream,
+        )
+    }
+    private val docxHealthSample by lazy { BuiltInDocxHealthSample.install(appContext.assets, privateTools, toolRepository) }
+
+    private val toolHealthMutex = Mutex()
+
+    internal suspend fun checkBuiltInToolHealth(): Map<Long, ToolHealthChecker.Status> = toolHealthMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val script = try { docxHealthSample } catch (_: java.io.IOException) { null }
+            ToolHealthChecker(toolRepository).checkStoredSamples { tool, sample ->
+                if (script == null || tool.scriptPath != script.path ||
+                    sample != File(script.parentFile, "docx_health_sample.docx") || script.canonicalFile != script
+                ) return@checkStoredSamples PythonResult.Unavailable
+                try {
+                    if (appContext.applicationInfo.nativeLibraryDir.isNullOrEmpty()) {
+                        return@checkStoredSamples PythonResult.Unavailable
+                    }
+                    val runner = packagedPythonRuntime.open(listOf(script))
+                        ?: return@checkStoredSamples PythonResult.Unavailable
+                    BuiltInDocxHealthSample.run(appContext.cacheDir, script, sample, runner)
+                } catch (_: java.io.IOException) {
+                    PythonResult.Unavailable
+                }
+            }
+        }
+    }
+
     private val coldStartMutex = Mutex()
     private val coldStartDone = AtomicBoolean(false)
 
@@ -380,6 +422,13 @@ class AppGraph(
             } catch (error: Exception) {
                 // 调度失败不阻断启动：WorkManager 会随下次冷启动重试。
                 AppLogger.e("每日维护调度失败: ${error.message}")
+            }
+            try {
+                withContext(Dispatchers.IO) { docxHealthSample }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                AppLogger.e("Tool health sample installation failed: ${error.javaClass.simpleName}")
             }
             try {
                 ToolHealthScheduler.schedule(appContext)

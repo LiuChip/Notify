@@ -1,11 +1,16 @@
 package com.example.qqaihelper.ui
 
+import android.content.Intent
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.util.Log
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
@@ -14,6 +19,8 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.tools.ToolHealthChecker
+import com.example.qqaihelper.tools.ToolRecovery
 import com.example.qqaihelper.tools.ToolRepository
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -27,10 +34,25 @@ import kotlinx.coroutines.withContext
 /** Displays the persisted tool catalog and lets the user review linked replacements. */
 class ToolsFragment : Fragment(R.layout.fragment_tools) {
     private var reviewDialog: AlertDialog? = null
+    private var importDialog: AlertDialog? = null
+    private var packageSelectionHandler: ((Uri?) -> Unit)? = null
+    private var refreshCatalog: (() -> Unit)? = null
+    private val packagePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        packageSelectionHandler?.invoke(uri)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshCatalog?.invoke()
+    }
 
     override fun onDestroyView() {
         reviewDialog?.dismiss()
         reviewDialog = null
+        importDialog?.dismiss()
+        importDialog = null
+        packageSelectionHandler = null
+        refreshCatalog = null
         super.onDestroyView()
     }
 
@@ -40,7 +62,15 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         val catalog = view.findViewById<LinearLayout>(R.id.toolsCatalogRows)
         val scope = viewLifecycleOwner.lifecycleScope
         val graph = HomeActivity.graphFor(appContext)
-        val repository = ToolRepository(graph.helper, File(appContext.noBackupFilesDir, "tools"))
+        val repository = graph.toolRepository
+        val importFileButton = view.findViewById<View>(R.id.toolsImportFileButton)
+        val importUrlButton = view.findViewById<View>(R.id.toolsImportUrlButton)
+        val importSecurityButton = view.findViewById<View>(R.id.toolsImportSecurityButton)
+        val importNotice = view.findViewById<TextView>(R.id.toolsImportNotice)
+        var checking = false
+        var importing = false
+        var importStatusMessage: String? = null
+        var healthMessage: String? = null
         var reviewing = false
         lateinit var refresh: () -> Unit
         lateinit var review: (ToolRepository.Tool) -> Unit
@@ -48,6 +78,121 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         fun showMessage(resource: Int) {
             message.setText(resource)
             message.isVisible = true
+        }
+
+        fun runImport(action: suspend () -> ToolRepository.Tool) {
+            if (importing) return
+            if (!graph.thirdPartyToolPolicy.isEnabled()) {
+                showMessage(R.string.tools_import_disabled_notice)
+                refresh()
+                return
+            }
+            importing = true
+            importStatusMessage = null
+            refresh()
+            scope.launch {
+                try {
+                    val tool = withContext(Dispatchers.IO) { action() }
+                    importStatusMessage = getString(R.string.tools_import_added_pending, tool.name)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (error: Exception) {
+                    Log.w("ToolsFragment", "Third-party tool import failed: ${error.javaClass.simpleName}")
+                    importStatusMessage = getString(R.string.tools_import_failed)
+                } finally {
+                    importing = false
+                    refresh()
+                }
+            }
+        }
+
+        fun showUrlImportDialog() {
+            if (!graph.thirdPartyToolPolicy.isEnabled()) {
+                showMessage(R.string.tools_import_disabled_notice)
+                refresh()
+                return
+            }
+            val input = EditText(requireContext()).apply {
+                hint = getString(R.string.tools_import_url_hint)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                setSingleLine(true)
+            }
+            importDialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.tools_import_url_title)
+                .setView(input)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.tools_import_url_confirm) { _, _ ->
+                    runImport { graph.toolImporter.importFromUrl(input.text.toString()) }
+                }
+                .show()
+        }
+
+        importFileButton.setOnClickListener {
+            if (!graph.thirdPartyToolPolicy.isEnabled()) {
+                showMessage(R.string.tools_import_disabled_notice)
+                refresh()
+            } else {
+                packagePicker.launch(arrayOf("application/zip", "application/octet-stream"))
+            }
+        }
+        importUrlButton.setOnClickListener { showUrlImportDialog() }
+        importSecurityButton.setOnClickListener {
+            startActivity(Intent(requireContext(), SecuritySettingsActivity::class.java))
+        }
+
+        fun repair(tool: ToolRepository.Tool) {
+            if (reviewing || !graph.thirdPartyToolPolicy.isEnabled()) return
+            reviewing = true
+            scope.launch {
+                val source = try {
+                    withContext(Dispatchers.IO) { repository.readManualRepairSource(tool.id) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    reviewing = false
+                    showMessage(R.string.tools_repair_failed)
+                    return@launch
+                }
+                val editor = EditText(requireContext()).apply {
+                    id = R.id.toolRepairSource
+                    typeface = Typeface.MONOSPACE
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                        InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    maxLines = 12
+                    setText(source)
+                }
+                var saving = false
+                val dialog = MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.tools_repair_action)
+                    .setView(editor)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.tools_repair_save) { _, _ ->
+                        saving = true
+                        val editedSource = editor.text.toString()
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    check(graph.thirdPartyToolPolicy.isEnabled())
+                                    ToolRecovery(repository).saveManualRepair(tool.id, editedSource)
+                                }
+                                refresh()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                showMessage(R.string.tools_repair_failed)
+                            } finally {
+                                reviewing = false
+                            }
+                        }
+                    }
+                    .create()
+                reviewDialog = dialog
+                dialog.setOnDismissListener {
+                    reviewDialog = null
+                    if (!saving) reviewing = false
+                }
+                dialog.show()
+            }
         }
 
         refresh = {
@@ -63,12 +208,63 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                     showMessage(R.string.tools_catalog_read_error)
                     return@launch
                 }
+                val thirdPartyEnabled = graph.thirdPartyToolPolicy.isEnabled()
+                importNotice.setText(if (thirdPartyEnabled) R.string.tools_import_enabled_notice else R.string.tools_import_disabled_notice)
+                val importButtonsEnabled = thirdPartyEnabled && !importing
+                importFileButton.isEnabled = importButtonsEnabled
+                importUrlButton.isEnabled = importButtonsEnabled
                 catalog.removeAllViews()
-                if (rows.isEmpty()) showMessage(R.string.tools_catalog_empty)
-                else {
-                    message.isVisible = false
+                val importStatus = importStatusMessage
+                if (rows.isEmpty()) {
+                    if (importStatus == null) showMessage(R.string.tools_catalog_empty)
+                    else {
+                        message.text = importStatus
+                        message.isVisible = true
+                    }
+                } else {
+                    if (importStatus == null) message.isVisible = false
+                    else {
+                        message.text = importStatus
+                        message.isVisible = true
+                    }
+                    if (rows.any { (tool, _) -> tool.builtin && File(tool.scriptPath).name == "docx_to_markdown.py" }) {
+                        catalog.addView(MaterialButton(requireContext()).apply {
+                            setText(R.string.tools_health_action)
+                            isEnabled = !checking
+                            setOnClickListener {
+                                if (checking) return@setOnClickListener
+                                checking = true
+                                isEnabled = false
+                                scope.launch {
+                                    try {
+                                        val results = graph.checkBuiltInToolHealth().values
+                                        healthMessage = getString(R.string.tools_health_summary,
+                                            results.count { it == ToolHealthChecker.Status.HEALTHY },
+                                            results.count { it == ToolHealthChecker.Status.STALE },
+                                            results.count { it == ToolHealthChecker.Status.UNKNOWN })
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (error: Exception) {
+                                        Log.w("ToolsFragment", "Tool health check failed: ${error.javaClass.simpleName}")
+                                        healthMessage = getString(R.string.tools_health_failed)
+                                    } finally {
+                                        checking = false
+                                    }
+                                    refresh()
+                                }
+                            }
+                        })
+                        healthMessage?.let { summary ->
+                            catalog.addView(TextView(requireContext()).apply {
+                                text = summary
+                                ViewCompat.setAccessibilityLiveRegion(this, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE)
+                            })
+                        }
+                    }
                     rows.forEach { (tool, canReview) ->
-                        catalog.addTool(tool, repository, canReview, { review(tool) }) { id, enabled ->
+                        val canRepair = thirdPartyEnabled && !tool.builtin && tool.status == ToolRepository.STATUS_STALE
+                        catalog.addTool(tool, repository, canReview, { review(tool) },
+                            if (canRepair) ({ repair(tool) }) else null) { id, enabled ->
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) {
@@ -84,6 +280,17 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        packageSelectionHandler = { uri ->
+            if (uri != null) {
+                if (!graph.thirdPartyToolPolicy.isEnabled()) {
+                    showMessage(R.string.tools_import_disabled_notice)
+                    refresh()
+                } else {
+                    runImport { graph.toolImporter.importFromUri(uri) }
                 }
             }
         }
@@ -128,6 +335,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                 }
             }
         }
+        refreshCatalog = refresh
         refresh()
     }
 
@@ -142,7 +350,9 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                 review.candidate.extensions.joinToString(", ") { ".$it" },
                 review.predecessor.description,
                 review.candidate.description,
-                review.source)
+                review.predecessorSource ?: getString(R.string.tools_review_previous_source_unavailable),
+                review.source,
+            )
         }
         return MaterialAlertDialogBuilder(context)
             .setTitle(R.string.tools_review_action)
@@ -157,6 +367,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         repository: ToolRepository,
         canReview: Boolean,
         review: () -> Unit,
+        repair: (() -> Unit)?,
         status: (Long, Boolean) -> Unit,
     ) {
         val row = LinearLayout(context).apply {
@@ -193,6 +404,12 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         } else if (tool.status == ToolRepository.STATUS_STALE && !tool.builtin &&
             repository.canEnable(tool.id)) {
             row.addView(MaterialButton(context).apply { setText(R.string.tools_status_enable_action); setOnClickListener { status(tool.id, true) } })
+        }
+        repair?.let { action ->
+            row.addView(MaterialButton(context).apply {
+                setText(R.string.tools_repair_action)
+                setOnClickListener { action() }
+            })
         }
         addView(row)
     }

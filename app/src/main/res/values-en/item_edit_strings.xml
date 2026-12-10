@@ -33,4 +33,6 @@
     <string name="item_edit_event_invalid">The selected event is unavailable. Choose another event or Uncategorized.</string>
     <string name="item_edit_save_failed">Could not save the item. Please try again.</string>
     <string name="item_edit_reminder_failed">Item saved, but its system reminder could not be updated.</string>
+    <string name="draft_proposal_invalid">This draft cannot be converted to an item.</string>
+    <string name="draft_new_event">Create an event</string>
 </resources>

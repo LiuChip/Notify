@@ -10,17 +10,52 @@
         android:paddingHorizontal="16dp">
 
         <LinearLayout
-            android:id="@+id/toolsCatalogRows"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical" />
-    </ScrollView>
+            android:orientation="vertical"
+            android:paddingVertical="16dp">
 
-    <TextView
-        android:id="@+id/toolsCatalogMessage"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:visibility="gone"
-        android:textSize="18sp" />
+            <TextView
+                android:id="@+id/toolsCatalogMessage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:gravity="center"
+                android:visibility="gone"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/toolsImportNotice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="@string/tools_import_disabled_notice" />
+
+            <Button
+                android:id="@+id/toolsImportFileButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tools_import_file_action" />
+
+            <Button
+                android:id="@+id/toolsImportUrlButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/tools_import_url_action" />
+
+            <Button
+                android:id="@+id/toolsImportSecurityButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/tools_import_security_action" />
+
+            <LinearLayout
+                android:id="@+id/toolsCatalogRows"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </ScrollView>
 </FrameLayout>

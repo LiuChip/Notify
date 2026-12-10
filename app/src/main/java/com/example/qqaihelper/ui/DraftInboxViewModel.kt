@@ -10,10 +10,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Pending drafts can be reviewed, but accepting only records review; it never applies a proposal. */
 class DraftInboxViewModel(private val repository: DraftRepository) : ViewModel() {
     private val _drafts = MutableLiveData<List<DraftEntry>>(emptyList())
     val drafts: LiveData<List<DraftEntry>> = _drafts
+    private val pendingEdit = MutableLiveData<Long?>()
+    val editDraftId: LiveData<Long?> = pendingEdit
 
     fun refresh() {
         viewModelScope.launch {
@@ -21,13 +22,20 @@ class DraftInboxViewModel(private val repository: DraftRepository) : ViewModel()
         }
     }
 
-    fun accept(id: Long) = markReviewed(id, "approved")
+    fun accept(id: Long): Boolean {
+        val entry = drafts.value?.firstOrNull { it.id == id } ?: return false
+        if (entry.editableDecision() == null) return false
+        pendingEdit.value = id
+        return true
+    }
 
-    fun dismiss(id: Long) = markReviewed(id, "rejected")
+    fun editOpened() {
+        pendingEdit.value = null
+    }
 
-    private fun markReviewed(id: Long, status: String) {
+    fun dismiss(id: Long) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { repository.updateStatus(id, status) }
+            withContext(Dispatchers.IO) { repository.rejectPending(id) }
             refresh()
         }
     }

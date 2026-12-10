@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -14,6 +15,24 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ToolHealthSchedulerTest {
+    @Test
+    fun workerRecordsVerifiedLocalHealthWithoutInventingResultsWhenPythonIsAbsent() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val worker = TestListenableWorkerBuilder<ToolHealthWorker>(context).build()
+        kotlinx.coroutines.runBlocking {
+            val graph = com.example.qqaihelper.HomeActivity.graphFor(context)
+            graph.ensureColdStart()
+            val repository = ToolRepository(graph.helper, java.io.File(context.noBackupFilesDir, "tools"))
+            val before = repository.listByLru().singleOrNull { it.builtin && it.extensions == listOf("docx") }
+            assertEquals(androidx.work.ListenableWorker.Result.success(), worker.doWork())
+            val docx = repository.listByLru().single { it.builtin && it.extensions == listOf("docx") }
+            val hasRuntime = java.io.File(context.applicationInfo.nativeLibraryDir, "libpython3.so").isFile
+            assertEquals("normal", docx.status)
+            assertEquals((before?.successCount ?: 0) + if (hasRuntime) 1 else 0, docx.successCount)
+            assertEquals(before?.failureCount ?: 0, docx.failureCount)
+        }
+    }
+
     @Test
     fun schedulesExactlyOnePeriodicCheckOnlyWhileChargingAndIdle() {
         val context = ApplicationProvider.getApplicationContext<Context>()

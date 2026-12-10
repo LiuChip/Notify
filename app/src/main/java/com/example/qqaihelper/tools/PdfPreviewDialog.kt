@@ -59,6 +59,10 @@ internal fun showPdfPreviewDialog(
     dialog.setOnShowListener {
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
             savePage()
+            if (session.pdfPages.all { it.text.isBlank() }) {
+                editor.error = context.getString(R.string.pdf_preview_empty)
+                return@setOnClickListener
+            }
             val confirmed = session.confirmPdf() ?: return@setOnClickListener
             onConfirm(confirmed)
             dialog.dismiss()

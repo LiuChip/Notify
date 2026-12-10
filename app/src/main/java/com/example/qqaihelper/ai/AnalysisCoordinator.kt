@@ -11,6 +11,8 @@ import com.example.qqaihelper.data.ItemRepository
 import com.example.qqaihelper.data.ProfileRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -46,15 +48,37 @@ class AnalysisCoordinator(
 
     suspend fun analyze(request: AnalysisRequest): AnalysisResult =
         withContext(Dispatchers.IO) {
-            val now = clock.now()
-            val effective = itemRepository.queryEffective(now)
-            val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
-            AppLogger.d("Analyze[${request.source}] 注入日程 ${effective.size} 条 + 画像 ${profile.size} 条")
-            val user = AnalysisPrompt.user(request, effective, profile)
-            val raw = llmClient.complete(AnalysisPrompt.SYSTEM, user, TIMEOUT_MS)
-            recordExposure(profile.map { it.id })
-            AnalysisResult(DecisionParser.parse(raw), emptyList(), null)
+            AnalysisResult(analyzeDecision(request, ::recordExposure), emptyList(), null)
         }
+
+    internal data class DocumentAttempt(
+        val decisions: List<Pair<AnalysisRequest, Decision>>,
+        val profileExposures: List<List<Long>>
+    )
+
+    internal suspend fun analyzeDocumentChunks(requests: List<AnalysisRequest>): DocumentAttempt =
+        withContext(Dispatchers.IO) {
+            val exposures = mutableListOf<List<Long>>()
+            val decisions = requests.map { request ->
+                currentCoroutineContext().ensureActive()
+                request to analyzeDecision(request) { exposures.add(it) }
+            }
+            DocumentAttempt(decisions, exposures)
+        }
+
+    private suspend fun analyzeDecision(
+        request: AnalysisRequest,
+        onModelReply: (List<Long>) -> Unit
+    ): Decision {
+        val now = clock.now()
+        val effective = itemRepository.queryEffective(now)
+        val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
+        AppLogger.d("Analyze[${request.source}] 注入日程 ${effective.size} 条 + 画像 ${profile.size} 条")
+        val user = AnalysisPrompt.user(request, effective, profile)
+        val raw = llmClient.complete(AnalysisPrompt.SYSTEM, user, TIMEOUT_MS)
+        onModelReply(profile.map { it.id })
+        return DecisionParser.parse(raw)
+    }
 
     internal data class NotificationAttempt(
         val decision: Decision,

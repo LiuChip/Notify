@@ -13,6 +13,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,7 +28,30 @@ class ToolsFragmentTest {
     @org.junit.Before
     fun clearCatalog() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
-        HomeActivity.graphFor(context).helper.writableDatabase.delete("tool", null, null)
+        HomeActivity.resetGraphForTests()
+        val graph = HomeActivity.graphFor(context)
+        graph.thirdPartyToolPolicy.disable()
+        kotlinx.coroutines.runBlocking { graph.ensureColdStart() }
+        graph.helper.writableDatabase.delete("tool", null, null)
+    }
+
+    @Test
+    fun manualHealthCheckReportsUnknownWithoutPackagedPython() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val graph = HomeActivity.graphFor(context)
+        com.example.qqaihelper.tools.BuiltInDocxHealthSample.install(
+            graph.appContextValue.assets, File(graph.appContextValue.noBackupFilesDir, "tools"), graph.toolRepository,
+        )
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            scenario.openToolsTab()
+            scenario.awaitToolsText("Check built-in tools")
+            scenario.onActivity { activity ->
+                val matches = ArrayList<View>()
+                activity.toolsView().findViewsWithText(matches, "Check built-in tools", View.FIND_VIEWS_WITH_TEXT)
+                matches.single().performClick()
+            }
+            scenario.awaitToolsText("Tool health: 0 healthy, 0 stale, 1 unknown")
+        }
     }
 
     @Test
@@ -35,6 +59,31 @@ class ToolsFragmentTest {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             scenario.openToolsTab()
             scenario.awaitToolsText("No tools in the catalog yet.")
+        }
+    }
+
+    @Test
+    fun thirdPartyImportButtonsFollowThePersistedOptIn() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            scenario.openToolsTab()
+            scenario.awaitToolsText("No tools in the catalog yet.")
+            scenario.onActivity { activity ->
+                assertFalse(activity.findViewById<View>(R.id.toolsImportFileButton).isEnabled)
+                assertFalse(activity.findViewById<View>(R.id.toolsImportUrlButton).isEnabled)
+                assertEquals(
+                    activity.getString(R.string.tools_import_disabled_notice),
+                    activity.findViewById<TextView>(R.id.toolsImportNotice).text.toString(),
+                )
+                HomeActivity.graphFor(activity).thirdPartyToolPolicy.enableAfterAcknowledgement()
+            }
+
+            scenario.recreate()
+            scenario.openToolsTab()
+            scenario.awaitToolsText("Imports enter pending review; scripts are never run during import.")
+            scenario.onActivity { activity ->
+                assertTrue(activity.findViewById<View>(R.id.toolsImportFileButton).isEnabled)
+                assertTrue(activity.findViewById<View>(R.id.toolsImportUrlButton).isEnabled)
+            }
         }
     }
 
@@ -59,9 +108,11 @@ class ToolsFragmentTest {
             scenario.openToolsTab()
             scenario.awaitToolsText(tool.name)
             scenario.onActivity { activity ->
-                val view = activity.toolsView()
-                assertEquals(listOf(tool.name, ".docx, .odt", tool.description), visibleText(view))
-                assertTrue("Tool catalog has clickable controls", !hasClickAction(view))
+                val catalog = activity.findViewById<View>(R.id.toolsCatalogRows)
+                assertEquals(listOf(tool.name, ".docx, .odt", tool.description), visibleText(catalog))
+                val title = ArrayList<View>()
+                catalog.findViewsWithText(title, tool.name, View.FIND_VIEWS_WITH_TEXT)
+                assertFalse("Tool metadata itself is inert", title.single().isClickable)
             }
             assertEquals(tool, repository.get(tool.id))
         }
@@ -142,6 +193,50 @@ class ToolsFragmentTest {
         assertEquals(null, repository.approvalFor(candidate.id))
     }
 
+    @Test
+    fun manualRepairCanBeCancelledAndOnlyActivatesAfterReview() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            lateinit var repository: ToolRepository
+            scenario.onActivity { activity ->
+                val graph = HomeActivity.graphFor(activity)
+                graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
+                repository = graph.toolRepository
+            }
+            val original = repository.create("Repairable converter", listOf("txt"), "Read text", "# original", builtin = false)
+            repository.setStatus(original.id, ToolRepository.STATUS_NORMAL)
+            repository.setStatus(original.id, ToolRepository.STATUS_STALE)
+            scenario.openToolsTab()
+
+            var dialog = scenario.openCatalogDialog("Repair manually")
+            scenario.onActivity {
+                val editor = dialog.findViewById<android.widget.EditText>(R.id.toolRepairSource)!!
+                assertEquals("# original", editor.text.toString())
+                editor.setText("# discarded")
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            }
+            assertEquals(listOf(original.id), repository.listByName(original.name).map { it.id })
+
+            dialog = scenario.openCatalogDialog("Repair manually")
+            scenario.onActivity {
+                dialog.findViewById<android.widget.EditText>(R.id.toolRepairSource)!!.setText("# repaired")
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            }
+            scenario.awaitToolsText("Review replacement")
+            val candidate = repository.listByName(original.name).single { it.id != original.id }
+            assertEquals(ToolRepository.STATUS_PENDING, candidate.status)
+            assertEquals("# original", File(original.scriptPath).readText())
+
+            val review = scenario.openReview()
+            val reviewText = visibleText(review.window!!.decorView)
+            assertTrue(reviewText.any { it.contains("# original") })
+            assertTrue(reviewText.any { it.contains("# repaired") })
+            scenario.onActivity { review.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+            scenario.awaitToolsText("Disable tool")
+            assertEquals(ToolRepository.STATUS_NORMAL, repository.get(candidate.id)?.status)
+            assertEquals(ToolRepository.STATUS_STALE, repository.get(original.id)?.status)
+        }
+    }
+
     private fun withReplacement(body: (ActivityScenario<HomeActivity>, ToolRepository, ToolRepository.Tool) -> Unit) {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             lateinit var repository: ToolRepository
@@ -156,11 +251,13 @@ class ToolsFragmentTest {
         }
     }
 
-    private fun ActivityScenario<HomeActivity>.openReview(): AlertDialog {
-        awaitToolsText("Review replacement")
+    private fun ActivityScenario<HomeActivity>.openReview(): AlertDialog = openCatalogDialog("Review replacement")
+
+    private fun ActivityScenario<HomeActivity>.openCatalogDialog(action: String): AlertDialog {
+        awaitToolsText(action)
         onActivity { activity ->
             val matches = ArrayList<View>()
-            activity.toolsView().findViewsWithText(matches, "Review replacement", View.FIND_VIEWS_WITH_TEXT)
+            activity.toolsView().findViewsWithText(matches, action, View.FIND_VIEWS_WITH_TEXT)
             matches.single().performClick()
         }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)

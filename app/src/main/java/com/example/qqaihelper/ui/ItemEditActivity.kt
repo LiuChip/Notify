@@ -48,7 +48,12 @@ class ItemEditActivity : AppCompatActivity() {
     private val itemId by lazy { intent.getLongExtra(EXTRA_ITEM_ID, 0) }
     private val viewModel: ItemEditViewModel by viewModels {
         viewModelFactory {
-            initializer { ItemEditViewModel(HomeActivity.graphFor(this@ItemEditActivity), itemId, createSavedStateHandle(), zone) }
+            initializer {
+                ItemEditViewModel(
+                    HomeActivity.graphFor(this@ItemEditActivity), itemId, createSavedStateHandle(), zone,
+                    intent.getLongExtra(EXTRA_DRAFT_ID, 0L).takeIf { it > 0 }
+                )
+            }
         }
     }
 
@@ -105,7 +110,7 @@ class ItemEditActivity : AppCompatActivity() {
                         if (state.reminderFailed) {
                             Toast.makeText(this@ItemEditActivity, R.string.item_edit_reminder_failed, Toast.LENGTH_LONG).show()
                         }
-                        setResult(RESULT_OK, Intent().putExtra(EXTRA_ITEM_ID, itemId))
+                        setResult(RESULT_OK, Intent().putExtra(EXTRA_ITEM_ID, requireNotNull(state.savedItemId)))
                         finish()
                     } else {
                         render(state)
@@ -130,6 +135,7 @@ class ItemEditActivity : AppCompatActivity() {
         findViewById<View>(R.id.itemEditClose).isEnabled = !state.saving
         val message = when (state.error) {
             ItemEditViewModel.Error.UNAVAILABLE -> R.string.item_edit_unavailable
+            ItemEditViewModel.Error.INVALID_PROPOSAL -> R.string.draft_proposal_invalid
             ItemEditViewModel.Error.LOAD -> R.string.item_edit_load_failed
             ItemEditViewModel.Error.DUE -> R.string.item_edit_due_required
             ItemEditViewModel.Error.EVENT -> R.string.item_edit_event_invalid
@@ -178,8 +184,8 @@ class ItemEditActivity : AppCompatActivity() {
             }
             findViewById<Spinner>(R.id.itemEditEvent).apply {
                 isEnabled = enabled
-                val choices = listOf(null to getString(R.string.item_edit_uncategorized)) +
-                    state.events.map { it.id to it.title }
+                val defaultEvent = if (state.createsEventByDefault) R.string.draft_new_event else R.string.item_edit_uncategorized
+                val choices = listOf(null to getString(defaultEvent)) + state.events.map { it.id to it.title }
                 if (eventChoices != choices) {
                     eventChoices = choices
                     adapter = ArrayAdapter(this@ItemEditActivity, android.R.layout.simple_spinner_item, choices.map { it.second })
@@ -225,9 +231,13 @@ class ItemEditActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_ITEM_ID = "item_id"
+        private const val EXTRA_DRAFT_ID = "draft_id"
         private const val EXTRA_CONFIRM_INFERRED = "confirm_inferred"
         private const val OPEN_CONFIRMATION = "open_confirmation"
         private const val PICKER_TAG = "item_edit_picker"
+
+        fun createDraftIntent(context: Context, draftId: Long): Intent =
+            Intent(context, ItemEditActivity::class.java).putExtra(EXTRA_DRAFT_ID, draftId)
 
         fun createIntent(context: Context, itemId: Long, confirmInferred: Boolean = false): Intent =
             Intent(context, ItemEditActivity::class.java)

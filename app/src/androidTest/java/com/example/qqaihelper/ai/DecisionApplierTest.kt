@@ -126,6 +126,36 @@ class DecisionApplierTest {
         }
     }
 
+    @Test
+    fun documentBatchRollsBackEarlierItemWhenLaterDraftWriteFails() {
+        val alarms = mutableListOf<Long>()
+        val failingApplier = DecisionApplier(
+            items, events, drafts, helper, FixedClock(NOW),
+            draftWriter = { _, _, _, _, _ -> error("draft write failed") },
+            reminderSync = { alarms.add(it.id) }
+        )
+        val decisions = listOf(
+            textRequest("First page").copy(source = InputSource.DOCUMENT) to
+                decision(title = "First item", dueText = ScheduleTime.iso(NOW + DAY), type = ItemType.TASK),
+            textRequest("Second page").copy(source = InputSource.DOCUMENT) to
+                decision(title = "Needs review", confidence = 0.5)
+        )
+
+        val failure = runCatching { failingApplier.applyDocumentBatch(decisions) {} }.exceptionOrNull()
+
+        assertEquals("draft write failed", failure?.message)
+        assertEquals(0L, itemCount())
+        assertEquals(0L, draftCount())
+        assertEquals(0L, auditCount())
+        for (table in listOf("reminder", "change_transaction")) {
+            db.rawQuery("SELECT COUNT(*) FROM $table", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0L, it.getLong(0))
+            }
+        }
+        assertTrue(alarms.isEmpty())
+    }
+
     // ==================== 矩阵 1：confidence < 0.7 进草稿箱 ====================
 
     @Test

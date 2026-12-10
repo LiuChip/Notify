@@ -57,6 +57,12 @@ ADB listed only the emulator. The selected Docker Desktop context could not conn
 
 Before the fix, `NotificationSerializationTest.queuedNotificationSeesTheCommittedContainerAndAppendsToIt` failed on an ARM64 Android 15 emulator: while A was suspended awaiting a reply, B entered the model with zero effective items. The focused run reported 1 test, 1 failure, 0 errors and 0 skips. The local RED report is `.tooling/serial-notification-fifo-red.xml`. This demonstrates the old race, not that the new queue or stale-decision guard passes.
 
+## Draft confirmation follow-up (2026-12-10)
+
+Confirming a pending proposal opens the existing item editor with the proposed fields. Saving creates the item and any new event and marks the draft `applied` in one SQLite transaction. Canceling or failing validation preserves the pending draft.
+
+`DraftInboxViewModelTest` (3 tests) and `ItemEditIntegrationTest` (22 tests) passed on the local worktree with zero failures, errors, or skips. The tests cover invalid proposals, the 180-day inferred deadline with the original wording retained, one application from two open editors, and rollback and retry after a forced item insertion failure. Independent review and physical-device acceptance remain open.
+
 ## Physical-device acceptance (not yet run)
 
 Also run the [notification concurrency and stale-decision device checklist](<notification-device-acceptance.md>) on the delivered candidate. The original filter and counter scenario below remains a separate check.

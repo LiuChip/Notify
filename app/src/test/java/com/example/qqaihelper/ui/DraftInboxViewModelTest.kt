@@ -31,8 +31,8 @@ class DraftInboxViewModelTest {
 
     @After fun tearDown() = helper.close()
 
-    @Test fun acceptOnlyMarksDraftReviewedAndNeverCreatesScheduleItems() {
-        val draftId = repository.insertDraft("notification", "raw notification", "{\"title\":\"review me\"}", "low confidence", 1_800_000_000_000)
+    @Test fun acceptKeepsDraftPendingUntilEditableItemIsSaved() {
+        val draftId = repository.insertDraft("notification", "raw notification", "{\"action\":\"create\",\"confidence\":0.5,\"reason\":\"test\",\"title\":\"review me\"}", "low confidence", 1_800_000_000_000)
         val viewModel = DraftInboxViewModel(repository)
 
         var pendingDrafts: List<DraftEntry>? = null
@@ -40,16 +40,28 @@ class DraftInboxViewModelTest {
         viewModel.refresh()
         awaitCondition { pendingDrafts?.any { it.id == draftId } == true }
 
+        var editRequest: Long? = null
+        viewModel.editDraftId.observeForever { editRequest = it }
         viewModel.accept(draftId)
-        awaitCondition {
-            pendingDrafts?.none { it.id == draftId } == true && helper.readableDatabase.rawQuery(
-                "SELECT id FROM draft WHERE id=$draftId AND status='approved'", null
-            ).use { it.count == 1 }
-        }
+        awaitCondition { editRequest == draftId }
 
-        assertTrue(repository.listPending().isEmpty())
+        assertEquals("pending", helper.readableDatabase.rawQuery(
+            "SELECT status FROM draft WHERE id = ?", arrayOf(draftId.toString())
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null })
         assertEquals(0, helper.readableDatabase.rawQuery("SELECT id FROM item", null).use { it.count })
-        assertEquals(1, helper.readableDatabase.rawQuery("SELECT id FROM draft WHERE id=$draftId AND status='approved'", null).use { it.count })
+    }
+
+    @Test fun invalidProposalKeepsDraftPendingWithoutOpeningAnEditor() {
+        val draftId = repository.insertDraft("notification", "raw", "{}", "review", 1_800_000_000_000)
+        val viewModel = DraftInboxViewModel(repository)
+        viewModel.refresh()
+        awaitCondition { viewModel.drafts.value?.any { it.id == draftId } == true }
+
+        assertEquals(false, viewModel.accept(draftId))
+        assertEquals(null, viewModel.editDraftId.value)
+        assertEquals(draftId, repository.getPending(draftId)?.id)
+        assertEquals(0, helper.readableDatabase.rawQuery("SELECT id FROM item", null).use { it.count })
+        assertEquals(0, helper.readableDatabase.rawQuery("SELECT id FROM event", null).use { it.count })
     }
 
     private fun awaitCondition(condition: () -> Boolean) {

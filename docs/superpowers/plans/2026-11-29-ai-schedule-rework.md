@@ -408,7 +408,8 @@
 
 - [ ] **RED：** 体检测试样本本地不上传，正常输出 hash 一致保持 normal，不一致标 stale，连续失败标 stale 不删除源码/样本；缺样本显示 unknown 而非假通过；充电+idle 才定期自动体检，手动体检不受充电约束。
 - [ ] **GREEN：** ToolHealthChecker 顺序跑 normal 工具、比较 `expected_sha256`、更新计数；Worker 唯一周期任务 Constraints requiresCharging/requiresDeviceIdle，网络不需要；样本存私有 tool 目录，docx 内置工具登记真实样本和 hash。
-- [ ] **VERIFY：** 全套 test/lint/assemble/connected；真机 docx 解析→预览→分析、体检故障→stale、重新启用；复跑批 3 的 40 条真实 Python Agent 整理，解除其 blocked-by-batch-5。
+- **阈值细化：** 3 次连续有效执行失败（非零退出或运行时不可用）后标记 stale；成功执行但输出摘要不匹配是体检不通过，立即 stale；成功且摘要匹配时重置失败计数；缺失样本/观察或无效预期摘要为 UNKNOWN，不计入失败。源码和样本均保留。实现及测试证据见 `evidence/batch-5/audit-gaps.md` 与 `evidence/batch-5/delivery.md`。
+- [ ] **VERIFY：** 真机 docx 解析→预览→分析、体检故障→stale、重新启用仍待实测；40 条有效日程经真实 packaged Python runner 处理的回归测试已在 API 35 模拟器通过（脚本式测试模型驱动），详见 `evidence/batch-5/delivery.md`。这只解除模拟器回归依赖，不能替代真机/真实模型验收。
 - [ ] **双审查：** 验收批 5 ㉓–㉗并补批 3 真机验收；质量检查安装体积、包 hash、进程资源、样本隐私、体检周期和失败降级。
 - [ ] **COMMIT：** 提交 `feat: deliver verified termux document tools and health checks`。
 
@@ -440,11 +441,12 @@
 
 **Files:** Create `P/tools/ThirdPartyToolPolicy.kt`、`P/tools/ToolImporter.kt`、`P/ui/SecuritySettingsActivity.kt`、`I/tools/ThirdPartyToolPolicyTest.kt`、`I/tools/ToolImporterTest.kt`；Modify `P/ui/SettingsFragment.kt`、`P/ui/ToolsFragment.kt`、`AndroidManifest.xml`。
 
-- [ ] **RED：** 默认开关 false 时文件/URL/Agent 外部导入全拒绝；第一次开启必须展示 DESIGN.md:2029-2045 完整风险，取消不写 true；确认后导入仍 pending；manifest 缺 name/extensions/script 或路径穿越/非 https/超 1MiB 均拒绝。
-- [ ] **GREEN：** ThirdPartyToolPolicy 只存 boolean 和 warning 版本，不做 AST/沙箱/每次执行确认；ToolImporter 从 SAF 或 HTTPS 下载到临时私有目录，大小限制、ZIP 逐 entry 校验、保存 manifest+source pending；内置工具不受开关影响。
+- [x] **RED：** 默认开关 false 时文件/URL/Agent 外部导入全拒绝；第一次开启必须展示 DESIGN.md:2029-2045 完整风险，取消不写 true；确认后导入仍 pending；manifest 缺 name/extensions/script 或路径穿越/非 https/超 1MiB 均拒绝。
+- [x] **GREEN：** ThirdPartyToolPolicy 只存 boolean 和 warning 版本，不做 AST/沙箱/每次执行确认；ToolImporter 从 SAF 或 HTTPS 下载到临时私有目录，大小限制、ZIP 逐 entry 校验、保存 manifest+source pending；内置工具不受开关影响。
 - [ ] **VERIFY：** 真机关闭时所有新增入口禁用，warning 取消/确认两条路径正确；恶意 `../../x` 样本无目录外写入。
 - [ ] **REVIEW：** 对照 DESIGN.md:1994-2071；质量检查免责声明不是执行许可、pending 仍需任务 39 审阅、下载不自动跑。
 - [ ] **COMMIT：** 提交 `feat: gate third party tool imports behind explicit risk opt in`。
+- **本地证据（尚未验收）：** `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug` 通过（94 tasks，1m21s）；`git diff --check` 通过。首次 lint 报 `securitySettingsButton` 在 `app/src/main/res/layout/fragment_settings.xml:22` 与 `:45` 重复，移除重复项后复跑通过。`adb devices -l` 没有连接设备；真机 SAF/URL/开关路径、恶意路径穿越设备验证、独立复核与提交仍未完成。
 
 ### 任务 41：失效检测、手动修复与重新学习
 
@@ -455,6 +457,7 @@
 - [ ] **VERIFY：** 用修改后的样本让 docx 副本体检失败，确认自动降级；批准修复后同一样本转 normal。
 - [ ] **REVIEW：** 对照 DESIGN.md:253-284；检查“失效≠删除”、重学人工闸门和旧版本可比较。
 - [ ] **COMMIT：** 提交 `feat: recover stale tools without losing source history`。
+- **局部实现证据（未验收）：** 第三方工具连续 3 次执行失败转 stale、样本不匹配立即转 stale、成功清零失败计数；内置与待审工具不参与第三方运行失败记账。DB schema v4→v5 保留目录记录并新增恢复原因。开启第三方工具后，工具页可手动编辑失效的第三方工具：取消不保存；保存创建待审替换版本，不改旧源码；经单独审批后仅替换版本转 normal。审批界面显示原版和替换版源码，原版无法读取时明示，任一已读源码在审批前变化则要求重新审阅。`ToolRecoveryTest`、`RelearnToolAgentTest` 和 `ToolsFragmentTest` 的定向回归通过。加入源码对照后，`:app:testDebugUnitTest :app:lintDebug :app:assembleDebug` 通过（94 tasks，49 秒），`git diff --check` 通过。仍缺运行器接线、重新学习与删除界面、独立规格与质量复核，以及文档工具体检失败到修复的端到端验收；VERIFY/REVIEW/COMMIT 保持未勾选。
 
 ### 任务 42：批 6 自扩展端到端与安全验收
 

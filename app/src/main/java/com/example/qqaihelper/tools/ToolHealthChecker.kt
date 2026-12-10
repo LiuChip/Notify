@@ -33,16 +33,24 @@ internal class ToolHealthChecker(private val repository: ToolRepository) {
                     val observation = observe(tool)
                     currentCoroutineContext().ensureActive()
                     val output = observation?.output as? PythonResult.Completed
-                    val status = if (output == null || output.exitCode != 0 ||
-                        !SHA256.matches(observation.expectedSha256)
-                    ) {
+                    val validDigest = observation != null && SHA256.matches(observation.expectedSha256)
+                    val status = if (!validDigest) {
                         Status.UNKNOWN
                     } else {
-                        val matched = sha256(output.stdout) == observation.expectedSha256
+                        val completed = output
+                        val executionSucceeded = completed != null && completed.exitCode == 0
+                        val hashMatched = executionSucceeded &&
+                            sha256(completed!!.stdout) == observation.expectedSha256
+                        val recorded = repository.recordBuiltInHealth(
+                            tool, observation.storedSample, hashMatched, executionSucceeded,
+                        )
+                        val currentStatus = repository.get(tool.id)?.status
                         when {
-                            !repository.recordBuiltInHealth(tool, observation.storedSample, matched) -> Status.UNKNOWN
-                            matched -> Status.HEALTHY
-                            else -> Status.STALE
+                            !recorded -> Status.UNKNOWN
+                            hashMatched -> Status.HEALTHY
+                            currentStatus == ToolRepository.STATUS_STALE -> Status.STALE
+                            executionSucceeded && recorded -> Status.STALE
+                            else -> Status.UNKNOWN
                         }
                     }
                     put(tool.id, status)
