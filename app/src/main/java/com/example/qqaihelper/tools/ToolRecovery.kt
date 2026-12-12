@@ -20,11 +20,17 @@ class ToolRecovery(private val repository: ToolRepository) {
 
     fun recordFailure(toolId: Long, reason: FailureReason): ExecutionState {
         val status = repository.recordThirdPartyFailure(toolId, reason.name.lowercase())
-        return if (status == ToolRepository.STATUS_STALE) ExecutionState.STALE else ExecutionState.ACTIVE
+        return if (status == null || status == ToolRepository.STATUS_STALE) {
+            ExecutionState.STALE
+        } else {
+            ExecutionState.ACTIVE
+        }
     }
 
-    fun recordSuccess(toolId: Long): ExecutionState {
-        repository.recordThirdPartySuccess(toolId)
-        return ExecutionState.ACTIVE
-    }
+    fun recordSuccess(toolId: Long): ExecutionState =
+        if (repository.recordThirdPartySuccess(toolId) == null) {
+            ExecutionState.STALE
+        } else {
+            ExecutionState.ACTIVE
+        }
 }

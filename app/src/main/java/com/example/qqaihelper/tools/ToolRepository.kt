@@ -377,9 +377,14 @@ class ToolRepository(
         }
     }
 
-    /** Persist third-party execution failures and make the third consecutive failure stale. */
-    internal fun recordThirdPartyFailure(id: Long, reason: String): String {
+    /** Persist third-party execution failures; null means it became stale concurrently. */
+    internal fun recordThirdPartyFailure(id: Long, reason: String): String? {
         require(reason.isNotBlank()) { "A recovery reason is required" }
+        val before = checkNotNull(get(id)) { "Only active third-party tools can record execution failures" }
+        check(!before.builtin && before.status != STATUS_PENDING) {
+            "Only active third-party tools can record execution failures"
+        }
+        if (before.status == STATUS_STALE) return null
         val changed = helper.writableDatabase.compileStatement(
             "UPDATE tool SET failure_count=failure_count+1, recovery_reason=?, " +
                 "status=CASE WHEN ?='sample_mismatch' OR failure_count+1>=3 THEN 'stale' ELSE status END " +
@@ -390,19 +395,27 @@ class ToolRepository(
             statement.bindLong(3, id)
             statement.executeUpdateDelete()
         }
+        if (changed == 0 && get(id)?.status == STATUS_STALE) return null
         check(changed == 1) { "Only active third-party tools can record execution failures" }
         return checkNotNull(get(id)).status
     }
 
-    /** Clear the consecutive failure streak after a successful active third-party execution. */
-    internal fun recordThirdPartySuccess(id: Long) {
+    /** Clear the failure streak; null means the tool became stale concurrently. */
+    internal fun recordThirdPartySuccess(id: Long): String? {
+        val before = checkNotNull(get(id)) { "Only active third-party tools can record execution success" }
+        check(!before.builtin && before.status != STATUS_PENDING) {
+            "Only active third-party tools can record execution success"
+        }
+        if (before.status == STATUS_STALE) return null
         val changed = helper.writableDatabase.update(
             "tool",
             ContentValues().apply { put("failure_count", 0); putNull("recovery_reason") },
             "id=? AND builtin=0 AND status=?",
             arrayOf(id.toString(), STATUS_NORMAL),
         )
+        if (changed == 0 && get(id)?.status == STATUS_STALE) return null
         check(changed == 1) { "Only active third-party tools can record execution success" }
+        return before.status
     }
 
     internal fun recoveryReason(id: Long): String? = helper.readableDatabase.query(

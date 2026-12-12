@@ -1,17 +1,25 @@
 package com.example.qqaihelper.tools
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.example.qqaihelper.agent.PythonResult
 import com.example.qqaihelper.agent.PythonRunner
+import com.example.qqaihelper.data.ScheduleDbHelper
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -23,6 +31,25 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class DocxDocumentAdapterTest {
     @get:Rule val temp = TemporaryFolder()
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private lateinit var helper: ScheduleDbHelper
+    private lateinit var scripts: File
+    private lateinit var repository: ToolRepository
+    private lateinit var recovery: ToolRecovery
+
+    @Before fun setUp() {
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        helper = ScheduleDbHelper(context)
+        scripts = File(context.cacheDir, "docx-adapter-test").apply { deleteRecursively(); mkdirs() }
+        repository = ToolRepository(helper, scripts)
+        recovery = ToolRecovery(repository)
+    }
+
+    @After fun tearDown() {
+        helper.close()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        scripts.deleteRecursively()
+    }
 
     @Test fun returnsMarkdownAndPrivateImagesAndCleansOnClose() = runBlocking {
         val root = temp.newFolder()
@@ -251,6 +278,136 @@ class DocxDocumentAdapterTest {
         assertNull(session.confirmPdf())
     }
 
+    @Test fun thirdPartySuccessClearsFailuresOnlyAfterValidOutput() = runBlocking {
+        val tool = activeThirdPartyTool()
+        recovery.recordFailure(tool.id, ToolRecovery.FailureReason.EXECUTION_FAILED)
+        recovery.recordFailure(tool.id, ToolRecovery.FailureReason.EXECUTION_FAILED)
+        val root = temp.newFolder()
+        val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ ->
+            PythonResult.Completed(0, """{"ok":true,"text":"Recovered","images":[]}""", "")
+        }, toolId = tool.id, recovery = recovery)
+
+        adapter.parse { "doc".byteInputStream() }.use { assertEquals("Recovered", it.markdown) }
+
+        assertEquals(0, repository.get(tool.id)?.failureCount)
+        assertNull(repository.recoveryReason(tool.id))
+        assertEquals(ToolRepository.STATUS_NORMAL, repository.get(tool.id)?.status)
+    }
+
+    @Test fun thirdPartyExecutionFailuresRecordExecutionFailedAndPreservePreviewReasons() = runBlocking {
+        val cases = listOf(
+            PythonResult.Completed(1, "", "failed") to DocxPreviewException.Reason.CONVERSION_FAILED,
+            PythonResult.Completed(0, "not json", "") to DocxPreviewException.Reason.INVALID_OUTPUT,
+            PythonResult.Unavailable to DocxPreviewException.Reason.RUNTIME_UNAVAILABLE,
+            PythonResult.TimedOut to DocxPreviewException.Reason.TIMED_OUT,
+            PythonResult.OutputLimitExceeded to DocxPreviewException.Reason.OUTPUT_TOO_LARGE,
+        )
+        val tool = activeThirdPartyTool()
+        val root = temp.newFolder()
+        for ((result, reason) in cases) {
+            repository.setStatus(tool.id, ToolRepository.STATUS_NORMAL)
+            val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ -> result },
+                toolId = tool.id, recovery = recovery)
+
+            expectFailure(reason) { adapter.parse { "doc".byteInputStream() } }
+        }
+
+        assertEquals(ToolRepository.STATUS_STALE, repository.get(tool.id)?.status)
+        assertEquals(5, repository.get(tool.id)?.failureCount)
+        assertEquals("execution_failed", repository.recoveryReason(tool.id))
+    }
+
+    @Test fun adapterWithoutToolIdDoesNotUseThirdPartyAccounting() = runBlocking {
+        val tool = activeThirdPartyTool()
+        val root = temp.newFolder()
+        val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ ->
+            PythonResult.Completed(1, "", "failed")
+        })
+
+        expectFailure(DocxPreviewException.Reason.CONVERSION_FAILED) {
+            adapter.parse { "doc".byteInputStream() }
+        }
+
+        assertEquals(0, repository.get(tool.id)?.failureCount)
+        assertEquals(ToolRepository.STATUS_NORMAL, repository.get(tool.id)?.status)
+    }
+
+    @Test fun toolIdAndRecoveryMustBeProvidedTogether() {
+        val root = temp.newFolder()
+        val runner = runner { _, _ -> PythonResult.Unavailable }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DocxDocumentAdapter(root, File(root, "converter.py"), runner, toolId = 1L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DocxDocumentAdapter(root, File(root, "converter.py"), runner, recovery = recovery)
+        }
+    }
+
+    @Test fun cancellationDoesNotRecordThirdPartySuccessOrFailure() = runBlocking {
+        val tool = activeThirdPartyTool()
+        recovery.recordFailure(tool.id, ToolRecovery.FailureReason.EXECUTION_FAILED)
+        val root = temp.newFolder()
+        val started = CompletableDeferred<Unit>()
+        val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ ->
+            started.complete(Unit)
+            awaitCancellation()
+        }, toolId = tool.id, recovery = recovery)
+
+        val job = launch { adapter.parse { "doc".byteInputStream() } }
+        withTimeout(5_000) { started.await() }
+        job.cancelAndJoin()
+
+        assertEquals(1, repository.get(tool.id)?.failureCount)
+        assertEquals("execution_failed", repository.recoveryReason(tool.id))
+        assertEquals(ToolRepository.STATUS_NORMAL, repository.get(tool.id)?.status)
+    }
+
+    @Test fun cancellationAfterValidRunnerOutputDoesNotRecordThirdPartySuccess() = runBlocking {
+        val tool = activeThirdPartyTool()
+        recovery.recordFailure(tool.id, ToolRecovery.FailureReason.EXECUTION_FAILED)
+        val root = temp.newFolder()
+        val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ ->
+            currentCoroutineContext().cancel()
+            PythonResult.Completed(0, """{"ok":true,"text":"Late","images":[]}""", "")
+        }, toolId = tool.id, recovery = recovery)
+
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            adapter.parse { "doc".byteInputStream() }
+        }
+        withTimeout(5_000) { job.join() }
+        assertTrue(job.isCancelled)
+
+        assertEquals(1, repository.get(tool.id)?.failureCount)
+        assertEquals("execution_failed", repository.recoveryReason(tool.id))
+        assertEquals(ToolRepository.STATUS_NORMAL, repository.get(tool.id)?.status)
+    }
+
+    @Test fun concurrentStaleTransitionPreservesSuccessAndFailureOutcomes() = runBlocking {
+        val root = temp.newFolder()
+        for (result in listOf(
+            PythonResult.Completed(0, """{"ok":true,"text":"Converted","images":[]}""", ""),
+            PythonResult.Completed(0, "not json", ""),
+        )) {
+            val tool = activeThirdPartyTool()
+            val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ ->
+                repository.setStatus(tool.id, ToolRepository.STATUS_STALE)
+                result
+            }, toolId = tool.id, recovery = recovery)
+
+            if ((result as PythonResult.Completed).stdout == "not json") {
+                expectFailure(DocxPreviewException.Reason.INVALID_OUTPUT) {
+                    adapter.parse { "doc".byteInputStream() }
+                }
+            } else {
+                adapter.parse { "doc".byteInputStream() }.use { assertEquals("Converted", it.markdown) }
+            }
+            assertEquals(0, repository.get(tool.id)?.failureCount)
+            assertEquals(ToolRepository.STATUS_STALE, repository.get(tool.id)?.status)
+            context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        }
+    }
+
     private suspend fun localPreview(root: File): DocxPreview =
         DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ ->
             PythonResult.Completed(0, """{"ok":true,"text":"Original","images":[]}""", "")
@@ -264,6 +421,10 @@ class DocxDocumentAdapterTest {
             assertEquals(reason, failure.reason)
         }
     }
+
+    private fun activeThirdPartyTool(): ToolRepository.Tool = repository.create(
+        "third-party parser", listOf("docx"), "Parse documents", "source", builtin = false,
+    ).also { repository.setStatus(it.id, ToolRepository.STATUS_NORMAL) }
 
     private fun runner(block: suspend (List<String>, Long) -> PythonResult) = object : PythonRunner {
         override suspend fun run(argv: List<String>, timeoutMs: Long) = block(argv, timeoutMs)

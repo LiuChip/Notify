@@ -118,6 +118,29 @@ class ToolRecoveryTest {
         assertFalse(repository.recoveryReason(builtin.id) != null)
     }
 
+    @Test fun `concurrent stale state is a no-op while other inactive tools retain their errors`() {
+        val stale = activeThirdPartyTool()
+        repository.setStatus(stale.id, ToolRepository.STATUS_STALE)
+
+        assertEquals(ToolRecovery.ExecutionState.STALE,
+            recovery.recordSuccess(stale.id))
+        assertEquals(ToolRecovery.ExecutionState.STALE,
+            recovery.recordFailure(stale.id, ToolRecovery.FailureReason.EXECUTION_FAILED))
+        assertEquals(0, repository.get(stale.id)?.failureCount)
+
+        val pending = repository.create("pending", listOf("csv"), "Read csv", "source", builtin = false)
+        assertThrows(IllegalStateException::class.java) { recovery.recordSuccess(pending.id) }
+        assertThrows(IllegalStateException::class.java) {
+            recovery.recordSuccess(Long.MAX_VALUE)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            recovery.recordFailure(pending.id, ToolRecovery.FailureReason.EXECUTION_FAILED)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            recovery.recordFailure(Long.MAX_VALUE, ToolRecovery.FailureReason.EXECUTION_FAILED)
+        }
+    }
+
     @Test fun `saving a manual repair retains the original until the replacement is explicitly approved`() {
         val predecessor = activeThirdPartyTool()
         recovery.recordFailure(predecessor.id, ToolRecovery.FailureReason.SAMPLE_MISMATCH)

@@ -64,8 +64,14 @@ class DocxDocumentAdapter(
     private val previewRoot: File,
     private val script: File,
     private val runner: PythonRunner,
-    private val format: DocumentFormat = DocumentFormat.DOCX
+    private val format: DocumentFormat = DocumentFormat.DOCX,
+    private val toolId: Long? = null,
+    private val recovery: ToolRecovery? = null,
 ) {
+    init {
+        require((toolId == null) == (recovery == null)) { "toolId and recovery must be provided together" }
+    }
+
     suspend fun parse(resolver: ContentResolver, uri: Uri): DocxPreview {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) fail(Reason.IO_FAILURE)
         return parse {
@@ -85,13 +91,27 @@ class DocxDocumentAdapter(
                 try {
                     copyInput(openInput, input)
                     val output = Files.createDirectory(File(job, "images").toPath()).toFile()
-                    val stdout = when (val result = runner.run(listOf("python3", script.absolutePath, input.absolutePath, output.absolutePath), TIMEOUT_MS)) {
-                        is PythonResult.Completed -> { if (result.exitCode != 0) fail(Reason.CONVERSION_FAILED); result.stdout }
-                        PythonResult.Unavailable -> fail(Reason.RUNTIME_UNAVAILABLE)
-                        PythonResult.TimedOut -> fail(Reason.TIMED_OUT)
-                        PythonResult.OutputLimitExceeded -> fail(Reason.OUTPUT_TOO_LARGE)
+                    val stdout = try {
+                        when (val result = runner.run(listOf("python3", script.absolutePath, input.absolutePath, output.absolutePath), TIMEOUT_MS)) {
+                            is PythonResult.Completed -> { if (result.exitCode != 0) fail(Reason.CONVERSION_FAILED); result.stdout }
+                            PythonResult.Unavailable -> fail(Reason.RUNTIME_UNAVAILABLE)
+                            PythonResult.TimedOut -> fail(Reason.TIMED_OUT)
+                            PythonResult.OutputLimitExceeded -> fail(Reason.OUTPUT_TOO_LARGE)
+                        }
+                    } catch (failure: DocxPreviewException) {
+                        recordFailure()
+                        throw failure
                     }
-                    decode(stdout, output, job)
+                    try {
+                        currentCoroutineContext().ensureActive()
+                        decode(stdout, output, job).also {
+                            currentCoroutineContext().ensureActive()
+                            recovery?.recordSuccess(requireNotNull(toolId))
+                        }
+                    } catch (failure: DocxPreviewException) {
+                        recordFailure()
+                        throw failure
+                    }
                 } finally { Files.deleteIfExists(input.toPath()) }
             }
         } catch (failure: Throwable) {
@@ -103,6 +123,10 @@ class DocxDocumentAdapter(
             if (failure is IOException && failure !is DocxPreviewException) throw DocxPreviewException(Reason.IO_FAILURE).also { it.initCause(failure) }
             throw failure
         }
+    }
+
+    private fun recordFailure() {
+        recovery?.recordFailure(requireNotNull(toolId), ToolRecovery.FailureReason.EXECUTION_FAILED)
     }
 
     private suspend fun copyInput(openInput: () -> InputStream, input: File) {
