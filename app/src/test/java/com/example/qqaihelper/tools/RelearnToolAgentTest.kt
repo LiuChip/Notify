@@ -81,17 +81,26 @@ class RelearnToolAgentTest {
         assertEquals(listOf(stale), repository.listByLru())
     }
 
-    @Test fun `normal or unsupported tool is rejected before contacting model`() {
+    @Test fun `normal and builtin tools are rejected but unknown stale third party tools can be relearned`() = runBlocking {
         val normal = repository.create("Plain text", listOf("txt"), "Read text", OLD_SOURCE, builtin = true)
-        val unsupported = repository.create("Other", listOf("bin"), "Other", OLD_SOURCE, builtin = true)
-        repository.setStatus(unsupported.id, ToolRepository.STATUS_STALE)
-        val agent = agent { _, _, _ -> error("Model should not be called") }
-        for (id in listOf(normal.id, unsupported.id)) {
+        val builtinStale = repository.create("Built-in", listOf("bin"), "Other", OLD_SOURCE, builtin = true)
+        repository.setStatus(builtinStale.id, ToolRepository.STATUS_STALE)
+        val agent = agent { _, user, _ ->
+            if ("course" in user) """{"name":"Course fixed","extensions":["course"],"description":"Parse course","source":"$NEW_SOURCE"}"""
+            else error("Model should not be called")
+        }
+        for (id in listOf(normal.id, builtinStale.id)) {
             assertThrows(IllegalArgumentException::class.java) {
                 runBlocking { agent.relearn(id, RelearnToolAgent.FailureReason.SAMPLE_MISMATCH) }
             }
         }
-        assertEquals(2, repository.listByLru().size)
+        val unknown = repository.create("Course", listOf("course"), "Parse course", OLD_SOURCE, builtin = false)
+        forceLegacyToolStatusForTest(helper.writableDatabase, unknown.id, ToolRepository.STATUS_NORMAL)
+        repeat(3) { repository.recordThirdPartyFailure(unknown.id, "execution_failed") }
+        val replacement = agent.relearn(unknown.id, RelearnToolAgent.FailureReason.SAMPLE_MISMATCH).pendingTool
+        assertEquals(listOf("course"), replacement.extensions)
+        assertEquals(ToolRepository.STATUS_PENDING, replacement.status)
+        assertEquals(4, repository.listByLru().size)
     }
 
     @Test fun `switch disabled during model request prevents saving a candidate`() {
@@ -132,7 +141,8 @@ class RelearnToolAgentTest {
     }
 
     private fun staleTool(): ToolRepository.Tool {
-        val tool = repository.create("Plain text", listOf("txt"), "Read text", OLD_SOURCE, builtin = true)
+        val tool = repository.create("Plain text", listOf("txt"), "Read text", OLD_SOURCE, builtin = false)
+        forceLegacyToolStatusForTest(helper.writableDatabase, tool.id, ToolRepository.STATUS_NORMAL)
         repository.setStatus(tool.id, ToolRepository.STATUS_STALE)
         return checkNotNull(repository.get(tool.id))
     }

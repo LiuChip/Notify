@@ -6,7 +6,7 @@
 
 - 主开发工作树：`/Users/liuchip/Workspace/messageAIHelper/.agents/worktrees/ai-schedule-rework`，从本地 `ai-schedule-rework` 分支顶端接续，不要误用外层 `master`，也不要从远端重建本地进度。交接前基线为 `2094690449d148bc08bdb42f10a5fe089801e49b`；本地缓存 `origin/ai-schedule-rework` 为 `d78fc455bcaf45e8aae82ab3584435e4ec96c23f`（不是在线查询）。
 - 以下未合入主线的检查点也保存在本地：`batch3-context-budget-tests`（源码与测试 `0e4cfec`，试验材料 `09daf32`）、`batch3-organizer-process-death`（`26e9692`）、`batch6-controls-fix`（源码与测试 `e54a3c2`，试验材料 `a9fae6a`）。先比较与主线差异再决定是否移植，不直接合并实验快照。Git 检查点不包含本地 SDK、Gradle 缓存或构建产物，也未清除它们。
-- 规范：[DESIGN.md](</Users/liuchip/.hermes/projects/messageaihelper/DESIGN.md>)；[47 项实施与验收计划](<superpowers/plans/2026-11-29-ai-schedule-rework.md>)、[设计补充](<superpowers/plans/2026-11-29-ai-schedule-rework-design-notes.md>)。任务是否可交付以相应证据和验收条件为准，不按勾选数量算百分比。
+- 规范：[项目内完整规格副本](<../.handoff/DESIGN.md>)；[47 项实施与验收计划](<superpowers/plans/2026-11-29-ai-schedule-rework.md>)、[设计补充](<superpowers/plans/2026-11-29-ai-schedule-rework-design-notes.md>)。任务是否可交付以相应证据和验收条件为准，不按勾选数量算百分比。
 
 ## 工具、构建和本机材料位置
 
@@ -14,7 +14,7 @@
 - Android SDK/ADB：主工作树 `.tooling/android-sdk/`；ADB 为 `.tooling/android-sdk/platform-tools/adb`，NDK 为 `.tooling/android-sdk/ndk/28.2.13676358`，Build Tools 当前有 36.0.0 与 37.0.0。SDK 本体未提交。
 - Gradle 构建入口：仓库根目录 `gradlew`；默认本地命令见下方恢复步骤。最近保留的 APK 输出在 `app/build/outputs/apk/debug/app-debug.apk` 和 `app/build/outputs/apk/androidTest/debug/`，均为可重建产物，未提交。
 - Termux 构建/校验脚本：`tools/termux/build_bootstrap.sh`、`tools/termux/repack_experimental.sh`、`tools/termux/verify_bootstrap.sh`、`tools/termux/test_packaging.py`；说明在 `tools/termux/BUILD.md`。实验缓存和日志集中在 `.tooling/termux-*`，包括 `.tooling/repack-inputs.JG3hbU/reconstructed/payload`、`.tooling/apk-runtime-audit.eCBFgbnl`；未提交，可能因清理而消失，提交的可复核说明和哈希在 Batch 5 evidence 中。
-- 设计源仍是 `/Users/liuchip/.hermes/projects/messageaihelper/DESIGN.md`，不是仓库内副本；仓库计划和证据位于 `docs/superpowers/plans/2026-11-29-ai-schedule-rework.md` 与 `docs/superpowers/plans/evidence/`。原设计源未改写。
+- 完整设计原先位于外部 Hermes 项目目录，现已逐字节复制至本地忽略目录 `.handoff/DESIGN.md`；仓库计划和证据位于 `docs/superpowers/plans/2026-11-29-ai-schedule-rework.md` 与 `docs/superpowers/plans/evidence/`。本地当前进度见 `.handoff/README.md`。
 - 其它工作树已复核为无项目改动；`native-alignment-check` 等树只剩本机缓存目录（如 `.gradle-task26`、`localllm`），不要当作源码进度。未合入实验分支的源码检查点见上文。
 
 ## 保存完整性复核（2026-12-10）

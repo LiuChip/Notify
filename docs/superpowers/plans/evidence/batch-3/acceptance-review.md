@@ -3,7 +3,7 @@
 ## Scope and baseline
 
 - Reviewed at HEAD `4856184ebe2c53137ff783ce962b7457ff876cce` in worktree `ai-schedule-rework`; branch reports 169 commits ahead of origin.
-- Batch 3 authority: `/Users/liuchip/.hermes/projects/messageaihelper/DESIGN.md:2549-2553` requires organizer toolbox, transaction_id + diff preview + confirmation/cancel + rollback, schedule UI entry, and no fixed loop round cap (stop on no progress).
+- Batch 3 authority: [project-local DESIGN.md](../../../../../.handoff/DESIGN.md):2549-2553 requires organizer toolbox, transaction_id + diff preview + confirmation/cancel + rollback, schedule UI entry, and no fixed loop round cap (stop on no progress).
 - Plan task 20–25: `docs/superpowers/plans/2026-11-29-ai-schedule-rework.md:223-280`.
 
 ## Contract findings

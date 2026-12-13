@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -264,6 +265,117 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
             dialog.show()
         }
 
+        fun reviewPending(tool: ToolRepository.Tool) {
+            if (mutating || !graph.thirdPartyToolPolicy.isEnabled() || tool.builtin ||
+                tool.status != ToolRepository.STATUS_PENDING || tool.predecessorId != null) return
+            mutating = true
+            scope.launch {
+                val review = try {
+                    withContext(Dispatchers.IO) { graph.toolApprovalRepository.review(tool.id) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (error: Exception) {
+                    Log.w("ToolsFragment", "Could not load pending tool review: ${error.javaClass.simpleName}")
+                    mutating = false
+                    showMessage(R.string.tools_pending_review_unavailable)
+                    return@launch
+                }
+                val context = requireContext()
+                val sourceText = TextView(context).apply {
+                    typeface = Typeface.MONOSPACE
+                    setPadding(24, 24, 24, 24)
+                    text = review.source
+                }
+                val sourceScroll = android.widget.ScrollView(context).apply { addView(sourceText) }
+                val acknowledgement = android.widget.CheckBox(context).apply {
+                    id = R.id.toolPendingReviewAcknowledgement
+                    setText(R.string.tools_pending_review_acknowledgement)
+                }
+                val content = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(context).apply {
+                        text = getString(R.string.tools_pending_review_details, review.tool.name,
+                            review.tool.extensions.joinToString(", ") { ".$it" }, review.tool.description)
+                    })
+                    addView(sourceScroll, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, resources.getDimensionPixelSize(R.dimen.tools_review_max_height)))
+                    addView(acknowledgement)
+                }
+                var decisionMade = false
+                val dialog = MaterialAlertDialogBuilder(context)
+                    .setTitle(R.string.tools_pending_review_title)
+                    .setView(content)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setNeutralButton(R.string.tools_pending_review_reject, null)
+                    .setPositiveButton(R.string.tools_pending_review_approve, null)
+                    .create()
+                actionDialog = dialog
+                dialog.setOnShowListener {
+                    val approve = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                    val reject = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+                    fun updateApproveEnabled() {
+                        val fullSourceViewed = sourceScroll.getChildAt(0).height <= sourceScroll.height ||
+                            sourceScroll.scrollY + sourceScroll.height >= sourceScroll.getChildAt(0).height
+                        approve.isEnabled = acknowledgement.isChecked && fullSourceViewed
+                    }
+                    approve.isEnabled = false
+                    sourceScroll.setOnScrollChangeListener { _, _, _, _, _ -> updateApproveEnabled() }
+                    acknowledgement.setOnCheckedChangeListener { _, _ -> updateApproveEnabled() }
+                    updateApproveEnabled()
+                    approve.setOnClickListener {
+                        decisionMade = true
+                        dialog.dismiss()
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    graph.toolApprovalRepository.approve(review, "local-device-user",
+                                        Instant.ofEpochMilli(graph.clock.now()).toString())
+                                }
+                                showMessage(R.string.tools_pending_review_approved)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (error: Exception) {
+                                Log.w("ToolsFragment", "Could not approve pending tool: ${error.javaClass.simpleName}")
+                                showMessage(R.string.tools_pending_review_failed)
+                            } finally {
+                                mutating = false
+                                if (this@ToolsFragment.view === view) refresh()
+                            }
+                        }
+                    }
+                    reject.setOnClickListener {
+                        decisionMade = true
+                        dialog.dismiss()
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    graph.toolApprovalRepository.reject(review, "local-device-user",
+                                        Instant.ofEpochMilli(graph.clock.now()).toString())
+                                }
+                                showMessage(R.string.tools_pending_review_rejected)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (error: Exception) {
+                                Log.w("ToolsFragment", "Could not reject pending tool: ${error.javaClass.simpleName}")
+                                showMessage(R.string.tools_pending_review_failed)
+                            } finally {
+                                mutating = false
+                                if (this@ToolsFragment.view === view) refresh()
+                            }
+                        }
+                    }
+                }
+                dialog.setOnDismissListener {
+                    actionDialog = null
+                    if (!decisionMade) {
+                        mutating = false
+                        if (this@ToolsFragment.view === view) refresh()
+                    }
+                }
+                dialog.show()
+            }
+        }
+
         refresh = {
             scope.launch {
                 val rows = try {
@@ -338,7 +450,10 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                     }
                     rows.forEach { (tool, canReview, lineageCount) ->
                         val canRecover = thirdPartyEnabled && !mutating && !tool.builtin && tool.status == ToolRepository.STATUS_STALE
+                        val canReviewNew = thirdPartyEnabled && !mutating && !tool.builtin &&
+                            tool.status == ToolRepository.STATUS_PENDING && tool.predecessorId == null
                         catalog.addTool(tool, repository, canReview, { review(tool) },
+                            if (canReviewNew) ({ reviewPending(tool) }) else null,
                             if (canRecover) ({ relearn(tool) }) else null,
                             if (canRecover) ({ repair(tool) }) else null,
                             if (canRecover && lineageCount > 0) ({ delete(tool, lineageCount) }) else null) { id, enabled ->
@@ -416,6 +531,8 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                 }
             }
         }
+
+
         refreshCatalog = refresh
         refresh()
     }
@@ -448,6 +565,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         repository: ToolRepository,
         canReview: Boolean,
         review: () -> Unit,
+        reviewPending: (() -> Unit)?,
         relearn: (() -> Unit)?,
         repair: (() -> Unit)?,
         delete: (() -> Unit)?,
@@ -481,6 +599,12 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         }
         if (canReview) {
             row.addView(MaterialButton(context).apply { setText(R.string.tools_review_action); setOnClickListener { review() } })
+        }
+        reviewPending?.let { action ->
+            row.addView(MaterialButton(context).apply {
+                setText(R.string.tools_pending_review_action)
+                setOnClickListener { action() }
+            })
         }
         if (tool.status == ToolRepository.STATUS_NORMAL && !tool.builtin) {
             row.addView(MaterialButton(context).apply { setText(R.string.tools_status_disable_action); setOnClickListener { status(tool.id, false) } })

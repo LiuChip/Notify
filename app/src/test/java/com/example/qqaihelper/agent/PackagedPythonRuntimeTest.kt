@@ -70,16 +70,30 @@ class PackagedPythonRuntimeTest {
             }
         }.toByteArray()
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val dependencyBytes = ByteArrayOutputStream().also { output ->
+            ZipOutputStream(output).use { zip ->
+                zip.putNextEntry(ZipEntry("pypdf/__init__.py")); zip.write("pass\n".toByteArray()); zip.closeEntry()
+            }
+        }.toByteArray()
+        val dependencyDigest = MessageDigest.getInstance("SHA-256").digest(dependencyBytes)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
         val loader = PackagedPythonRuntime(files.root, root) { name ->
             when (name) {
                 "$archiveName.sha256" -> "$digest  $archiveName\n".byteInputStream()
                 archiveName -> bytes.inputStream()
-                else -> error("Unexpected asset read")
+                "python-dependencies.zip" -> dependencyBytes.inputStream()
+                else -> error("Unexpected asset read: $name")
             }
         }
+        loader.documentDependenciesSha256 = dependencyDigest
         val runner = checkNotNull(loader.open(listOf(script)))
         val libraryRoot = File(root, "$digest/lib/python3")
-        val expectedPath = listOf(File(libraryRoot, "python314.zip"), File(libraryRoot, "site-packages"))
+        val packageHash = dependencyDigest
+        val expectedPath = listOf(
+            File(libraryRoot, "python314.zip"),
+            File(libraryRoot, "site-packages"),
+            File(root, "document-python-packages/$packageHash"),
+        )
             .joinToString(File.pathSeparator) { it.absolutePath }
         assertEquals(PythonResult.Completed(0, expectedPath, ""),
             runner.run(listOf("python3", script.absolutePath), 5_000))

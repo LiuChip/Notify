@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.qqaihelper.agent.PythonResult
 import com.example.qqaihelper.agent.PythonRunner
 import com.example.qqaihelper.tools.DocumentFormat
+import com.example.qqaihelper.tools.ToolApprovalRepository
 import com.example.qqaihelper.tools.DocxPreviewException
 import com.example.qqaihelper.tools.DocumentToolUnavailableException
 import com.example.qqaihelper.tools.ThirdPartyToolPolicy
@@ -16,6 +17,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,11 +42,38 @@ class AppGraphDocumentRoutingTest {
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
     }
 
+    @Test fun `approved unknown extension routes to its persisted script with a matching input suffix`() = runBlocking {
+        graph = AppGraph(context)
+        graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
+        val pending = graph.toolRepository.create("Course parser", listOf("course"), "Parse courses", "# proposal", false)
+        var opens = 0
+        graph.documentRuntimeOpenerForTests = { script ->
+            opens++
+            assertEquals(pending.scriptPath, script.absolutePath)
+            object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    assertEquals(script.absolutePath, argv[1])
+                    assertTrue(File(argv[2]).name.endsWith("input.course"))
+                    return PythonResult.Completed(0, """{"ok":true,"text":"# Courses","images":[]}""", "")
+                }
+            }
+        }
+        assertThrows(DocumentToolUnavailableException::class.java) { runBlocking { graph.documentAdapter("course") } }
+        assertEquals(0, opens)
+
+        val approvals = ToolApprovalRepository(graph.toolRepository)
+        approvals.approve(approvals.review(pending.id), "test-user", "2026-12-14T10:00:00Z")
+        val preview = graph.documentAdapter("course").parse { "sample".byteInputStream() }
+        assertEquals("# Courses", preview.markdown)
+        preview.close()
+        assertEquals(1, opens)
+    }
+
     @Test fun `stale tool fails before document runner construction`() {
         graph = AppGraph(context)
         graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
         val tool = graph.toolRepository.create("stale", listOf("docx"), "Read", "print('stale')", false)
-        graph.toolRepository.setStatus(tool.id, ToolRepository.STATUS_NORMAL)
+        com.example.qqaihelper.tools.approvePendingToolForTest(graph.toolRepository, tool.id)
         graph.toolRepository.setStatus(tool.id, ToolRepository.STATUS_STALE)
         var runtimeOpens = 0
         graph.documentRuntimeOpenerForTests = {
@@ -61,11 +90,38 @@ class AppGraphDocumentRoutingTest {
         assertEquals(0, runtimeOpens)
     }
 
+    @Test fun `explicit image tool selection executes only selected approved script`() = runBlocking {
+        graph = AppGraph(context)
+        graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
+        val selected = graph.toolRepository.create("Selected image reader", listOf("png"), "Read image", "print('selected')", false)
+        com.example.qqaihelper.tools.approvePendingToolForTest(graph.toolRepository, selected.id)
+        var executions = 0
+        graph.documentRuntimeOpenerForTests = { script ->
+            assertEquals(selected.scriptPath, script.absolutePath)
+            object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    executions++
+                    assertTrue(File(argv[2]).name.endsWith("input.png"))
+                    return PythonResult.Completed(0, """{"ok":true,"text":"OCR preview","images":[]}""", "")
+                }
+            }
+        }
+        val adapter = graph.documentAdapter("png", selectedToolId = selected.id)
+        val preview = adapter.parse { byteArrayOf(1, 2, 3).inputStream() }
+        assertEquals("OCR preview", preview.markdown)
+        graph.thirdPartyToolPolicy.disable()
+        assertThrows(DocumentToolUnavailableException::class.java) {
+            runBlocking { adapter.parse { byteArrayOf(1, 2, 3).inputStream() } }
+        }
+        assertEquals(1, executions)
+        preview.close()
+    }
+
     @Test fun `normal third party adapter executes its persisted script path`() = runBlocking {
         graph = AppGraph(context)
         graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
         val tool = graph.toolRepository.create("normal", listOf("docx"), "Read", "print('selected')", false)
-        graph.toolRepository.setStatus(tool.id, ToolRepository.STATUS_NORMAL)
+        com.example.qqaihelper.tools.approvePendingToolForTest(graph.toolRepository, tool.id)
         var openedScript: File? = null
         var executedScript: File? = null
         graph.documentRuntimeOpenerForTests = { script ->
@@ -84,46 +140,52 @@ class AppGraphDocumentRoutingTest {
         assertEquals(File(tool.scriptPath), executedScript)
     }
 
-    @Test fun `missing tool is typed and never falls back to a packaged converter`() {
+    @Test fun `packaged PDF tool is registered and used without enabling third party tools`() = runBlocking {
         graph = AppGraph(context)
-        graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
-        var runtimeOpens = 0
-        graph.documentRuntimeOpenerForTests = {
-            runtimeOpens++
+        graph.thirdPartyToolPolicy.disable()
+        var opened: File? = null
+        graph.documentRuntimeOpenerForTests = { script ->
+            opened = script
             object : PythonRunner {
-                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult = error("must not execute")
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    writePdfManifest(argv[3], "# PDF text")
+                    return PythonResult.Completed(0, """{"ok":true,"manifest":"manifest.json"}""", "")
+                }
             }
         }
-
-        val failure = assertThrows(DocumentToolUnavailableException::class.java) {
-            runBlocking { graph.documentAdapter(DocumentFormat.PDF) }
-        }
-        assertEquals(DocumentFormat.PDF.extension, failure.extension)
-        assertEquals(0, runtimeOpens)
-        assertNull(graph.toolRepository.listByLru().singleOrNull())
+        val adapter = graph.documentAdapter(DocumentFormat.PDF)
+        assertTrue(requireNotNull(graph.toolRepository.listByLru().single()).builtin)
+        val preview = adapter.parse { "%PDF".byteInputStream() }
+        assertTrue(preview.markdown.contains("# PDF text"))
+        assertEquals(File(requireNotNull(graph.toolRepository.listByLru().single()).scriptPath), opened)
+        preview.close()
     }
 
-    @Test fun `release never executes a built in converter`() {
+    @Test fun `release packaged PDF tool remains deterministic and does not require third party policy`() = runBlocking {
         context.applicationInfo.flags = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE.inv()
         graph = AppGraph(context)
-        val builtin = graph.toolRepository.create("builtin", listOf("docx"), "Read", "print('builtin')", true)
-        graph.toolRepository.setStatus(builtin.id, ToolRepository.STATUS_NORMAL)
-        var runtimeOpens = 0
+        graph.thirdPartyToolPolicy.disable()
+        var executions = 0
         graph.documentRuntimeOpenerForTests = {
-            runtimeOpens++
-            error("release must not execute built-in converter")
+            object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    executions++
+                    writePdfManifest(argv[3], "release parser")
+                    return PythonResult.Completed(0, """{"ok":true,"manifest":"manifest.json"}""", "")
+                }
+            }
         }
-        assertThrows(DocumentToolUnavailableException::class.java) {
-            runBlocking { graph.documentAdapter(DocumentFormat.DOCX) }
-        }
-        assertEquals(0, runtimeOpens)
+        val preview = graph.documentAdapter(DocumentFormat.PDF).parse { "%PDF".byteInputStream() }
+        assertTrue(preview.markdown.contains("release parser"))
+        assertEquals(1, executions)
+        preview.close()
     }
 
     @Test fun `runtime unavailable before tool invocation does not count as tool failure`() {
         graph = AppGraph(context)
         graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
         val tool = graph.toolRepository.create("normal", listOf("docx"), "Read", "print('selected')", false)
-        graph.toolRepository.setStatus(tool.id, ToolRepository.STATUS_NORMAL)
+        com.example.qqaihelper.tools.approvePendingToolForTest(graph.toolRepository, tool.id)
         graph.documentRuntimeOpenerForTests = { null }
 
         repeat(3) {
@@ -137,28 +199,31 @@ class AppGraphDocumentRoutingTest {
         assertEquals(ToolRepository.STATUS_NORMAL, afterFailures.status)
     }
 
-    @Test fun `disabled third party tool is unavailable before runtime construction`() {
+    @Test fun `disabled third party policy still allows only packaged PDF tool`() = runBlocking {
         graph = AppGraph(context)
         graph.thirdPartyToolPolicy.disable()
-        val tool = graph.toolRepository.create("normal", listOf("pdf"), "Read", "print('selected')", false)
-        graph.toolRepository.setStatus(tool.id, ToolRepository.STATUS_NORMAL)
-        var runtimeOpens = 0
-        graph.documentRuntimeOpenerForTests = {
-            runtimeOpens++
-            error("disabled third-party script must not run")
+        var calls = 0
+        graph.documentRuntimeOpenerForTests = { script ->
+            assertTrue(graph.toolRepository.listByLru().single().builtin)
+            object : PythonRunner {
+                override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
+                    calls++
+                    writePdfManifest(argv[3], "bundled only")
+                    return PythonResult.Completed(0, """{"ok":true,"manifest":"manifest.json"}""", "")
+                }
+            }
         }
-
-        assertThrows(DocumentToolUnavailableException::class.java) {
-            runBlocking { graph.documentAdapter(DocumentFormat.PDF) }
-        }
-        assertEquals(0, runtimeOpens)
+        val preview = graph.documentAdapter(DocumentFormat.PDF).parse { "%PDF".byteInputStream() }
+        assertTrue(preview.markdown.contains("bundled only"))
+        assertEquals(1, calls)
+        preview.close()
     }
 
     @Test fun `disabling third party policy before parsing prevents execution`() {
         graph = AppGraph(context)
         graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
         val tool = graph.toolRepository.create("normal", listOf("docx"), "Read", "print('selected')", false)
-        graph.toolRepository.setStatus(tool.id, ToolRepository.STATUS_NORMAL)
+        com.example.qqaihelper.tools.approvePendingToolForTest(graph.toolRepository, tool.id)
         var executions = 0
         graph.documentRuntimeOpenerForTests = {
             object : PythonRunner {
@@ -182,7 +247,7 @@ class AppGraphDocumentRoutingTest {
         graph = AppGraph(context)
         graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
         val tool = graph.toolRepository.create("normal", listOf("docx"), "Read", "print('selected')", false)
-        graph.toolRepository.setStatus(tool.id, ToolRepository.STATUS_NORMAL)
+        com.example.qqaihelper.tools.approvePendingToolForTest(graph.toolRepository, tool.id)
         var executions = 0
         graph.documentRuntimeOpenerForTests = {
             object : PythonRunner {
@@ -205,7 +270,7 @@ class AppGraphDocumentRoutingTest {
     @Test fun `debug builtin remains available when third party policy is disabled`() = runBlocking {
         graph = AppGraph(context)
         val builtin = graph.toolRepository.create("fixture", listOf("docx"), "Read", "print('builtin')", true)
-        graph.toolRepository.setStatus(builtin.id, ToolRepository.STATUS_NORMAL)
+        com.example.qqaihelper.tools.forceLegacyToolStatusForTest(graph.helper.writableDatabase, builtin.id, ToolRepository.STATUS_NORMAL)
         var opened: File? = null
         graph.documentRuntimeOpenerForTests = { script ->
             opened = script
@@ -225,8 +290,8 @@ class AppGraphDocumentRoutingTest {
         graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
         val thirdParty = graph.toolRepository.create("third-party", listOf("docx"), "Read", "print('third')", false)
         val builtIn = graph.toolRepository.create("debug-fixture", listOf("xlsx"), "Read", "print('builtin')", true)
-        graph.toolRepository.setStatus(thirdParty.id, ToolRepository.STATUS_NORMAL)
-        graph.toolRepository.setStatus(builtIn.id, ToolRepository.STATUS_NORMAL)
+        com.example.qqaihelper.tools.approvePendingToolForTest(graph.toolRepository, thirdParty.id)
+        com.example.qqaihelper.tools.forceLegacyToolStatusForTest(graph.helper.writableDatabase, builtIn.id, ToolRepository.STATUS_NORMAL)
         val openedScripts = mutableListOf<File>()
         graph.documentRuntimeOpenerForTests = { script ->
             openedScripts += script
@@ -254,4 +319,15 @@ class AppGraphDocumentRoutingTest {
 /** Avoid coupling routing tests to the process-global Activity graph. */
 private object HomeActivityGraphReset {
     fun reset() = com.example.qqaihelper.HomeActivity.resetGraphForTests()
+}
+
+private fun writePdfManifest(outputPath: String, text: String) {
+    val output = File(outputPath)
+    val structuredChunk = """{"pages":[{"number":1,"text":${org.json.JSONObject.quote(text)}}]}""".toByteArray(Charsets.UTF_8)
+    File(output, "chunk-0001.json").writeBytes(structuredChunk)
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(structuredChunk)
+        .joinToString("") { "%02x".format(it.toInt() and 255) }
+    File(output, "manifest.json").writeText(
+        """{"version":1,"pages":1,"chunks":[{"index":1,"startPage":1,"endPage":1,"file":"chunk-0001.json","bytes":${structuredChunk.size},"sha256":"$digest"}]}"""
+    )
 }

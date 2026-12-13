@@ -1,6 +1,6 @@
 # Batch 4 acceptance evidence review (2026-12-07)
 
-Scope: independent review of the final Batch 4 requirements in `/Users/liuchip/.hermes/projects/messageaihelper/DESIGN.md` (items ⑲–㉒ at lines 2555–2559), existing regression evidence, and targeted test coverage. No shared application code or existing tests were edited. No Gradle command was run in this review.
+Scope: independent review of the final Batch 4 requirements in the [project-local DESIGN.md](../../../../../.handoff/DESIGN.md) (items ⑲–㉒ at lines 2555–2559), existing regression evidence, and targeted test coverage. No shared application code or existing tests were edited. No Gradle command was run in this review.
 
 ## Device availability and safety
 

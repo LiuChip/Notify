@@ -33,9 +33,8 @@ class RelearnToolAgent(
         check(isThirdPartyToolAllowed()) { "Generated tools are disabled" }
         val old = repository.get(staleToolId) ?: throw NoSuchElementException("Unknown tool: $staleToolId")
         require(old.status == ToolRepository.STATUS_STALE) { "Only stale tools can be relearned" }
-        require(old.extensions.isNotEmpty() && old.extensions.all { it in DOCUMENT_EXTENSIONS }) {
-            "Only supported document conversions can be relearned"
-        }
+        require(!old.builtin) { "Built-in tools cannot be relearned" }
+        require(old.extensions.isNotEmpty()) { "A stale tool must have at least one extension" }
         val root = toolsDirectory.canonicalFile
         val source = File(root, "${old.id}.py")
         require(source.path == old.scriptPath && source.canonicalFile == source && source.isFile) {
@@ -124,7 +123,6 @@ class RelearnToolAgent(
     private companion object {
         const val TIMEOUT_MS = 90_000L
         const val MAX_SOURCE_LENGTH = 64 * 1024
-        val DOCUMENT_EXTENSIONS = setOf("txt", "md", "csv", "tsv", "rtf", "doc", "docx", "odt", "pdf", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub")
         const val SYSTEM = "Propose Python source for benign local document-to-Markdown conversion only. " +
             "Read only the supplied document and return conversion output; no network, subprocesses, or unrelated file access. " +
             "Standard output must be JSON with ok, text and images on success, or ok and error on failure. " +

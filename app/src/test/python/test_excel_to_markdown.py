@@ -10,7 +10,7 @@ from zipfile import ZipFile
 from openpyxl import Workbook
 
 
-SCRIPT = Path(__file__).resolve().parents[2] / "debug/python/tools/excel_to_markdown.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "main/python/tools/excel_to_markdown.py"
 
 
 class ExcelToMarkdownTest(unittest.TestCase):

@@ -235,5 +235,5 @@ class ToolRecoveryTest {
 
     private fun activeThirdPartyTool(): ToolRepository.Tool = repository.create(
         "third-party parser", listOf("txt"), "Parse text", "old source", builtin = false,
-    ).also { repository.setStatus(it.id, ToolRepository.STATUS_NORMAL) }
+    ).also { forceLegacyToolStatusForTest(helper.writableDatabase, it.id, ToolRepository.STATUS_NORMAL) }
 }

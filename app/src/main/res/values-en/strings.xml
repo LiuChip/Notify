@@ -22,6 +22,17 @@
     <string name="audio_upload_message">The selected audio will be sent to %1$s. You can review and edit the transcript before submitting it for schedule analysis.</string>
     <string name="audio_upload_confirm">Upload and transcribe</string>
     <string name="audio_transcript_title">Transcript preview</string>
+    <string name="audio_model_import">Import offline Whisper model</string>
+    <string name="audio_model_imported">Offline model verified and imported securely</string>
+    <string name="audio_model_import_failed">Model verification or import failed</string>
+    <string name="audio_provider_title">Choose transcription method</string>
+    <string name="audio_provider_local">Transcribe locally</string>
+    <string name="audio_provider_cloud">Cloud transcription (upload consent required)</string>
+    <string name="audio_record_start">Record an audio note</string>
+    <string name="audio_record_stop">Stop and preview</string>
+    <string name="audio_recording">Recording; stop to preview</string>
+    <string name="audio_record_failed">Unable to record; check the microphone and retry</string>
+    <string name="audio_permission_denied">Microphone permission was denied; recording did not start</string>
     <string name="audio_pick">Choose WAV or M4A audio</string>
     <string name="audio_service_config">Cloud transcription service</string>
     <string name="audio_endpoint">Full HTTPS transcription URL</string>
@@ -295,19 +306,7 @@
     <string name="ai_status_none">⬇️ No local model plugin installed. Tap "Import Plugin (.zip)"</string>
     <string name="ai_status_checking">Checking status…</string>
     <string name="ai_save_local_warn">⚠️ Local model enabled but no plugin selected. Please import and select one first</string>
-    <string name="ai_card_mode">📅 Schedule Integration Mode</string>
-    <string name="ai_mode_none">No Integration</string>
-    <string name="ai_mode_none_desc">AI only generates suggestions; no conflict check</string>
-    <string name="ai_mode_code">Code-Side Conflict Check</string>
-    <string name="ai_mode_code_desc">Queries ±30 min before writing; appends a warning if conflict found</string>
-    <string name="ai_mode_ai">AI Analysis</string>
-    <string name="ai_mode_ai_desc">Feeds upcoming events into prompt for AI to detect conflicts (cloud model only)</string>
-    <string name="ai_card_days">🔢 Lookahead Days</string>
-    <string name="ai_days_hint">7</string>
-    <string name="ai_days_suffix">days (1-30)</string>
-    <string name="ai_days_note">Only effective in "AI Analysis" mode</string>
     <string name="ai_save">Save</string>
-    <string name="ai_days_invalid">Lookahead days must be between %1$d and %2$d</string>
     <string name="ai_saved_toast">✅ Settings saved</string>
 
     <!-- Local model plugin first-run prompt -->
@@ -388,4 +387,22 @@
     <string name="ai_image_model_name">Model name</string>
     <string name="ai_image_model_invalid">Check the HTTPS endpoint, API key, and model name. Enter a key when changing sites.</string>
     <string name="document_tool_ambiguous">More than one tool can open .%1$s. Disable the duplicate tool first.</string>
+    <string name="learn_document_format_pick">Learn another document format</string>
+    <string name="learn_document_format_description_title">Describe this file format</string>
+    <string name="learn_document_format_description_hint">For example: a timetable export with weekly courses, times, and rooms.</string>
+    <string name="learn_document_format_prompt">Only the extension and your short description are sent to the model; file contents are not uploaded. Generated source awaits human review and will not run automatically.</string>
+    <string name="learn_document_format_start">Generate reviewable tool</string>
+    <string name="learn_document_format_progress">Learning the new format (about 1 minute)…</string>
+    <string name="learn_document_format_pending">A tool proposal is ready for review. Open Tools to inspect the complete source; it has not been run.</string>
+    <string name="learn_document_format_failed">Could not generate a tool. Check the format and description, or paste the file text for analysis.</string>
+    <string name="learn_document_format_unavailable">Could not identify an extension from this filename. Choose a file with an extension.</string>
+    <string name="learn_document_format_disabled">Enable third-party tools and acknowledge the risk notice in Settings first.</string>
+
+    <string name="model_provider_settings">Model and AI settings</string>
+    <string name="model_provider_local_ready">Provider: local model (plugin ready)</string>
+    <string name="model_provider_local_unconfigured">Provider: local model (no usable plugin selected)</string>
+    <string name="model_provider_cloud_ready">Provider: cloud model (configured)</string>
+    <string name="model_provider_cloud_unconfigured">Provider: cloud model (not configured)</string>
+    <string name="image_use_approved_tool">Use an approved image tool</string>
+    <string name="image_tool_none">No approved image tools are available</string>
 </resources>

@@ -20,7 +20,9 @@ import org.json.JSONArray
 class ToolRepository(
     private val helper: SQLiteOpenHelper,
     private val toolsDirectory: File,
+    private val catalogCapacity: Int = DEFAULT_CATALOG_CAPACITY,
 ) {
+    init { require(catalogCapacity > 0) { "Catalog capacity must be positive" } }
     /** Test-only failure injection for the coordinated DB/filesystem deletion transaction. */
     internal var deletionFailureInjector: ((String) -> Unit)? = null
 
@@ -65,6 +67,8 @@ class ToolRepository(
     )
 
     data class Approval(val approvedBy: String, val approvedAt: String)
+
+    internal data class PendingReview(val tool: Tool, val source: String)
 
     private fun normalizeExtensions(extensions: List<String>): List<String> {
         val normalized = extensions.map { it.trim().removePrefix(".").lowercase() }
@@ -315,6 +319,79 @@ class ToolRepository(
         }
     }
 
+    internal fun reviewPending(id: Long): PendingReview {
+        val tool = get(id) ?: throw NoSuchElementException("Unknown tool: $id")
+        check(!tool.builtin && tool.status == STATUS_PENDING && tool.predecessorId == null) {
+            "Only new pending third-party tools can be reviewed here"
+        }
+        return PendingReview(tool, readReviewSource(tool))
+    }
+
+    internal fun approvePending(review: PendingReview, approvedBy: String, approvedAt: String) {
+        require(approvedBy.isNotBlank()) { "Approval actor must not be blank" }
+        require(approvedAt.matches(ISO_UTC_PATTERN) && runCatching { java.time.Instant.parse(approvedAt) }.isSuccess) {
+            "Approval time must be ISO-8601 UTC"
+        }
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            val current = get(review.tool.id) ?: throw NoSuchElementException("Tool no longer exists")
+            check(!current.builtin && current.status == STATUS_PENDING && current.predecessorId == null) {
+                "Tool is no longer pending review"
+            }
+            check(current.name == review.tool.name && current.extensions == review.tool.extensions &&
+                current.description == review.tool.description && readReviewSource(current) == review.source) {
+                "Tool changed since review"
+            }
+            val conflict = listByLru().any { other ->
+                other.id != current.id && other.status == STATUS_NORMAL && other.extensions.any(current.extensions::contains)
+            }
+            check(!conflict) { "A normal tool already handles one of these extensions" }
+            check(db.update("tool", ContentValues().apply {
+                put("status", STATUS_NORMAL)
+                put("approved_by", approvedBy.trim())
+                put("approved_at", approvedAt)
+            }, "id=? AND status=? AND predecessor_id IS NULL AND builtin=0",
+                arrayOf(current.id.toString(), STATUS_PENDING)) == 1) { "Tool changed concurrently" }
+            db.insertOrThrow("audit_log", null, ContentValues().apply {
+                put("action", "tool_approved")
+                put("reason", "tool_id=${current.id}")
+                put("created_at", approvedAt)
+            })
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    internal fun rejectPending(review: PendingReview, rejectedBy: String, rejectedAt: String) {
+        require(rejectedBy.isNotBlank()) { "Rejection actor must not be blank" }
+        require(rejectedAt.matches(ISO_UTC_PATTERN) && runCatching { java.time.Instant.parse(rejectedAt) }.isSuccess) {
+            "Rejection time must be ISO-8601 UTC"
+        }
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            val current = get(review.tool.id) ?: throw NoSuchElementException("Tool no longer exists")
+            check(!current.builtin && current.status == STATUS_PENDING && current.predecessorId == null) {
+                "Tool is no longer pending review"
+            }
+            check(current.name == review.tool.name && current.extensions == review.tool.extensions &&
+                readReviewSource(current) == review.source) { "Tool changed since review" }
+            check(db.update("tool", ContentValues().apply { put("status", STATUS_REJECTED) },
+                "id=? AND status=? AND predecessor_id IS NULL AND builtin=0",
+                arrayOf(current.id.toString(), STATUS_PENDING)) == 1) { "Tool changed concurrently" }
+            db.insertOrThrow("audit_log", null, ContentValues().apply {
+                put("action", "tool_rejected")
+                put("reason", "tool_id=${current.id};rejected_by=${rejectedBy.trim()}")
+                put("created_at", rejectedAt)
+            })
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun approvalFor(id: Long): Approval? = helper.readableDatabase.query(
         "tool", arrayOf("approved_by", "approved_at"), "id=?", arrayOf(id.toString()), null, null, null,
     ).use { cursor ->
@@ -497,8 +574,11 @@ class ToolRepository(
 
     /** Return only prompt-safe descriptions for currently usable tools. */
     fun catalogDescriptions(): List<String> = helper.readableDatabase.query(
-        "tool", arrayOf("extensions_json", "description"), "status=?", arrayOf(STATUS_NORMAL), null, null,
-        "CASE WHEN last_used IS NULL THEN 1 ELSE 0 END, last_used DESC, id DESC",
+        "tool", arrayOf("extensions_json", "description"),
+        "status=? AND (builtin=1 OR id IN (SELECT id FROM tool WHERE status=? AND builtin=0 " +
+            "ORDER BY CASE WHEN last_used IS NULL THEN 1 ELSE 0 END, last_used DESC, id DESC LIMIT ?))",
+        arrayOf(STATUS_NORMAL, STATUS_NORMAL, catalogCapacity.toString()), null, null,
+        "builtin DESC, CASE WHEN last_used IS NULL THEN 1 ELSE 0 END, last_used DESC, id DESC",
     ).use { cursor ->
         buildList {
             while (cursor.moveToNext()) {
@@ -539,9 +619,10 @@ class ToolRepository(
         try {
             val tool = get(id) ?: throw NoSuchElementException("Unknown tool: $id")
             val allowed = when (tool.status) {
-                STATUS_PENDING -> setOf(STATUS_PENDING, STATUS_NORMAL)
+                STATUS_PENDING -> setOf(STATUS_PENDING) // Approval/rejection must go through the audited review boundary.
                 STATUS_NORMAL -> setOf(STATUS_NORMAL, STATUS_STALE)
                 STATUS_STALE -> setOf(STATUS_STALE, STATUS_NORMAL)
+                STATUS_REJECTED -> setOf(STATUS_REJECTED)
                 else -> emptySet()
             }
             require(status in allowed) { "Invalid tool status transition: ${tool.status} -> $status" }
@@ -744,11 +825,13 @@ class ToolRepository(
 
     companion object {
         internal const val MAX_REVIEW_SOURCE_BYTES = 64 * 1024
+        const val DEFAULT_CATALOG_CAPACITY = 50
         const val STATUS_PENDING = "pending"
         const val STATUS_NORMAL = "normal"
         const val STATUS_STALE = "stale"
+        const val STATUS_REJECTED = "rejected"
         private val HEALTH_DIGEST = Regex("[a-f0-9]{64}")
-        private val STATUSES = setOf(STATUS_PENDING, STATUS_NORMAL, STATUS_STALE)
+        private val STATUSES = setOf(STATUS_PENDING, STATUS_NORMAL, STATUS_STALE, STATUS_REJECTED)
         private val EXTENSION_PATTERN = Regex("[a-z0-9][a-z0-9+_-]{0,31}")
         private val ISO_UTC_PATTERN = Regex("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z")
         private val TOOL_COLUMNS = arrayOf(

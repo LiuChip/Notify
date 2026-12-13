@@ -1,8 +1,6 @@
 package com.example.qqaihelper.ai
 
 import android.content.Context
-import com.example.qqaihelper.AiOptionsActivity
-import com.example.qqaihelper.localllm.LocalLlmManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -139,27 +137,6 @@ class OpenAiCompatibleClient(
          * 否则读取 api_url / api_key / model_name。
          * 配置不完整（云端三键任一为空、本地未选插件或服务启动失败）抛 [LlmException]。
          */
-        fun from(context: Context): OpenAiCompatibleClient {
-            val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
-            if (prefs.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)) {
-                val plugin = LocalLlmManager.currentPlugin(context)
-                    ?: throw LlmException("本地模型已启用但未选择插件")
-                val port = prefs.getString(AiOptionsActivity.KEY_LOCAL_MODEL_PORT, null)
-                    ?.toIntOrNull() ?: LocalLlmManager.DEFAULT_PORT
-                if (!LocalLlmManager.startServer(context, port)) {
-                    throw LlmException("本地模型服务启动失败（端口 $port）")
-                }
-                return OpenAiCompatibleClient(LocalLlmManager.localEndpoint(port), LOCAL_API_KEY, plugin.id)
-            }
-            LocalLlmManager.stopServer()
-            fun requiredSetting(key: String): String = prefs.getString(key, null)?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: throw LlmException("云端 API 缺少配置：$key")
-
-            val endpoint = requiredSetting(AiOptionsActivity.KEY_API_URL)
-            val apiKey = requiredSetting(AiOptionsActivity.KEY_API_KEY)
-            val model = requiredSetting(AiOptionsActivity.KEY_MODEL_NAME)
-            return OpenAiCompatibleClient(endpoint, apiKey, model)
-        }
+        fun from(context: Context): OpenAiCompatibleClient = ModelProvider.from(context)
     }
 }

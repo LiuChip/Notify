@@ -9,7 +9,7 @@ import unittest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-SCRIPT = Path(__file__).resolve().parents[2] / "debug/python/tools/pdf_to_markdown.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "main/python/tools/pdf_to_markdown.py"
 
 
 def make_pdf(path, pages, password=None):

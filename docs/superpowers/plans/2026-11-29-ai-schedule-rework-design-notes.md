@@ -4,7 +4,7 @@
 
 ## 1. 最终架构与定案优先级
 
-- 以 `/Users/liuchip/.hermes/projects/messageaihelper/DESIGN.md` 为唯一产品规格；其中明确标注“已取代/推翻”的早期方案不执行。全文已核对，重点为 DESIGN.md:382-459（实时与 Agent 分流）、728-924（SQLite 与有效性）、1101-1199（Kotlin 查询/参数化视图）、1375-1382（连续 3 轮无工具、每轮 60 秒）、1543-1913（过滤与铁律）、1994-2071（第三方开关）、2169-2326（自扩展）、2500-2518（决策）、2526-2575（批次）。
+- 以 [项目本地完整设计副本](../../../.handoff/DESIGN.md) 为唯一产品规格；其中明确标注“已取代/推翻”的早期方案不执行。全文已核对，重点为 DESIGN.md:382-459（实时与 Agent 分流）、728-924（SQLite 与有效性）、1101-1199（Kotlin 查询/参数化视图）、1375-1382（连续 3 轮无工具、每轮 60 秒）、1543-1913（过滤与铁律）、1994-2071（第三方开关）、2169-2326（自扩展）、2500-2518（决策）、2526-2575（批次）。
 - DESIGN.md:2496 的早期“最大 10 轮”被 DESIGN.md:1378-1382 明确推翻；禁止重新引入 max_rounds=10。DESIGN.md:2303-2326 中生成工具的“沙箱测试”描述与人工闸门并列时，以 DESIGN.md:2273-2283、1994-2071 为准：不做自建沙箱，未审阅代码绝不执行。
 - 输入范围固定为本任务批 0–7 的文字、通知、docx/PDF/Excel、相机／相册图片和音频；不额外实现网页、Todoist 或聊天机器人。图片不再内置 OCR，采用[已确认的图片录入设计](../specs/2026-12-08-image-input-design.md)。
 - 继续 XML Views + MDC，AGP 9.4.1、minSdk 26、原生 SQLite；禁止 Room、Root、无障碍/GUI 自动化。Kotlin coroutines 沿用当前代码已有的 `kotlinx.coroutines` 路径；新增 AndroidX 依赖只允许 recyclerview/lifecycle/work-runtime/core 测试所需组件，不引入 Compose。

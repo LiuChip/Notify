@@ -24,8 +24,14 @@ class TermuxPythonRunner private constructor(
 
     internal constructor(executable: File, home: File, standardLibrary: File, scripts: Collection<File>,
                          largeReadScripts: Collection<File>, processStartGuard: ((() -> Process) -> Process)?) :
-        this(Runtime(executable, home, standardLibrary,
-            scripts.map { it.absolutePath }.toSet(), largeReadScripts.map { it.absolutePath }.toSet()), processStartGuard)
+        this(executable, home, standardLibrary, scripts, largeReadScripts, processStartGuard, null)
+
+    internal constructor(executable: File, home: File, standardLibrary: File, scripts: Collection<File>,
+                         largeReadScripts: Collection<File>, processStartGuard: ((() -> Process) -> Process)?,
+                         additionalSitePackages: File?) : this(
+        Runtime(executable, home, standardLibrary, scripts.map { it.absolutePath }.toSet(),
+            largeReadScripts.map { it.absolutePath }.toSet(), additionalSitePackages), processStartGuard,
+    )
 
     override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
         currentCoroutineContext().ensureActive()
@@ -53,10 +59,11 @@ class TermuxPythonRunner private constructor(
                     // -S skips site initialization, including .pth execution.
                     val library = configured.standardLibrary.absoluteFile
                     val packageRoot = if (library.isFile) library.parentFile else library
-                    put("PYTHONPATH", listOf(
-                        library,
-                        File(packageRoot, "site-packages")
-                    ).joinToString(File.pathSeparator) { it.absolutePath })
+                    put("PYTHONPATH", buildList {
+                        add(library)
+                        add(File(packageRoot, "site-packages"))
+                        configured.additionalSitePackages?.let(::add)
+                    }.joinToString(File.pathSeparator) { it.absolutePath })
                     put("PYTHONUTF8", "1")
                     put("LD_LIBRARY_PATH", configured.executable.parentFile!!.absolutePath)
                 }
@@ -67,8 +74,9 @@ class TermuxPythonRunner private constructor(
         else process.run(timeoutMs, start)
     }
 
-    private data class Runtime(val executable: File, val home: File, val standardLibrary: File, val scriptPaths: Set<String>,
-                               val largeReadPaths: Set<String>)
+    private data class Runtime(val executable: File, val home: File, val standardLibrary: File,
+                               val scriptPaths: Set<String>, val largeReadPaths: Set<String>,
+                               val additionalSitePackages: File?)
 
     private companion object {
         const val LARGE_READ_LIMIT = 1024 * 1024

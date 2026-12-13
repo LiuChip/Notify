@@ -305,7 +305,7 @@ class DocxDocumentAdapterTest {
         val tool = activeThirdPartyTool()
         val root = temp.newFolder()
         for ((result, reason) in cases) {
-            repository.setStatus(tool.id, ToolRepository.STATUS_NORMAL)
+            forceLegacyToolStatusForTest(helper.writableDatabase, tool.id, ToolRepository.STATUS_NORMAL)
             val adapter = DocxDocumentAdapter(root, File(root, "converter.py"), runner { _, _ -> result },
                 toolId = tool.id, recovery = recovery)
 
@@ -424,7 +424,7 @@ class DocxDocumentAdapterTest {
 
     private fun activeThirdPartyTool(): ToolRepository.Tool = repository.create(
         "third-party parser", listOf("docx"), "Parse documents", "source", builtin = false,
-    ).also { repository.setStatus(it.id, ToolRepository.STATUS_NORMAL) }
+    ).also { forceLegacyToolStatusForTest(helper.writableDatabase, it.id, ToolRepository.STATUS_NORMAL) }
 
     private fun runner(block: suspend (List<String>, Long) -> PythonResult) = object : PythonRunner {
         override suspend fun run(argv: List<String>, timeoutMs: Long) = block(argv, timeoutMs)

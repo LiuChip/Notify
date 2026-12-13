@@ -62,11 +62,19 @@
             android:text="@string/legacy_entry_more_settings" />
 
         <Button
-            android:id="@+id/legacyAiOptionsButton"
+            android:id="@+id/modelProviderSettingsButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="@string/legacy_entry_ai_options" />
+            android:text="@string/model_provider_settings" />
+
+        <TextView
+            android:id="@+id/modelProviderSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="4dp"
+            android:text="@string/model_provider_cloud_unconfigured" />
 
         <Button
             android:id="@+id/legacyLogViewerButton"

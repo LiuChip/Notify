@@ -8,6 +8,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ActivityScenario
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.tools.ToolApprovalRepository
 import com.example.qqaihelper.tools.ToolRepository
 import com.example.qqaihelper.tools.ToolRecovery
 import com.example.qqaihelper.ai.LlmClient
@@ -27,6 +28,11 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en")
 class ToolsFragmentTest {
+    private fun approvePending(repository: ToolRepository, id: Long) {
+        ToolApprovalRepository(repository).let { approvals ->
+            approvals.approve(approvals.review(id), "test-user", "2026-12-14T10:00:00Z")
+        }
+    }
     @org.junit.Before
     fun clearCatalog() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -205,7 +211,7 @@ class ToolsFragmentTest {
                 repository = graph.toolRepository
             }
             val stale = repository.create("Stale parser", listOf("txt"), "Read text", "# old", false)
-            repository.setStatus(stale.id, ToolRepository.STATUS_NORMAL)
+            approvePending(repository, stale.id)
             repository.setStatus(stale.id, ToolRepository.STATUS_STALE)
             scenario.openToolsTab()
             scenario.awaitToolsText("Relearn tool")
@@ -214,6 +220,57 @@ class ToolsFragmentTest {
                 assertTrue("Repair manually" in text)
                 assertTrue("Delete tool" in text)
             }
+        }
+    }
+
+    @Test
+    fun newPendingToolCanBeReviewedAndRejectedWithoutDeletingItsSource() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            lateinit var repository: ToolRepository
+            scenario.onActivity { activity ->
+                val graph = HomeActivity.graphFor(activity)
+                graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
+                repository = graph.toolRepository
+            }
+            val pending = repository.create("Pending course reader", listOf("course"), "Read course schedules", "# review only", false)
+            scenario.openToolsTab()
+            scenario.awaitToolsText("Review new tool")
+            var dialog = scenario.openCatalogDialog("Review new tool")
+            assertTrue(visibleText(dialog.window!!.decorView).any { it.contains("# review only") })
+            scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick() }
+            scenario.awaitToolStatus(repository, pending.id, ToolRepository.STATUS_REJECTED)
+
+            val rejected = requireNotNull(repository.get(pending.id))
+            assertEquals(ToolRepository.STATUS_REJECTED, rejected.status)
+            assertEquals("# review only", File(rejected.scriptPath).readText())
+            assertEquals(0, rejected.useCount)
+        }
+    }
+
+    @Test
+    fun newPendingToolRequiresSourceAcknowledgementBeforeApproval() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            lateinit var repository: ToolRepository
+            scenario.onActivity { activity ->
+                val graph = HomeActivity.graphFor(activity)
+                graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
+                repository = graph.toolRepository
+            }
+            val pending = repository.create("Approved course reader", listOf("course"), "Read course schedules", "# reviewed source", false)
+            scenario.openToolsTab()
+            val dialog = scenario.openCatalogDialog("Review new tool")
+            scenario.onActivity {
+                assertFalse(dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled)
+            }
+            scenario.onActivity { activity ->
+                dialog.findViewById<android.widget.CheckBox>(R.id.toolPendingReviewAcknowledgement)!!.isChecked = true
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            }
+            scenario.awaitToolStatus(repository, pending.id, ToolRepository.STATUS_NORMAL)
+            val approved = requireNotNull(repository.get(pending.id))
+            assertEquals(ToolRepository.STATUS_NORMAL, approved.status)
+            assertTrue(repository.approvalFor(pending.id) != null)
+            assertEquals(0, approved.useCount)
         }
     }
 
@@ -257,7 +314,7 @@ class ToolsFragmentTest {
                 repository = graph.toolRepository
             }
             val original = repository.create("Delete chain", listOf("txt"), "Read text", "# original", false)
-            repository.setStatus(original.id, ToolRepository.STATUS_NORMAL)
+            approvePending(repository, original.id)
             repository.setStatus(original.id, ToolRepository.STATUS_STALE)
             val candidate = repository.createReplacement(original.id, original.extensions, original.description, "# replacement")
             scenario.openToolsTab()
@@ -295,7 +352,7 @@ class ToolsFragmentTest {
                 repository = graph.toolRepository
             }
             val stale = repository.create("Stale parser", listOf("txt"), "Read text", "# old source", false)
-            repository.setStatus(stale.id, ToolRepository.STATUS_NORMAL)
+            approvePending(repository, stale.id)
             repository.recordThirdPartyFailure(stale.id, "sample_mismatch")
             scenario.openToolsTab()
             scenario.onActivity { activity ->
@@ -327,7 +384,7 @@ class ToolsFragmentTest {
                 repository = graph.toolRepository
             }
             val original = repository.create("Repairable converter", listOf("txt"), "Read text", "# original", builtin = false)
-            repository.setStatus(original.id, ToolRepository.STATUS_NORMAL)
+            approvePending(repository, original.id)
             repository.setStatus(original.id, ToolRepository.STATUS_STALE)
             scenario.openToolsTab()
 
@@ -397,6 +454,22 @@ class ToolsFragmentTest {
     private fun ActivityScenario<HomeActivity>.openToolsTab() = onActivity { activity ->
         activity.findViewById<BottomNavigationView>(R.id.bottomNav).selectedItemId = R.id.tools
         activity.supportFragmentManager.executePendingTransactions()
+    }
+
+    private fun ActivityScenario<HomeActivity>.awaitToolStatus(
+        repository: ToolRepository,
+        toolId: Long,
+        status: String,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var actual: String? = null
+        do {
+            shadowOf(Looper.getMainLooper()).idle()
+            onActivity { actual = repository.get(toolId)?.status }
+            if (actual == status) return
+            Thread.sleep(10)
+        } while (System.nanoTime() < deadline)
+        assertEquals("Tool $toolId did not reach status $status", status, actual)
     }
 
     private fun ActivityScenario<HomeActivity>.awaitToolsText(expected: String, present: Boolean = true) {

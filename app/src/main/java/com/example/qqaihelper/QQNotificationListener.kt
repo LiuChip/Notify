@@ -36,12 +36,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 核心服务：监听系统通知 → 关键词过滤 → 调用 AI 解析 → 写入日历或备忘录。
- *
- * 三档日程结合模式（由 AiOptionsActivity 配置）：
- * 1. MODE_NONE         不结合日程：AI 只生成智能建议
- * 2. MODE_CODE_CHECK   代码侧冲突检测：AI 生成建议后，代码查 ±30min 冲突追加警告
- * 3. MODE_AI_ANALYSIS  交给 AI 分析：把用户未来 N 天日程塞进 prompt，AI 自行判断冲突（仅云端）
+ * 核心服务：监听系统通知 → 关键词过滤 → AnalysisCoordinator 统一分析完整有效日程与画像 → 写入日历或备忘录。
  */
 class QQNotificationListener : NotificationListenerService() {
 

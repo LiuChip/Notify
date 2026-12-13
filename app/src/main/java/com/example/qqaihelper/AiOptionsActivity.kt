@@ -37,8 +37,8 @@ import kotlinx.coroutines.withContext
  *    - 云端：沿用配置中心里的 OpenAI 兼容接口
  *    - 本地：加载 .zip 插件，在 127.0.0.1 暴露 OpenAI 兼容接口
  * 2. 本地模型插件管理：导入 zip、删除、切换当前插件、加载/重载
- * 3. 日程结合模式三选一（交给 AI 分析仅云端可用）
- * 4. 未来日程查询天数（1-30 天）
+ * 3. 图片识别模型独立配置
+ * 日程分析统一由 AnalysisCoordinator 处理全部有效日程与已确认画像。
  *
  * 未保存更改保护：修改任意选项但没点「保存设置」直接返回时会弹窗询问。
  */
@@ -57,16 +57,6 @@ class AiOptionsActivity : BaseActivity() {
 
         const val KEY_LOCAL_MODEL_ENABLED = "local_model_enabled"
         const val KEY_LOCAL_MODEL_PORT = "local_model_port"
-        const val KEY_SCHEDULE_MODE = "schedule_mode"
-        const val KEY_LOOKAHEAD_DAYS = "lookahead_days"
-
-        const val MODE_NONE = "none"
-        const val MODE_CODE_CHECK = "code_check"
-        const val MODE_AI_ANALYSIS = "ai_analysis"
-
-        const val MIN_DAYS = 1
-        const val MAX_DAYS = 30
-        const val DEFAULT_DAYS = 7
         const val DEFAULT_PORT = LocalLlmManager.DEFAULT_PORT
         const val KEY_DOWNLOAD_THREADS = "download_threads"
     }
@@ -77,8 +67,6 @@ class AiOptionsActivity : BaseActivity() {
     // ==================== 未保存快照 ====================
     private var initialLocalModelEnabled = false
     private var initialLocalPort = DEFAULT_PORT.toString()
-    private var initialScheduleMode = MODE_NONE
-    private var initialLookaheadDays = DEFAULT_DAYS
 
     // 控件引用
     private lateinit var radioModelCloud: RadioButton
@@ -101,10 +89,6 @@ class AiOptionsActivity : BaseActivity() {
     private lateinit var llPluginList: LinearLayout
     private lateinit var tvPluginTotal: TextView
     private lateinit var tvNoPlugin: TextView
-    private lateinit var radioNone: RadioButton
-    private lateinit var radioCodeCheck: RadioButton
-    private lateinit var radioAiAnalysis: RadioButton
-    private lateinit var etLookaheadDays: EditText
 
     private var installing = false
 
@@ -152,11 +136,6 @@ class AiOptionsActivity : BaseActivity() {
         tvPluginTotal = findViewById(R.id.tvPluginTotal)
         tvNoPlugin = findViewById(R.id.tvNoPlugin)
 
-        val radioGroup = findViewById<RadioGroup>(R.id.radioGroupScheduleMode)
-        radioNone = findViewById(R.id.radioModeNone)
-        radioCodeCheck = findViewById(R.id.radioModeCodeCheck)
-        radioAiAnalysis = findViewById(R.id.radioModeAiAnalysis)
-        etLookaheadDays = findViewById(R.id.etLookaheadDays)
         val btnSave = findViewById<Button>(R.id.btnSaveAiOptions)
 
         // ---------- 加载已有配置 ----------
@@ -165,23 +144,13 @@ class AiOptionsActivity : BaseActivity() {
         radioModelCloud.isChecked = !localEnabled
         etLocalModelPort.setText(prefs.getString(KEY_LOCAL_MODEL_PORT, DEFAULT_PORT.toString()))
 
-        val savedMode = prefs.getString(KEY_SCHEDULE_MODE, MODE_NONE) ?: MODE_NONE
-        when (savedMode) {
-            MODE_CODE_CHECK -> radioCodeCheck.isChecked = true
-            MODE_AI_ANALYSIS -> radioAiAnalysis.isChecked = true
-            else -> radioNone.isChecked = true
-        }
-        etLookaheadDays.setText(prefs.getInt(KEY_LOOKAHEAD_DAYS, DEFAULT_DAYS).toString())
-
         snapshotCurrentState()
 
         // ---------- 模型来源联动 ----------
         radioGroupSource.setOnCheckedChangeListener { _, _ ->
             updateLocalPanel()
-            updateAiAnalysisAvailability()
         }
         updateLocalPanel()
-        updateAiAnalysisAvailability()
 
         // ---------- 导入插件 / 加载模型 ----------
         btnImportPlugin.setOnClickListener {
@@ -852,25 +821,14 @@ class AiOptionsActivity : BaseActivity() {
     private fun snapshotCurrentState() {
         initialLocalModelEnabled = localSelected()
         initialLocalPort = etLocalModelPort.text.toString()
-        initialScheduleMode = readCurrentMode()
-        initialLookaheadDays = etLookaheadDays.text.toString().trim().toIntOrNull() ?: DEFAULT_DAYS
     }
 
     private fun hasUnsavedChanges(): Boolean {
         if (localSelected() != initialLocalModelEnabled) return true
         if (etLocalModelPort.text.toString() != initialLocalPort) return true
-        if (readCurrentMode() != initialScheduleMode) return true
-        val currentDays = etLookaheadDays.text.toString().trim().toIntOrNull() ?: DEFAULT_DAYS
-        if (currentDays != initialLookaheadDays) return true
         return false
     }
 
-    /** 从 UI 读取当前选择的日程结合模式 */
-    private fun readCurrentMode(): String = when {
-        radioCodeCheck.isChecked -> MODE_CODE_CHECK
-        radioAiAnalysis.isChecked && !localSelected() -> MODE_AI_ANALYSIS
-        else -> MODE_NONE
-    }
 
     private fun showUnsavedChangesDialog() {
         AlertDialog.Builder(this)
@@ -886,16 +844,9 @@ class AiOptionsActivity : BaseActivity() {
 
     /**
      * 保存设置并刷新快照。
-     * @return 是否保存成功（天数/端口校验不通过时返回 false）
+     * @return 是否保存成功（端口校验不通过时返回 false）
      */
     private fun saveSettings(): Boolean {
-        val daysInput = etLookaheadDays.text.toString().trim()
-        val days = daysInput.toIntOrNull()
-        if (days == null || days < MIN_DAYS || days > MAX_DAYS) {
-            Toast.makeText(this, getString(R.string.ai_days_invalid, MIN_DAYS, MAX_DAYS), Toast.LENGTH_SHORT).show()
-            return false
-        }
-
         val portInput = etLocalModelPort.text.toString().trim()
         val port = portInput.toIntOrNull() ?: DEFAULT_PORT
         if (port !in 1024..65535) {
@@ -908,27 +859,16 @@ class AiOptionsActivity : BaseActivity() {
             Toast.makeText(this, getString(R.string.ai_save_local_warn), Toast.LENGTH_LONG).show()
         }
 
-        val mode = readCurrentMode()
         prefs.edit()
+            // Retire legacy three-mode preferences; analysis now always uses the complete set.
+            .remove("schedule_mode")
+            .remove("lookahead_days")
             .putBoolean(KEY_LOCAL_MODEL_ENABLED, localEnabled)
             .putString(KEY_LOCAL_MODEL_PORT, port.toString())
-            .putString(KEY_SCHEDULE_MODE, mode)
-            .putInt(KEY_LOOKAHEAD_DAYS, days)
             .apply()
+        if (!localEnabled) LocalLlmManager.stopServer()
 
         snapshotCurrentState()
         return true
-    }
-
-    /**
-     * 联动逻辑：选择本地模型时禁用「交给 AI 分析」；
-     * 若此前已选中该项，则自动回退到「代码侧冲突检测」。
-     */
-    private fun updateAiAnalysisAvailability() {
-        val local = localSelected()
-        radioAiAnalysis.isEnabled = !local
-        if (local && radioAiAnalysis.isChecked) {
-            radioCodeCheck.isChecked = true
-        }
     }
 }

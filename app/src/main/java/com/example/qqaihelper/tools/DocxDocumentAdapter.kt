@@ -56,6 +56,15 @@ enum class DocumentFormat(internal val extension: String, internal val scriptNam
 
         fun forMimeType(mimeType: String?): DocumentFormat? =
             entries.firstOrNull { it.mimeType.equals(mimeType, ignoreCase = true) }
+
+        fun forExtension(extension: String?): DocumentFormat? =
+            entries.firstOrNull { it.extension.equals(extension?.removePrefix(".").orEmpty(), ignoreCase = true) }
+
+        fun extensionFromDisplayName(displayName: String?): String? {
+            val basename = displayName?.substringAfterLast('/')?.substringAfterLast('\\') ?: return null
+            val extension = basename.substringAfterLast('.', "").trim().lowercase()
+            return extension.takeIf { it.matches(Regex("[a-z0-9][a-z0-9+_-]{0,31}")) }
+        }
     }
 }
 
@@ -65,12 +74,14 @@ class DocxDocumentAdapter(
     private val script: File,
     private val runner: PythonRunner,
     private val format: DocumentFormat = DocumentFormat.DOCX,
+    private val inputExtension: String = format.extension,
     private val toolId: Long? = null,
     private val recovery: ToolRecovery? = null,
     private val ensureExecutionAllowed: () -> Unit = {},
 ) {
     init {
         require((toolId == null) == (recovery == null)) { "toolId and recovery must be provided together" }
+        require(inputExtension.matches(Regex("[a-z0-9][a-z0-9+_-]{0,31}"))) { "Invalid input extension" }
     }
 
     suspend fun parse(resolver: ContentResolver, uri: Uri): DocxPreview {
@@ -86,9 +97,9 @@ class DocxDocumentAdapter(
         try {
             return withContext(Dispatchers.IO) {
                 Files.createDirectories(previewRoot.toPath())
-                val job = Files.createTempDirectory(previewRoot.toPath(), "${format.extension}-").toFile()
+                val job = Files.createTempDirectory(previewRoot.toPath(), "${inputExtension}-").toFile()
                 workspace = job
-                val input = File(job, "input.${format.extension}")
+                val input = File(job, "input.${inputExtension}")
                 try {
                     ensureExecutionAllowed()
                     copyInput(openInput, input)

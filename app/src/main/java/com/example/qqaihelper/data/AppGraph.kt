@@ -28,6 +28,9 @@ import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.reminder.ReminderRecoveryWorker
 import com.example.qqaihelper.reminder.ReminderScheduler
 import com.example.qqaihelper.tools.BuiltInDocxHealthSample
+import com.example.qqaihelper.tools.BuiltInDocumentTools
+import com.example.qqaihelper.tools.ToolApprovalRepository
+import com.example.qqaihelper.tools.ToolLearningAgent
 import com.example.qqaihelper.tools.ToolRepository
 import com.example.qqaihelper.tools.RelearnToolAgent
 import com.example.qqaihelper.tools.ToolImporter
@@ -128,21 +131,35 @@ class AppGraph(
     internal suspend fun documentAdapter(
         format: DocumentFormat,
         previewRoot: File = File(appContext.cacheDir, "document-previews")
+    ): DocxDocumentAdapter = documentAdapter(format.extension, format, previewRoot)
+
+    internal suspend fun documentAdapter(
+        extension: String,
+        format: DocumentFormat = DocumentFormat.DOCX,
+        previewRoot: File = File(appContext.cacheDir, "document-previews"),
+        selectedToolId: Long? = null,
     ): DocxDocumentAdapter = withContext(Dispatchers.IO) {
+        DocumentFormat.forExtension(extension)?.let(builtInDocumentTools::ensure)
         val thirdPartyEnabled = thirdPartyToolPolicy.isEnabled()
-        val tool = FormatRouter(
-            toolRepository,
-            includeBuiltins = isDebugBuild,
-            includeThirdParty = thirdPartyEnabled,
-        ).route(format.extension)
-            ?: throw DocumentToolUnavailableException(format.extension)
+        val tool = if (selectedToolId != null) {
+            if (!thirdPartyEnabled) throw DocumentToolUnavailableException(extension)
+            toolRepository.get(selectedToolId)?.takeIf {
+                !it.builtin && it.status == ToolRepository.STATUS_NORMAL && extension in it.extensions
+            } ?: throw DocumentToolUnavailableException(extension)
+        } else {
+            FormatRouter(
+                toolRepository,
+                includeBuiltins = true,
+                includeThirdParty = thirdPartyEnabled,
+            ).route(extension) ?: throw DocumentToolUnavailableException(extension)
+        }
         val script = File(tool.scriptPath)
         val processStartGuard: ((() -> Process) -> Process)? = if (tool.builtin) null else { start ->
             if (toolRepository.get(tool.id)?.status != ToolRepository.STATUS_NORMAL) {
-                throw DocumentToolUnavailableException(format.extension)
+                throw DocumentToolUnavailableException(extension)
             }
-            thirdPartyToolPolicy.startIfEnabled(format.extension) {
-                toolRepository.startIfNormal(tool.id, format.extension, start)
+            thirdPartyToolPolicy.startIfEnabled(extension) {
+                toolRepository.startIfNormal(tool.id, extension, start)
             }
         }
         val runner = openDocumentRuntime(script, processStartGuard)
@@ -152,12 +169,13 @@ class AppGraph(
             script = script,
             runner = runner,
             format = format,
+            inputExtension = extension,
             toolId = if (tool.builtin) null else tool.id,
             recovery = if (tool.builtin) null else ToolRecovery(toolRepository),
             ensureExecutionAllowed = {
                 if (!tool.builtin && (!thirdPartyToolPolicy.isEnabled() ||
                         toolRepository.get(tool.id)?.status != ToolRepository.STATUS_NORMAL)) {
-                    throw DocumentToolUnavailableException(format.extension)
+                    throw DocumentToolUnavailableException(extension)
                 }
             },
         )
@@ -408,6 +426,15 @@ class AppGraph(
 
     private val privateTools = File(appContext.noBackupFilesDir, "tools")
     internal val toolRepository = ToolRepository(helper, privateTools)
+    internal val toolApprovalRepository by lazy { ToolApprovalRepository(toolRepository) }
+    internal var toolLearningLlmClientForTests: LlmClient? = null
+    internal val toolLearningAgent by lazy {
+        ToolLearningAgent(
+            toolRepository,
+            toolLearningLlmClientForTests ?: DeferredLlmClient { OpenAiCompatibleClient.from(appContext) },
+            thirdPartyToolPolicy::isEnabled,
+        )
+    }
     internal var relearnLlmClientForTests: LlmClient? = null
     internal val relearnToolAgent by lazy {
         RelearnToolAgent(
@@ -426,6 +453,7 @@ class AppGraph(
             openUri = appContext.contentResolver::openInputStream,
         )
     }
+    private val builtInDocumentTools by lazy { BuiltInDocumentTools(appContext.assets, toolRepository) }
     private val docxHealthSample by lazy { BuiltInDocxHealthSample.install(appContext.assets, privateTools, toolRepository) }
 
     private val toolHealthMutex = Mutex()

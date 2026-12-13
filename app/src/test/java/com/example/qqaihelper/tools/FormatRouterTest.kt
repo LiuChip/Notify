@@ -37,13 +37,13 @@ class FormatRouterTest {
 
     @Test fun `routes only normal third party tools with normalized extensions`() {
         val normal = repository.create("reader", listOf("docx"), "Read documents", "source", false)
-        repository.setStatus(normal.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, normal.id, ToolRepository.STATUS_NORMAL)
         val pending = repository.create("pending", listOf("txt"), "Read text", "source", false)
         val stale = repository.create("stale", listOf("csv"), "Read csv", "source", false)
-        repository.setStatus(stale.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, stale.id, ToolRepository.STATUS_NORMAL)
         repository.setStatus(stale.id, ToolRepository.STATUS_STALE)
         val spreadsheet = repository.create("spreadsheet", listOf("xlsx"), "Read sheets", "source", false)
-        repository.setStatus(spreadsheet.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, spreadsheet.id, ToolRepository.STATUS_NORMAL)
         val router = FormatRouter(repository, includeBuiltins = false, includeThirdParty = true)
 
         assertEquals(normal.id, router.route(".DOCX")?.id)
@@ -57,7 +57,7 @@ class FormatRouterTest {
 
     @Test fun `does not accept paths or uris as extensions`() {
         val normal = repository.create("reader", listOf("docx"), "Read documents", "source", false)
-        repository.setStatus(normal.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, normal.id, ToolRepository.STATUS_NORMAL)
         val router = FormatRouter(repository, includeBuiltins = false, includeThirdParty = true)
 
         assertNull(router.route("documents/file.docx"))
@@ -68,7 +68,7 @@ class FormatRouterTest {
     @Test fun `duplicate normal candidates fail explicitly`() {
         for (name in listOf("first", "second")) {
             val tool = repository.create(name, listOf("docx"), "Read documents", "source", false)
-            repository.setStatus(tool.id, ToolRepository.STATUS_NORMAL)
+            forceLegacyToolStatusForTest(helper.writableDatabase, tool.id, ToolRepository.STATUS_NORMAL)
         }
 
         assertThrows(AmbiguousDocumentToolException::class.java) {
@@ -85,9 +85,9 @@ class FormatRouterTest {
 
     @Test fun `disabled third party tools do not shadow an enabled builtin`() {
         val thirdParty = repository.create("imported", listOf("docx"), "Read", "source", false)
-        repository.setStatus(thirdParty.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, thirdParty.id, ToolRepository.STATUS_NORMAL)
         val builtin = repository.create("fixture", listOf("docx"), "Read", "source", true)
-        repository.setStatus(builtin.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, builtin.id, ToolRepository.STATUS_NORMAL)
 
         val routed = FormatRouter(
             repository,
@@ -100,7 +100,7 @@ class FormatRouterTest {
 
     @Test fun `third party routing is disabled unless explicitly allowed`() {
         val thirdParty = repository.create("imported", listOf("docx"), "Read", "source", false)
-        repository.setStatus(thirdParty.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, thirdParty.id, ToolRepository.STATUS_NORMAL)
 
         assertNull(FormatRouter(repository, includeBuiltins = false).route("docx"))
     }

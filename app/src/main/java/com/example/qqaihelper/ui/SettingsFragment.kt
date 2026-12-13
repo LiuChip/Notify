@@ -6,6 +6,9 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.ViewModelProvider
+import android.widget.TextView
+import com.example.qqaihelper.ai.ModelSettingsViewModel
 import com.example.qqaihelper.AiOptionsActivity
 import com.example.qqaihelper.LogViewerActivity
 import com.example.qqaihelper.MainActivity
@@ -13,14 +16,7 @@ import com.example.qqaihelper.R
 import com.example.qqaihelper.ui.RulesActivity
 import com.example.qqaihelper.SettingsActivity
 
-/**
- * 设置栏（任务 8 占位壳）。
- *
- * 批 4 任务 26/30 将替换为真实设置页；
- * 当前提供旧入口（MainActivity 配置中心 / SettingsActivity 更多设置 /
- * AiOptionsActivity / LogViewerActivity），保证旧页面仍可达，
- * 待各栏能力迁移完成后才移除。
- */
+/** Settings hub for current security, profile, model-provider and legacy configuration screens. */
 class SettingsFragment : Fragment() {
 
     override fun onCreateView(
@@ -40,20 +36,33 @@ class SettingsFragment : Fragment() {
         view.findViewById<View>(R.id.captureRulesSettingsButton).setOnClickListener {
             startActivity(Intent(requireContext(), RulesActivity::class.java))
         }
-        view.findViewById<View>(R.id.securitySettingsButton).setOnClickListener {
-            startActivity(Intent(requireContext(), SecuritySettingsActivity::class.java))
-        }
         view.findViewById<View>(R.id.legacyMainActivityButton).setOnClickListener {
             startActivity(Intent(requireContext(), MainActivity::class.java))
         }
         view.findViewById<View>(R.id.legacySettingsButton).setOnClickListener {
             startActivity(Intent(requireContext(), SettingsActivity::class.java))
         }
-        view.findViewById<View>(R.id.legacyAiOptionsButton).setOnClickListener {
+        view.findViewById<View>(R.id.modelProviderSettingsButton).setOnClickListener {
             startActivity(Intent(requireContext(), AiOptionsActivity::class.java))
         }
+        renderModelProviderSummary(view)
         view.findViewById<View>(R.id.legacyLogViewerButton).setOnClickListener {
             startActivity(Intent(requireContext(), LogViewerActivity::class.java))
         }
+    }
+    override fun onResume() {
+        super.onResume()
+        view?.let(::renderModelProviderSummary)
+    }
+
+    private fun renderModelProviderSummary(root: View) {
+        val summary = ViewModelProvider(this)[ModelSettingsViewModel::class.java].summary()
+        val resource = when {
+            summary.local && summary.configured -> R.string.model_provider_local_ready
+            summary.local -> R.string.model_provider_local_unconfigured
+            summary.configured -> R.string.model_provider_cloud_ready
+            else -> R.string.model_provider_cloud_unconfigured
+        }
+        root.findViewById<TextView>(R.id.modelProviderSummary).setText(resource)
     }
 }

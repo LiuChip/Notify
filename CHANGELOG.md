@@ -13,9 +13,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [未发布 / Unreleased]
 
 ### 新增 / Added
+- **🎙️ 音频输入与本地 Whisper**：支持按需麦克风授权、私有临时录音、WAV/M4A 选择、SHA-256 校验后的离线 Whisper base 模型及明确同意后的云端转写；所有结果均先预览确认。
+- **📄 生产 PDF/XLSX 解析器**：将固定版本纯 Python 依赖打包并校验后释放到私有目录；已知文档格式不再退化为生成式脚本学习。
+- **🖼️ 图片输入安全边界**：识图前显示服务目的地，识别步骤不注入日程/画像；已审核图片工具须由用户显式选择，输出仍经过预览。
+- **🔐 本地/云端统一分析路径**：两个模型提供方共享统一 LlmClient 与 AnalysisCoordinator，上下文均包含全部有效日程及已确认画像；移除旧三档模式偏好。
+
 - **🌐 远程模型清单（重要）**：模型清单支持**远程动态更新**——维护者只需修改仓库根目录的 `models.json`，App 即可获取新模型，**无需发版**。三级来源（远程 → 本地缓存 → 内置兜底），多候选地址（ModelScope 优先，GitHub 镜像兜底），缓存 6 小时，离线可用。
 - **🧠 模型清单扩展至 6 个**：可选 Qwen2.5 0.5B / 1.5B / 3B、Qwen3 0.6B、MiniCPM4 0.5B、DeepSeek-R1 1.5B（均托管于 ModelScope 国内源，按体积升序排列）。
 - **❓ 模型选择指南**：下载对话框中新增「如何选择？」按钮，按手机内存给出推荐、逐条说明各模型特点与首次使用建议。
+
+### 安全与隐私 / Security & Privacy
+- 录音只在用户显式操作并授予 RECORD_AUDIO 权限后开始；云端转写上传前必须再次确认目的地。模型文件只接受固定 SHA-256 校验值。
+- 更新 README，明确区分离线处理、云端转写、图片识别、文档解析及用户生成工具的人工审批边界。
 
 ### 优化 / Changed
 - **🔧 JNI 提示词模板可配置（去掉硬编码）**：`llm_jni.cpp` 不再写死 Qwen 格式，改为从插件 `config.json` 读取可选字段：
@@ -26,6 +35,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### 修复 / Fixed
 - **🧠 修复思考型模型（DeepSeek-R1 / Qwen3）思维链溢出**：此前 `maxTokens` 默认仅 512，思维链会耗尽预算导致正式答案被截断；且输出未剥离思维链。现已（1）在 JNI 层新增 `stripThinking()` 剥离 ` thinking…` 内容；（2）`maxTokens` 默认 512 → **2048**、上限 4096 → **8192**。
+
+### 文档与版权 / Docs & Attribution
+- 本次版本包含对原项目的重大独立修改。保留原项目版权及第三方许可声明；本项目的修改不代表上游作者或项目审核、赞助或背书。
 
 ### 计划中 / Planned
 - 🤖 更多本地模型插件（不同尺寸 / 量化级别）

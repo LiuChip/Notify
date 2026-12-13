@@ -43,6 +43,14 @@
             android:text="@string/docx_pick" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/learnDocumentFormatButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/learn_document_format_pick" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/pickAudioButton"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
@@ -51,12 +59,36 @@
             android:text="@string/audio_pick" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/recordAudioButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/audio_record_start" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/importWhisperModelButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/audio_model_import" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/pickImageButton"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/image_pick_gallery" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pickImageToolButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/image_use_approved_tool" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/takeImageButton"

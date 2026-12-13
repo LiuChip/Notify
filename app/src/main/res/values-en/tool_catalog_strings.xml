@@ -32,4 +32,18 @@
     <string name="tools_delete_success">Tool version lineage deleted.</string>
     <string name="tools_delete_failed">Could not delete the tool lineage. Check the catalog and retry.</string>
     <string name="tools_action_in_progress">Processing tool action…</string>
+    <dimen name="tools_review_max_height">320dp</dimen>
+    <string name="tools_pending_review_action">Review new tool</string>
+    <string name="tools_pending_review_title">Review pending tool</string>
+    <string name="tools_pending_review_details">Tool: %1$s (%2$s)
+Description: %3$s
+
+The complete source follows. Reviewing and approving do not run the script.</string>
+    <string name="tools_pending_review_acknowledgement">I reviewed the complete source and choose to approve it</string>
+    <string name="tools_pending_review_approve">Approve and enable</string>
+    <string name="tools_pending_review_reject">Reject and retain record</string>
+    <string name="tools_pending_review_approved">Tool reviewed and enabled.</string>
+    <string name="tools_pending_review_rejected">Tool rejected; its source record is retained.</string>
+    <string name="tools_pending_review_failed">Could not complete tool review. Reopen it and check the source.</string>
+    <string name="tools_pending_review_unavailable">Could not read the complete pending-tool source.</string>
 </resources>

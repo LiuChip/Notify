@@ -22,6 +22,17 @@
     <string name="audio_upload_message">所选音频将发送到 %1$s。你可以在提交日程分析前检查和编辑转写文字。</string>
     <string name="audio_upload_confirm">上传并转写</string>
     <string name="audio_transcript_title">转写预览</string>
+    <string name="audio_model_import">导入离线 Whisper 模型</string>
+    <string name="audio_model_imported">离线模型校验通过并已安全导入</string>
+    <string name="audio_model_import_failed">模型校验或导入失败</string>
+    <string name="audio_provider_title">选择转写方式</string>
+    <string name="audio_provider_local">本地离线转写</string>
+    <string name="audio_provider_cloud">云端转写（需确认上传）</string>
+    <string name="audio_record_start">录制语音备忘</string>
+    <string name="audio_record_stop">停止并预览</string>
+    <string name="audio_recording">正在录音，点击停止后进入预览</string>
+    <string name="audio_record_failed">无法录音，请检查麦克风并重试</string>
+    <string name="audio_permission_denied">未授予麦克风权限，未开始录音</string>
     <string name="audio_pick">选择 WAV 或 M4A 音频</string>
     <string name="audio_service_config">云端转写服务</string>
     <string name="audio_endpoint">完整 HTTPS 转写地址</string>
@@ -295,19 +306,7 @@
     <string name="ai_status_none">⬇️ 尚未安装任何本地模型插件，请点「导入插件 (.zip)」</string>
     <string name="ai_status_checking">状态检测中…</string>
     <string name="ai_save_local_warn">⚠️ 已启用本地模型，但尚未选中插件，请先导入并选中</string>
-    <string name="ai_card_mode">📅 日程结合模式</string>
-    <string name="ai_mode_none">不结合日程</string>
-    <string name="ai_mode_none_desc">AI 只生成行动建议，不检查日程冲突</string>
-    <string name="ai_mode_code">代码侧冲突检测</string>
-    <string name="ai_mode_code_desc">写入日程前查询前后 30 分钟是否有冲突，有则追加警告</string>
-    <string name="ai_mode_ai">交给 AI 分析</string>
-    <string name="ai_mode_ai_desc">把用户未来日程塞进 prompt，由 AI 自行判断冲突（仅云端模型可用）</string>
-    <string name="ai_card_days">🔢 未来日程查询天数</string>
-    <string name="ai_days_hint">7</string>
-    <string name="ai_days_suffix">天（1-30）</string>
-    <string name="ai_days_note">仅在「交给 AI 分析」模式下生效</string>
     <string name="ai_save">保存设置</string>
-    <string name="ai_days_invalid">查询天数必须在 %1$d-%2$d 之间</string>
     <string name="ai_saved_toast">✅ 设置已保存</string>
 
     <!-- ================ 本地模型插件首次提示 ================ -->
@@ -388,4 +387,22 @@
     <string name="ai_image_model_name">模型名称</string>
     <string name="ai_image_model_invalid">请检查 HTTPS 接口、密钥和模型名称；更换站点时请输入密钥。</string>
     <string name="document_tool_ambiguous">有多个工具都支持 .%1$s，请先禁用重复工具。</string>
+    <string name="learn_document_format_pick">学习其他文档格式</string>
+    <string name="learn_document_format_description_title">描述此文件格式</string>
+    <string name="learn_document_format_description_hint">例如：课程表导出文件，包含每周课程名称、时间与教室。</string>
+    <string name="learn_document_format_prompt">只会向模型发送扩展名和你的简短描述，不会上传文件内容。生成的源码将等待人工审核，不会自动运行。</string>
+    <string name="learn_document_format_start">生成待审工具</string>
+    <string name="learn_document_format_progress">正在学习新格式，约需 1 分钟…</string>
+    <string name="learn_document_format_pending">已生成待审核工具。请前往“工具”页面查看完整源码并审核；工具尚未运行。</string>
+    <string name="learn_document_format_failed">未能生成工具。请检查格式和描述，或复制文件文字后粘贴分析。</string>
+    <string name="learn_document_format_unavailable">无法从文件名识别扩展名，请使用带扩展名的文件。</string>
+    <string name="learn_document_format_disabled">请先在设置中启用第三方工具并确认风险说明。</string>
+
+    <string name="model_provider_settings">模型与 AI 设置</string>
+    <string name="model_provider_local_ready">当前提供方：本地模型（插件已就绪）</string>
+    <string name="model_provider_local_unconfigured">当前提供方：本地模型（尚未选择可用插件）</string>
+    <string name="model_provider_cloud_ready">当前提供方：云端模型（配置完整）</string>
+    <string name="model_provider_cloud_unconfigured">当前提供方：云端模型（尚未完成配置）</string>
+    <string name="image_use_approved_tool">使用已审核的图片工具</string>
+    <string name="image_tool_none">没有可用的已审核图片工具</string>
 </resources>

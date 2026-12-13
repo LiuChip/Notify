@@ -86,6 +86,7 @@ android {
     compileSdk {
         version = release(37)
     }
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.example.qqaihelper"
@@ -129,6 +130,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     // 本地模型权重体积很大，禁止压缩打包（否则构建/运行都会出问题）
     androidResources {
@@ -157,13 +164,30 @@ abstract class VerifyDocumentAssetsTask : DefaultTask() {
     @get:InputDirectory
     abstract val debugConverterDirectory: DirectoryProperty
 
+    @get:InputDirectory
+    abstract val mainConverterDirectory: DirectoryProperty
+
+    @get:InputDirectory
+    abstract val mainDocumentAssetsDirectory: DirectoryProperty
+
     @get:Input
     abstract val expectsDocumentFixtures: Property<Boolean>
 
     @TaskAction
     fun verify() {
-        val converters = listOf("docx_to_markdown.py", "pdf_to_markdown.py", "excel_to_markdown.py")
-        val fixtures = converters + listOf("docx_health_sample.docx", "docx_expected.sha256")
+        val mainConverters = listOf("pdf_to_markdown.py", "excel_to_markdown.py")
+        val debugConverters = listOf("docx_to_markdown.py")
+        val documentAssets = listOf("python-dependencies.zip")
+        val noticeAssets = listOf(
+            "THIRD-PARTY-NOTICES.txt",
+            "licenses/GPL-3.0.txt",
+            "licenses/Apache-2.0.txt",
+            "licenses/BSD-3-Clause.txt",
+            "licenses/MNN-3.6.1-LICENSE.txt",
+            "licenses/NanoHTTPD-2.3.1-LICENSE.md",
+            "licenses/whisper.cpp-1.9.6-LICENSE.txt",
+        )
+        val fixtures = debugConverters + listOf("docx_health_sample.docx", "docx_expected.sha256")
         val organizerScripts = listOf(
             "organize_list_events.py", "organize_list_items.py", "organize_effective_items.py",
             "organize_similar_items.py", "organize_create_event.py", "organize_begin_transaction.py",
@@ -183,6 +207,32 @@ abstract class VerifyDocumentAssetsTask : DefaultTask() {
                     "APK must contain exactly one ${assetEntry(name)}"
                 }
             }
+            mainConverters.forEach { name ->
+                require(entryCounts[assetEntry(name)] == 1) { "APK must contain exactly one ${assetEntry(name)}" }
+            }
+            documentAssets.forEach { name ->
+                require(entryCounts["assets/$name"] == 1) { "APK must contain exactly one assets/$name" }
+            }
+            noticeAssets.forEach { name ->
+                val apkPath = "assets/$name"
+                require(entryCounts[apkPath] == 1) { "APK must contain exactly one $apkPath" }
+                val source = mainDocumentAssetsDirectory.get().asFile.resolve(name)
+                require(source.isFile) { "Missing third-party notice: $source" }
+                val packaged = archive.getInputStream(archive.getEntry(apkPath)).use { it.readBytes() }
+                require(packaged.contentEquals(source.readBytes())) { "Packaged $apkPath differs from source" }
+            }
+            mainConverters.forEach { name ->
+                val source = mainConverterDirectory.get().asFile.resolve(name)
+                require(source.isFile) { "Missing production document converter: $source" }
+                val packaged = archive.getInputStream(archive.getEntry(assetEntry(name))).use { it.readBytes() }
+                require(packaged.contentEquals(source.readBytes())) { "Packaged ${assetEntry(name)} does not match $source" }
+            }
+            documentAssets.forEach { name ->
+                val source = mainDocumentAssetsDirectory.get().asFile.resolve(name)
+                require(source.isFile) { "Missing document dependency asset: $source" }
+                val packaged = archive.getInputStream(archive.getEntry("assets/$name")).use { it.readBytes() }
+                require(packaged.contentEquals(source.readBytes())) { "Packaged assets/$name does not match $source" }
+            }
             fixtures.forEach { name ->
                 val expectedCount = if (expectsDocumentFixtures.get()) 1 else 0
                 val actualCount = entryCounts[assetEntry(name)] ?: 0
@@ -192,11 +242,8 @@ abstract class VerifyDocumentAssetsTask : DefaultTask() {
             }
             if (expectsDocumentFixtures.get()) {
                 fixtures.forEach { name ->
-                    val sourceDirectory = if (name in converters) {
-                        debugConverterDirectory.get().asFile
-                    } else {
-                        debugAssetToolsDirectory.get().asFile
-                    }
+                    val sourceDirectory = if (name in debugConverters) debugConverterDirectory.get().asFile
+                    else debugAssetToolsDirectory.get().asFile
                     val sourceFile = sourceDirectory.resolve(name)
                     require(sourceFile.isFile) { "Missing debug document source asset: $sourceFile" }
                     val packaged = archive.getInputStream(archive.getEntry(assetEntry(name))).use { it.readBytes() }
@@ -217,6 +264,8 @@ androidComponents.onVariants { variant ->
             apkDirectory.set(variant.artifacts.get(SingleArtifact.APK))
             debugAssetToolsDirectory.set(layout.projectDirectory.dir("src/debug/assets/tools"))
             debugConverterDirectory.set(layout.projectDirectory.dir("src/debug/python/tools"))
+            mainConverterDirectory.set(layout.projectDirectory.dir("src/main/python/tools"))
+            mainDocumentAssetsDirectory.set(layout.projectDirectory.dir("src/main/assets"))
             expectsDocumentFixtures.set(variant.name == "debug")
         }
         tasks.matching { it.name == "assemble$suffix" }.configureEach { dependsOn(verification) }

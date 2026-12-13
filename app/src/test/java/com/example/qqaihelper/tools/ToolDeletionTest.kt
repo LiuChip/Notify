@@ -40,7 +40,7 @@ class ToolDeletionTest {
 
     @Test fun `deletes stale version and linked pending descendants but not same name tools`() {
         val root = thirdParty("parser", "root source")
-        repository.setStatus(root.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, root.id, ToolRepository.STATUS_NORMAL)
         repository.setStatus(root.id, ToolRepository.STATUS_STALE)
         val linked = repository.createReplacement(root.id, root.extensions, root.description, "linked source")
         repository.approveReviewedReplacement(repository.reviewReplacement(linked.id), "reviewer", "2026-12-10T00:00:00Z")
@@ -62,7 +62,7 @@ class ToolDeletionTest {
 
     @Test fun `deleting a stale version removes its linked ancestors and descendants`() {
         val root = thirdParty("parser", "root source")
-        repository.setStatus(root.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, root.id, ToolRepository.STATUS_NORMAL)
         repository.setStatus(root.id, ToolRepository.STATUS_STALE)
         val middle = repository.createReplacement(root.id, root.extensions, root.description, "middle source")
         repository.approveReviewedReplacement(repository.reviewReplacement(middle.id), "reviewer", "2026-12-10T00:00:00Z")
@@ -79,7 +79,7 @@ class ToolDeletionTest {
     @Test fun `builtins and non stale tools cannot be physically deleted`() {
         val builtin = repository.create("built-in", listOf("txt"), "builtin", "builtin source", true)
         val normal = thirdParty("normal", "normal source").also {
-            repository.setStatus(it.id, ToolRepository.STATUS_NORMAL)
+            forceLegacyToolStatusForTest(helper.writableDatabase, it.id, ToolRepository.STATUS_NORMAL)
         }
         assertThrows(IllegalStateException::class.java) { recovery.deleteLineage(builtin.id) }
         assertThrows(IllegalStateException::class.java) { recovery.deleteLineage(normal.id) }
@@ -89,7 +89,7 @@ class ToolDeletionTest {
 
     @Test fun `restores source and database after rename failure`() {
         val root = thirdParty("parser", "root source")
-        repository.setStatus(root.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, root.id, ToolRepository.STATUS_NORMAL)
         repository.setStatus(root.id, ToolRepository.STATUS_STALE)
         repository.deletionFailureInjector = { if (it == "after_source_rename:0") error("injected rename failure") }
 
@@ -101,7 +101,7 @@ class ToolDeletionTest {
 
     @Test fun `rolls back database mutation and restores sources on transaction failure`() {
         val root = thirdParty("parser", "root source")
-        repository.setStatus(root.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, root.id, ToolRepository.STATUS_NORMAL)
         repository.setStatus(root.id, ToolRepository.STATUS_STALE)
         val child = repository.createReplacement(root.id, root.extensions, root.description, "child source")
         repository.deletionFailureInjector = { if (it == "after_db_mutation") error("injected db failure") }
@@ -115,7 +115,7 @@ class ToolDeletionTest {
 
     @Test fun `restores database and all source files when tombstone cleanup fails`() {
         val root = thirdParty("parser", "root source")
-        repository.setStatus(root.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, root.id, ToolRepository.STATUS_NORMAL)
         repository.setStatus(root.id, ToolRepository.STATUS_STALE)
         val child = repository.createReplacement(root.id, root.extensions, root.description, "child source")
         repository.deletionFailureInjector = {
@@ -131,7 +131,7 @@ class ToolDeletionTest {
 
     @Test fun `tolerates a missing in-directory source file`() {
         val root = thirdParty("parser", "root source")
-        repository.setStatus(root.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, root.id, ToolRepository.STATUS_NORMAL)
         repository.setStatus(root.id, ToolRepository.STATUS_STALE)
         File(root.scriptPath).delete()
 
@@ -141,7 +141,7 @@ class ToolDeletionTest {
 
     @Test fun `rejects symlinked source outside private directory`() {
         val root = thirdParty("parser", "root source")
-        repository.setStatus(root.id, ToolRepository.STATUS_NORMAL)
+        forceLegacyToolStatusForTest(helper.writableDatabase, root.id, ToolRepository.STATUS_NORMAL)
         repository.setStatus(root.id, ToolRepository.STATUS_STALE)
         val original = File(root.scriptPath)
         original.delete()

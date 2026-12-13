@@ -10,6 +10,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 internal fun showAudioServiceConfig(
     context: Context,
+    onDismiss: () -> Unit = {},
     onContinue: (endpoint: String, key: String, model: String) -> Unit
 ): AlertDialog {
     val fields = LinearLayout(context).apply {
@@ -35,5 +36,5 @@ internal fun showAudioServiceConfig(
         .setPositiveButton(R.string.audio_continue) { _, _ ->
             onContinue(endpoint.text.toString().trim(), key.text.toString().trim(), model.text.toString().trim())
         }
-        .show().also { dialog -> dialog.setOnDismissListener { key.text?.clear() } }
+        .show().also { dialog -> dialog.setOnDismissListener { key.text?.clear(); onDismiss() } }
 }
