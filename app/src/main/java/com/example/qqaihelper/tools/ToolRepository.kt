@@ -9,6 +9,11 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import org.json.JSONArray
 
 /** Persistent metadata and private source storage for document tools. */
@@ -16,6 +21,9 @@ class ToolRepository(
     private val helper: SQLiteOpenHelper,
     private val toolsDirectory: File,
 ) {
+    /** Test-only failure injection for the coordinated DB/filesystem deletion transaction. */
+    internal var deletionFailureInjector: ((String) -> Unit)? = null
+
     data class Tool(
         val id: Long,
         val name: String,
@@ -297,6 +305,166 @@ class ToolRepository(
     fun get(id: Long): Tool? = helper.readableDatabase.query(
         "tool", TOOL_COLUMNS, "id=?", arrayOf(id.toString()), null, null, null,
     ).use { cursor -> if (cursor.moveToFirst()) cursor.toTool() else null }
+
+    internal fun thirdPartyLineageCount(toolId: Long): Int {
+        val root = get(toolId) ?: return 0
+        if (root.builtin || root.status != STATUS_STALE) return 0
+        return helper.readableDatabase.rawQuery(
+            "WITH RECURSIVE lineage(id) AS (" +
+                "SELECT id FROM tool WHERE id=? UNION " +
+                "SELECT parent.id FROM tool parent JOIN tool child ON child.predecessor_id=parent.id " +
+                    "JOIN lineage ON lineage.id=child.id UNION " +
+                "SELECT child.id FROM tool child JOIN lineage ON child.predecessor_id=lineage.id" +
+                ") SELECT COUNT(*) FROM tool JOIN lineage USING(id) WHERE builtin=0",
+            arrayOf(toolId.toString()),
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+    }
+
+    /** Deletes the full predecessor-linked lineage around a stale third-party version. */
+    internal fun deleteThirdPartyLineage(toolId: Long, expectedVersionCount: Int? = null): Int {
+        val db = helper.writableDatabase
+        val directory = ensurePrivateToolsDirectory()
+        val moved = mutableListOf<Pair<File, File>>()
+        var archive: File? = null
+        var chain = emptyList<Tool>()
+        var rows = emptyList<ContentValues>()
+        val result = runCatching {
+            db.beginTransaction()
+            try {
+                val root = get(toolId) ?: throw NoSuchElementException("Unknown tool: $toolId")
+                check(!root.builtin && root.status == STATUS_STALE) { "Only stale third-party tools can be deleted" }
+                chain = db.rawQuery(
+                    "WITH RECURSIVE lineage(id) AS (" +
+                        "SELECT id FROM tool WHERE id=? UNION " +
+                        "SELECT parent.id FROM tool parent JOIN tool child ON child.predecessor_id=parent.id " +
+                            "JOIN lineage ON lineage.id=child.id UNION " +
+                        "SELECT child.id FROM tool child JOIN lineage ON child.predecessor_id=lineage.id" +
+                        ") SELECT tool.* FROM tool JOIN lineage USING(id) ORDER BY tool.id",
+                    arrayOf(toolId.toString()),
+                ).use { cursor ->
+                    val captured = mutableListOf<Tool>()
+                    val originals = mutableListOf<ContentValues>()
+                    while (cursor.moveToNext()) {
+                        captured += cursor.toTool()
+                        originals += cursor.toContentValues()
+                    }
+                    rows = originals
+                    captured
+                }
+                check(chain.isNotEmpty() && chain.none { it.builtin }) { "Built-in versions cannot be deleted" }
+                expectedVersionCount?.let { expected ->
+                    check(chain.size == expected) { "Tool lineage changed after confirmation" }
+                }
+
+                val archiveFile = File(directory, ".lineage-${UUID.randomUUID()}.zip")
+                archive = archiveFile
+                val archiveSources = mutableListOf<Pair<Tool, File>>()
+                chain.forEachIndexed { index, tool ->
+                    val expected = File(directory, "${tool.id}.py")
+                    check(File(tool.scriptPath).absoluteFile == expected.absoluteFile && tool.scriptPath == expected.canonicalPath) {
+                        "Tool source is outside the private tools directory"
+                    }
+                    val sourcePath = expected.toPath()
+                    check(!Files.isSymbolicLink(sourcePath)) { "Tool source cannot be a symbolic link" }
+                    if (Files.exists(sourcePath, LinkOption.NOFOLLOW_LINKS)) {
+                        check(Files.isRegularFile(sourcePath, LinkOption.NOFOLLOW_LINKS)) { "Tool source is not a regular file" }
+                        archiveSources += tool to expected
+                    }
+                    deletionFailureInjector?.invoke("after_source_validation:$index")
+                }
+                ZipOutputStream(archiveFile.outputStream().buffered()).use { zip ->
+                    archiveSources.forEach { (tool, source) ->
+                        zip.putNextEntry(ZipEntry("${tool.id}.py"))
+                        Files.newInputStream(source.toPath(), LinkOption.NOFOLLOW_LINKS).use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                }
+                chain.forEachIndexed { index, tool ->
+                    val original = File(directory, "${tool.id}.py")
+                    if (Files.exists(original.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        val tombstone = File(directory, ".${tool.id}.${UUID.randomUUID()}.delete")
+                        Files.move(original.toPath(), tombstone.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                        moved += original to tombstone
+                    }
+                    deletionFailureInjector?.invoke("after_source_rename:$index")
+                }
+                chain.forEach { tool ->
+                    check(db.delete("tool", "id=? AND builtin=0", arrayOf(tool.id.toString())) == 1) {
+                        "Tool lineage changed concurrently"
+                    }
+                }
+                deletionFailureInjector?.invoke("after_db_mutation")
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+
+            // Tombstones are still recoverable from the archive until all cleanup succeeds.
+            moved.forEachIndexed { index, (_, tombstone) ->
+                Files.delete(tombstone.toPath())
+                deletionFailureInjector?.invoke("during_tombstone_cleanup:$index")
+            }
+            Files.delete(checkNotNull(archive).toPath())
+            chain.size
+        }
+        if (result.isSuccess) return result.getOrThrow()
+
+        val failure = result.exceptionOrNull()!!
+        val databaseRestoreFailure = runCatching { restoreDeletedRows(db, rows) }.exceptionOrNull()
+        val sourceRestoreFailure = runCatching { restoreLineageSources(moved, archive) }.exceptionOrNull()
+        if (databaseRestoreFailure == null && sourceRestoreFailure == null) {
+            archive?.let { runCatching { Files.deleteIfExists(it.toPath()) } }
+        } else {
+            databaseRestoreFailure?.let(failure::addSuppressed)
+            sourceRestoreFailure?.let(failure::addSuppressed)
+            // Preserve the only source backup if rollback is incomplete so it can be recovered.
+        }
+        throw failure
+    }
+
+    private fun restoreDeletedRows(db: SQLiteDatabase, rows: List<ContentValues>) {
+        if (rows.isEmpty()) return
+        db.beginTransaction()
+        try {
+            rows.sortedBy { it.getAsLong("id") }.forEach { row ->
+                if (db.update("tool", row, "id=?", arrayOf(row.getAsString("id"))) == 0) {
+                    db.insertOrThrow("tool", null, row)
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun restoreLineageSources(moved: List<Pair<File, File>>, archive: File?) {
+        val zipFile = archive?.takeIf { Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+        moved.forEach { (original, tombstone) ->
+            if (Files.exists(original.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
+            if (Files.exists(tombstone.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                Files.move(tombstone.toPath(), original.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } else if (zipFile != null) {
+                ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null && entry.name != original.name) entry = zip.nextEntry
+                    if (entry != null) Files.newOutputStream(original.toPath(), java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { zip.copyTo(it) }
+                    else throw IllegalStateException("Rollback archive is missing ${original.name}")
+                }
+            }
+        }
+    }
+
+    private fun android.database.Cursor.toContentValues(): ContentValues = ContentValues().also { values ->
+        columnNames.forEachIndexed { index, name ->
+            when (getType(index)) {
+                android.database.Cursor.FIELD_TYPE_NULL -> values.putNull(name)
+                android.database.Cursor.FIELD_TYPE_INTEGER -> values.put(name, getLong(index))
+                android.database.Cursor.FIELD_TYPE_FLOAT -> values.put(name, getDouble(index))
+                android.database.Cursor.FIELD_TYPE_BLOB -> values.put(name, getBlob(index))
+                else -> values.put(name, getString(index))
+            }
+        }
+    }
 
     fun listByLru(): List<Tool> = helper.readableDatabase.query(
         "tool", TOOL_COLUMNS, null, null, null, null,

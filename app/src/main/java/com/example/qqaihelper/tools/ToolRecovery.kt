@@ -18,6 +18,9 @@ class ToolRecovery(private val repository: ToolRepository) {
         return repository.createReplacement(toolId, predecessor.extensions, predecessor.description, source)
     }
 
+    fun deleteLineage(toolId: Long, expectedVersionCount: Int? = null): Int =
+        repository.deleteThirdPartyLineage(toolId, expectedVersionCount)
+
     fun recordFailure(toolId: Long, reason: FailureReason): ExecutionState {
         val status = repository.recordThirdPartyFailure(toolId, reason.name.lowercase())
         return if (status == null || status == ToolRepository.STATUS_STALE) {
