@@ -1,6 +1,7 @@
 package com.example.qqaihelper.data
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import com.example.qqaihelper.AppLogger
 import com.example.qqaihelper.agent.ChangeTransactionStore
 import com.example.qqaihelper.agent.PackagedPythonRuntime
@@ -8,14 +9,17 @@ import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
 import com.example.qqaihelper.agent.PythonResult
+import com.example.qqaihelper.agent.PythonRunner
 import com.example.qqaihelper.agent.PythonStageOperation
 import com.example.qqaihelper.agent.PythonBeginTransaction
 import com.example.qqaihelper.agent.PythonOrganizerWriter
-import com.example.qqaihelper.agent.TermuxPythonRunner
-import com.example.qqaihelper.tools.BuiltInDocxScript
 import com.example.qqaihelper.tools.BuiltInOrganizerScripts
 import com.example.qqaihelper.tools.DocumentFormat
 import com.example.qqaihelper.tools.DocxDocumentAdapter
+import com.example.qqaihelper.tools.DocxPreviewException
+import com.example.qqaihelper.tools.DocumentToolUnavailableException
+import com.example.qqaihelper.tools.FormatRouter
+import com.example.qqaihelper.tools.ToolRecovery
 import com.example.qqaihelper.ai.AnalysisCoordinator
 import com.example.qqaihelper.ai.DecisionApplier
 import com.example.qqaihelper.ai.DeferredLlmClient
@@ -70,6 +74,7 @@ class AppGraph(
     val clock: Clock = SystemClock
 ) {
     private val appContext: Context = context.applicationContext
+    private val isDebugBuild: Boolean = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     /** 组合根持有的应用上下文（撤销入口等需要 Context 的组件复用）。 */
     val appContextValue: Context get() = appContext
@@ -107,15 +112,54 @@ class AppGraph(
         )
     }
 
+    /** Test-only observation seam: production always uses the selected packaged script. */
+    internal var documentRuntimeOpenerForTests: ((File) -> PythonRunner?)? = null
+
+    private fun openDocumentRuntime(
+        script: File,
+        processStartGuard: ((() -> Process) -> Process)? = null,
+    ): PythonRunner? {
+        val testOpener = documentRuntimeOpenerForTests
+        return if (testOpener != null) testOpener(script)
+        else packagedPythonRuntime.open(listOf(script), processStartGuard = processStartGuard)
+    }
+
     internal suspend fun documentAdapter(
         format: DocumentFormat,
         previewRoot: File = File(appContext.cacheDir, "document-previews")
     ): DocxDocumentAdapter = withContext(Dispatchers.IO) {
-        val script = BuiltInDocxScript(
-            File(appContext.noBackupFilesDir, "builtin-tools"), appContext.assets
-        ).install(format)
-        val runner = packagedPythonRuntime.open(listOf(script)) ?: TermuxPythonRunner()
-        DocxDocumentAdapter(previewRoot, script, runner, format)
+        val thirdPartyEnabled = thirdPartyToolPolicy.isEnabled()
+        val tool = FormatRouter(
+            toolRepository,
+            includeBuiltins = isDebugBuild,
+            includeThirdParty = thirdPartyEnabled,
+        ).route(format.extension)
+            ?: throw DocumentToolUnavailableException(format.extension)
+        val script = File(tool.scriptPath)
+        val processStartGuard: ((() -> Process) -> Process)? = if (tool.builtin) null else { start ->
+            if (toolRepository.get(tool.id)?.status != ToolRepository.STATUS_NORMAL) {
+                throw DocumentToolUnavailableException(format.extension)
+            }
+            thirdPartyToolPolicy.startIfEnabled(format.extension) {
+                toolRepository.startIfNormal(tool.id, format.extension, start)
+            }
+        }
+        val runner = openDocumentRuntime(script, processStartGuard)
+            ?: throw DocxPreviewException(DocxPreviewException.Reason.RUNTIME_UNAVAILABLE)
+        DocxDocumentAdapter(
+            previewRoot = previewRoot,
+            script = script,
+            runner = runner,
+            format = format,
+            toolId = if (tool.builtin) null else tool.id,
+            recovery = if (tool.builtin) null else ToolRecovery(toolRepository),
+            ensureExecutionAllowed = {
+                if (!tool.builtin && (!thirdPartyToolPolicy.isEnabled() ||
+                        toolRepository.get(tool.id)?.status != ToolRepository.STATUS_NORMAL)) {
+                    throw DocumentToolUnavailableException(format.extension)
+                }
+            },
+        )
     }
 
     internal suspend fun loadOrganizerTransactions(): PythonBeginTransaction? = withContext(Dispatchers.IO) {
@@ -378,7 +422,11 @@ class AppGraph(
 
     internal suspend fun checkBuiltInToolHealth(): Map<Long, ToolHealthChecker.Status> = toolHealthMutex.withLock {
         withContext(Dispatchers.IO) {
-            val script = try { docxHealthSample } catch (_: java.io.IOException) { null }
+            val script = if (!isDebugBuild) return@withContext emptyMap() else try {
+                docxHealthSample
+            } catch (_: java.io.IOException) {
+                null
+            }
             ToolHealthChecker(toolRepository).checkStoredSamples { tool, sample ->
                 if (script == null || tool.scriptPath != script.path ||
                     sample != File(script.parentFile, "docx_health_sample.docx") || script.canonicalFile != script
@@ -423,17 +471,19 @@ class AppGraph(
                 // 调度失败不阻断启动：WorkManager 会随下次冷启动重试。
                 AppLogger.e("每日维护调度失败: ${error.message}")
             }
-            try {
-                withContext(Dispatchers.IO) { docxHealthSample }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                AppLogger.e("Tool health sample installation failed: ${error.javaClass.simpleName}")
-            }
-            try {
-                ToolHealthScheduler.schedule(appContext)
-            } catch (error: Exception) {
-                AppLogger.e("Tool health scheduling failed: ${error.javaClass.simpleName}")
+            if (isDebugBuild) {
+                try {
+                    withContext(Dispatchers.IO) { docxHealthSample }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    AppLogger.e("Tool health sample installation failed: ${error.javaClass.simpleName}")
+                }
+                try {
+                    ToolHealthScheduler.schedule(appContext)
+                } catch (error: Exception) {
+                    AppLogger.e("Tool health scheduling failed: ${error.javaClass.simpleName}")
+                }
             }
             try {
                 withContext(Dispatchers.IO) { ReminderRecoveryWorker.enqueueIfPending(appContext, helper) }

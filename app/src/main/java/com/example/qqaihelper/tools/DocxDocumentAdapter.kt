@@ -67,6 +67,7 @@ class DocxDocumentAdapter(
     private val format: DocumentFormat = DocumentFormat.DOCX,
     private val toolId: Long? = null,
     private val recovery: ToolRecovery? = null,
+    private val ensureExecutionAllowed: () -> Unit = {},
 ) {
     init {
         require((toolId == null) == (recovery == null)) { "toolId and recovery must be provided together" }
@@ -89,8 +90,10 @@ class DocxDocumentAdapter(
                 workspace = job
                 val input = File(job, "input.${format.extension}")
                 try {
+                    ensureExecutionAllowed()
                     copyInput(openInput, input)
                     val output = Files.createDirectory(File(job, "images").toPath()).toFile()
+                    ensureExecutionAllowed()
                     val stdout = try {
                         when (val result = runner.run(listOf("python3", script.absolutePath, input.absolutePath, output.absolutePath), TIMEOUT_MS)) {
                             is PythonResult.Completed -> { if (result.exitCode != 0) fail(Reason.CONVERSION_FAILED); result.stdout }
@@ -120,7 +123,9 @@ class DocxDocumentAdapter(
                     try { removePreviewWorkspace(job) } catch (cleanup: IOException) { failure.addSuppressed(cleanup) }
                 }
             }
-            if (failure is IOException && failure !is DocxPreviewException) throw DocxPreviewException(Reason.IO_FAILURE).also { it.initCause(failure) }
+            if (failure is IOException && failure !is DocxPreviewException && failure !is DocumentToolUnavailableException) {
+                throw DocxPreviewException(Reason.IO_FAILURE).also { it.initCause(failure) }
+            }
             throw failure
         }
     }

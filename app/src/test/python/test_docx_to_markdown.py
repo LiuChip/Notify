@@ -8,7 +8,7 @@ import unittest
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
-SCRIPT = Path(__file__).resolve().parents[2] / "main/python/tools/docx_to_markdown.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "debug/python/tools/docx_to_markdown.py"
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"

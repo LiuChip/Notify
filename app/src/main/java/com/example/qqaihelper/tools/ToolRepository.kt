@@ -24,6 +24,30 @@ class ToolRepository(
     /** Test-only failure injection for the coordinated DB/filesystem deletion transaction. */
     internal var deletionFailureInjector: ((String) -> Unit)? = null
 
+    /**
+     * Linearizes a third-party process start with status changes. The database write lock is held
+     * only while checking the row and synchronously spawning the process, never while it runs.
+     */
+    internal fun <T> startIfNormal(id: Long, extension: String, start: () -> T): T {
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            val eligible = db.rawQuery(
+                "SELECT status, builtin FROM tool WHERE id=?",
+                arrayOf(id.toString()),
+            ).use { cursor ->
+                cursor.moveToFirst() && cursor.getString(0) == STATUS_NORMAL && cursor.getInt(1) == 0
+            }
+            if (!eligible) throw DocumentToolUnavailableException(extension)
+            val result = start()
+            db.setTransactionSuccessful()
+            return result
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+
     data class Tool(
         val id: Long,
         val name: String,

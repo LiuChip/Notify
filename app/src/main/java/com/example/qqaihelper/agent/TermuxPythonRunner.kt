@@ -5,8 +5,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** Executes app-selected scripts using an APK-installed interpreter and verified runtime data. */
-class TermuxPythonRunner private constructor(private val runtime: Runtime?) : PythonRunner {
-    constructor() : this(null)
+class TermuxPythonRunner private constructor(
+    private val runtime: Runtime?,
+    private val processStartGuard: (((() -> Process) -> Process))? = null,
+) : PythonRunner {
+    constructor() : this(null, null)
 
     internal constructor(executable: File, home: File, standardLibrary: File, script: File) :
         this(executable, home, standardLibrary, listOf(script))
@@ -15,8 +18,14 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
         this(executable, home, standardLibrary, scripts, emptyList())
 
     internal constructor(executable: File, home: File, standardLibrary: File, scripts: Collection<File>,
-                         largeReadScripts: Collection<File>) : this(Runtime(executable, home, standardLibrary,
-        scripts.map { it.absolutePath }.toSet(), largeReadScripts.map { it.absolutePath }.toSet()))
+                         largeReadScripts: Collection<File>) : this(
+        executable, home, standardLibrary, scripts, largeReadScripts, null,
+    )
+
+    internal constructor(executable: File, home: File, standardLibrary: File, scripts: Collection<File>,
+                         largeReadScripts: Collection<File>, processStartGuard: ((() -> Process) -> Process)?) :
+        this(Runtime(executable, home, standardLibrary,
+            scripts.map { it.absolutePath }.toSet(), largeReadScripts.map { it.absolutePath }.toSet()), processStartGuard)
 
     override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
         currentCoroutineContext().ensureActive()
@@ -34,7 +43,7 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
         } else {
             listOf(script)
         }
-        val start = {
+        val startProcess = {
             ProcessBuilder(
                 listOf(configured.executable.absolutePath, "-S", "-B") + entryPoint + arguments.drop(2)
             ).directory(configured.home).apply {
@@ -53,6 +62,7 @@ class TermuxPythonRunner private constructor(private val runtime: Runtime?) : Py
                 }
             }.start()
         }
+        val start = { processStartGuard?.invoke(startProcess) ?: startProcess() }
         return if (script in configured.largeReadPaths) process.run(timeoutMs, LARGE_READ_LIMIT, start)
         else process.run(timeoutMs, start)
     }

@@ -17,6 +17,7 @@
     <string name="docx_pick">选择文档</string>
     <string name="docx_runtime_unavailable">当前版本没有可用的文档转换运行时</string>
     <string name="docx_open_failed">无法打开或预览此文档</string>
+    <string name="document_tool_unavailable">没有可用的 .%1$s 工具。可在安全设置中开启第三方工具后重试，或导入工具、让 Agent 学习。</string>
     <string name="audio_upload_title">上传音频以转写？</string>
     <string name="audio_upload_message">所选音频将发送到 %1$s。你可以在提交日程分析前检查和编辑转写文字。</string>
     <string name="audio_upload_confirm">上传并转写</string>
@@ -386,4 +387,5 @@
     <string name="ai_image_model_key_saved">同一站点可留空以保留已存密钥</string>
     <string name="ai_image_model_name">模型名称</string>
     <string name="ai_image_model_invalid">请检查 HTTPS 接口、密钥和模型名称；更换站点时请输入密钥。</string>
+    <string name="document_tool_ambiguous">有多个工具都支持 .%1$s，请先禁用重复工具。</string>
 </resources>

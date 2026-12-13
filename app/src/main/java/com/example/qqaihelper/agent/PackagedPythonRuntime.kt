@@ -12,7 +12,11 @@ internal class PackagedPythonRuntime(
     private val dataDirectory: File,
     private val openAsset: (String) -> InputStream
 ) {
-    fun open(scripts: Collection<File>, largeReadScripts: Collection<File> = emptyList()): TermuxPythonRunner? {
+    fun open(
+        scripts: Collection<File>,
+        largeReadScripts: Collection<File> = emptyList(),
+        processStartGuard: ((() -> Process) -> Process)? = null,
+    ): TermuxPythonRunner? {
         val executable = File(nativeDirectory, "libpython3.so")
         val checksum = try {
             openAsset("$ARCHIVE.sha256")
@@ -37,7 +41,7 @@ internal class PackagedPythonRuntime(
         val home = BootstrapInstaller(dataDirectory).install(digest) { openAsset(ARCHIVE) }
         val library = File(home, "lib/python3/python314.zip")
         if (!library.isFile) throw IOException("Missing packaged Python standard library")
-        return TermuxPythonRunner(executable, home, library, scripts, largeReadScripts)
+        return TermuxPythonRunner(executable, home, library, scripts, largeReadScripts, processStartGuard)
     }
 
     private companion object {

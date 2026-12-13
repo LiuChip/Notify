@@ -9,24 +9,35 @@ class ThirdPartyToolPolicy(context: Context) {
         Context.MODE_PRIVATE,
     )
 
-    fun isEnabled(): Boolean = preferences.getBoolean(KEY_ENABLED, false)
+    fun isEnabled(): Boolean = synchronized(POLICY_LOCK) {
+        preferences.getBoolean(KEY_ENABLED, false)
+    }
+
+    /** Atomically admits a process start with the opt-in check, or refuses it after opt-out. */
+    internal fun <T> startIfEnabled(extension: String, start: () -> T): T = synchronized(POLICY_LOCK) {
+        if (!preferences.getBoolean(KEY_ENABLED, false)) {
+            throw DocumentToolUnavailableException(extension)
+        }
+        start()
+    }
 
     fun requiresEnableWarning(): Boolean =
         preferences.getInt(KEY_ACKNOWLEDGED_WARNING_VERSION, 0) < CURRENT_WARNING_VERSION
 
     /** Call only after the user confirms the complete risk warning. */
-    fun enableAfterAcknowledgement() {
+    fun enableAfterAcknowledgement() = synchronized(POLICY_LOCK) {
         preferences.edit()
             .putBoolean(KEY_ENABLED, true)
             .putInt(KEY_ACKNOWLEDGED_WARNING_VERSION, CURRENT_WARNING_VERSION)
             .apply()
     }
 
-    fun disable() {
+    fun disable() = synchronized(POLICY_LOCK) {
         preferences.edit().putBoolean(KEY_ENABLED, false).apply()
     }
 
     private companion object {
+        val POLICY_LOCK = Any()
         const val PREFERENCES_NAME = "third_party_tool_policy"
         const val KEY_ENABLED = "enabled"
         const val KEY_ACKNOWLEDGED_WARNING_VERSION = "acknowledged_warning_version"

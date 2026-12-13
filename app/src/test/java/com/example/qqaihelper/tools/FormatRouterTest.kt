@@ -44,7 +44,7 @@ class FormatRouterTest {
         repository.setStatus(stale.id, ToolRepository.STATUS_STALE)
         val spreadsheet = repository.create("spreadsheet", listOf("xlsx"), "Read sheets", "source", false)
         repository.setStatus(spreadsheet.id, ToolRepository.STATUS_NORMAL)
-        val router = FormatRouter(repository, includeBuiltins = false)
+        val router = FormatRouter(repository, includeBuiltins = false, includeThirdParty = true)
 
         assertEquals(normal.id, router.route(".DOCX")?.id)
         assertEquals(normal.id, router.route(" docx ")?.id)
@@ -58,7 +58,7 @@ class FormatRouterTest {
     @Test fun `does not accept paths or uris as extensions`() {
         val normal = repository.create("reader", listOf("docx"), "Read documents", "source", false)
         repository.setStatus(normal.id, ToolRepository.STATUS_NORMAL)
-        val router = FormatRouter(repository, includeBuiltins = false)
+        val router = FormatRouter(repository, includeBuiltins = false, includeThirdParty = true)
 
         assertNull(router.route("documents/file.docx"))
         assertNull(router.route("content://documents/file.docx"))
@@ -71,8 +71,8 @@ class FormatRouterTest {
             repository.setStatus(tool.id, ToolRepository.STATUS_NORMAL)
         }
 
-        assertThrows(IllegalStateException::class.java) {
-            FormatRouter(repository, includeBuiltins = false).route("docx")
+        assertThrows(AmbiguousDocumentToolException::class.java) {
+            FormatRouter(repository, includeBuiltins = false, includeThirdParty = true).route("docx")
         }
     }
 
@@ -81,5 +81,27 @@ class FormatRouterTest {
 
         assertNull(FormatRouter(repository, includeBuiltins = false).route("docx"))
         assertEquals(builtin.id, FormatRouter(repository, includeBuiltins = true).route("docx")?.id)
+    }
+
+    @Test fun `disabled third party tools do not shadow an enabled builtin`() {
+        val thirdParty = repository.create("imported", listOf("docx"), "Read", "source", false)
+        repository.setStatus(thirdParty.id, ToolRepository.STATUS_NORMAL)
+        val builtin = repository.create("fixture", listOf("docx"), "Read", "source", true)
+        repository.setStatus(builtin.id, ToolRepository.STATUS_NORMAL)
+
+        val routed = FormatRouter(
+            repository,
+            includeBuiltins = true,
+            includeThirdParty = false,
+        ).route("docx")
+
+        assertEquals(builtin.id, routed?.id)
+    }
+
+    @Test fun `third party routing is disabled unless explicitly allowed`() {
+        val thirdParty = repository.create("imported", listOf("docx"), "Read", "source", false)
+        repository.setStatus(thirdParty.id, ToolRepository.STATUS_NORMAL)
+
+        assertNull(FormatRouter(repository, includeBuiltins = false).route("docx"))
     }
 }

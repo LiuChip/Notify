@@ -9,6 +9,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,6 +39,42 @@ class ToolRecoveryTest {
         helper.close()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
         scripts.deleteRecursively()
+    }
+
+    @Test fun `stale transition is serialized with the process start boundary`() {
+        val tool = activeThirdPartyTool()
+        val executor = Executors.newFixedThreadPool(2)
+        val startEntered = CountDownLatch(1)
+        val releaseStart = CountDownLatch(1)
+        val attemptingStaleTransition = CountDownLatch(1)
+        val staleTransitionFinished = CountDownLatch(1)
+        try {
+            val start = executor.submit<String> {
+                repository.startIfNormal(tool.id, "docx") {
+                    startEntered.countDown()
+                    check(releaseStart.await(2, TimeUnit.SECONDS))
+                    "started"
+                }
+            }
+            assertTrue(startEntered.await(2, TimeUnit.SECONDS))
+            executor.submit {
+                attemptingStaleTransition.countDown()
+                repository.setStatus(tool.id, ToolRepository.STATUS_STALE)
+                staleTransitionFinished.countDown()
+            }
+            assertTrue(attemptingStaleTransition.await(2, TimeUnit.SECONDS))
+            assertFalse("stale transition must wait until process start is admitted", staleTransitionFinished.await(50, TimeUnit.MILLISECONDS))
+            releaseStart.countDown()
+            assertEquals("started", start.get(2, TimeUnit.SECONDS))
+            assertTrue(staleTransitionFinished.await(2, TimeUnit.SECONDS))
+            assertEquals(ToolRepository.STATUS_STALE, repository.get(tool.id)?.status)
+            assertThrows(DocumentToolUnavailableException::class.java) {
+                repository.startIfNormal(tool.id, "docx") { "must not start" }
+            }
+        } finally {
+            releaseStart.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test fun `third consecutive failed run marks third party tool stale and retains source`() {

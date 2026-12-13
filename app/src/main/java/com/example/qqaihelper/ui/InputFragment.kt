@@ -32,6 +32,8 @@ import com.example.qqaihelper.input.CloudAudioTranscriber
 import com.example.qqaihelper.input.ImagePayloadPreparer
 import com.example.qqaihelper.tools.DocumentFormat
 import com.example.qqaihelper.tools.DocumentPreviewSession
+import com.example.qqaihelper.tools.AmbiguousDocumentToolException
+import com.example.qqaihelper.tools.DocumentToolUnavailableException
 import com.example.qqaihelper.tools.DocxPreviewException
 import com.example.qqaihelper.tools.showDocxPreviewDialog
 import com.example.qqaihelper.tools.showPdfPreviewDialog
@@ -287,6 +289,10 @@ class InputFragment : Fragment() {
                     session.close()
                     throw failure
                 }
+            } catch (failure: AmbiguousDocumentToolException) {
+                result.text = getString(R.string.document_tool_ambiguous, failure.extension)
+            } catch (failure: DocumentToolUnavailableException) {
+                result.text = getString(R.string.document_tool_unavailable, failure.extension)
             } catch (failure: DocxPreviewException) {
                 result.setText(if (failure.reason == DocxPreviewException.Reason.RUNTIME_UNAVAILABLE) {
                     R.string.docx_runtime_unavailable

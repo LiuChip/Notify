@@ -1,5 +1,7 @@
+import com.android.build.api.artifact.SingleArtifact
 import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -61,6 +63,7 @@ if (termuxPayload != null) {
 
 android {
     sourceSets.getByName("main").assets.srcDir("src/main/python")
+    sourceSets.getByName("debug").assets.srcDir("src/debug/python")
     if (termuxPayload != null) {
         sourceSets.getByName("main").assets.srcDir(termuxAssets.get().asFile)
         sourceSets.getByName("main").jniLibs.srcDir(termuxPayload.resolve("jniLibs"))
@@ -140,6 +143,83 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+    }
+}
+
+/** Verifies the real APK asset table, rather than inferring packaging from source paths. */
+abstract class VerifyDocumentAssetsTask : DefaultTask() {
+    @get:InputDirectory
+    abstract val apkDirectory: DirectoryProperty
+
+    @get:InputDirectory
+    abstract val debugAssetToolsDirectory: DirectoryProperty
+
+    @get:InputDirectory
+    abstract val debugConverterDirectory: DirectoryProperty
+
+    @get:Input
+    abstract val expectsDocumentFixtures: Property<Boolean>
+
+    @TaskAction
+    fun verify() {
+        val converters = listOf("docx_to_markdown.py", "pdf_to_markdown.py", "excel_to_markdown.py")
+        val fixtures = converters + listOf("docx_health_sample.docx", "docx_expected.sha256")
+        val organizerScripts = listOf(
+            "organize_list_events.py", "organize_list_items.py", "organize_effective_items.py",
+            "organize_similar_items.py", "organize_create_event.py", "organize_begin_transaction.py",
+            "organize_rollback_transaction.py", "organize_stage_operation.py", "organize_commit.py",
+            "organize_undo.py", "organize_apply_operations.py", "organize_commit_guard.py",
+            "organize_refresh_event.py", "organize_reminder_outbox.py",
+        )
+        val apks = apkDirectory.get().asFile.walkTopDown().filter { it.isFile && it.extension == "apk" }.toList()
+        require(apks.size == 1) { "Expected one APK, found ${apks.map { it.name }}" }
+        val packagedApk = apks.single()
+        ZipFile(packagedApk).use { archive ->
+            val entryCounts = archive.entries().asSequence().filterNot { it.isDirectory }
+                .groupingBy { it.name }.eachCount()
+            fun assetEntry(name: String) = "assets/tools/$name"
+            organizerScripts.forEach { name ->
+                require(entryCounts[assetEntry(name)] == 1) {
+                    "APK must contain exactly one ${assetEntry(name)}"
+                }
+            }
+            fixtures.forEach { name ->
+                val expectedCount = if (expectsDocumentFixtures.get()) 1 else 0
+                val actualCount = entryCounts[assetEntry(name)] ?: 0
+                require(actualCount == expectedCount) {
+                    "APK ${assetEntry(name)} count=$actualCount, expected=$expectedCount"
+                }
+            }
+            if (expectsDocumentFixtures.get()) {
+                fixtures.forEach { name ->
+                    val sourceDirectory = if (name in converters) {
+                        debugConverterDirectory.get().asFile
+                    } else {
+                        debugAssetToolsDirectory.get().asFile
+                    }
+                    val sourceFile = sourceDirectory.resolve(name)
+                    require(sourceFile.isFile) { "Missing debug document source asset: $sourceFile" }
+                    val packaged = archive.getInputStream(archive.getEntry(assetEntry(name))).use { it.readBytes() }
+                    require(packaged.contentEquals(sourceFile.readBytes())) {
+                        "Packaged ${assetEntry(name)} does not match $sourceFile"
+                    }
+                }
+            }
+        }
+        logger.lifecycle("${packagedApk.name}: document fixtures=${expectsDocumentFixtures.get()}, organizer runtime preserved")
+    }
+}
+
+androidComponents.onVariants { variant ->
+    if (variant.name == "debug" || variant.name == "release") {
+        val suffix = variant.name.replaceFirstChar { it.uppercase() }
+        val verification = tasks.register<VerifyDocumentAssetsTask>("verify${suffix}DocumentAssets") {
+            apkDirectory.set(variant.artifacts.get(SingleArtifact.APK))
+            debugAssetToolsDirectory.set(layout.projectDirectory.dir("src/debug/assets/tools"))
+            debugConverterDirectory.set(layout.projectDirectory.dir("src/debug/python/tools"))
+            expectsDocumentFixtures.set(variant.name == "debug")
+        }
+        tasks.matching { it.name == "assemble$suffix" }.configureEach { dependsOn(verification) }
     }
 }
 

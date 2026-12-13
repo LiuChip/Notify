@@ -17,6 +17,7 @@
     <string name="docx_pick">Choose document</string>
     <string name="docx_runtime_unavailable">Document conversion is unavailable in this build</string>
     <string name="docx_open_failed">Could not open or preview this document</string>
+    <string name="document_tool_unavailable">No .%1$s document tool is available. Enable third-party tools in Security settings, import a tool, or ask Agent to learn one.</string>
     <string name="audio_upload_title">Upload audio for transcription?</string>
     <string name="audio_upload_message">The selected audio will be sent to %1$s. You can review and edit the transcript before submitting it for schedule analysis.</string>
     <string name="audio_upload_confirm">Upload and transcribe</string>
@@ -386,4 +387,5 @@
     <string name="ai_image_model_key_saved">Leave blank to keep the key for the same site</string>
     <string name="ai_image_model_name">Model name</string>
     <string name="ai_image_model_invalid">Check the HTTPS endpoint, API key, and model name. Enter a key when changing sites.</string>
+    <string name="document_tool_ambiguous">More than one tool can open .%1$s. Disable the duplicate tool first.</string>
 </resources>

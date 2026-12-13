@@ -4,16 +4,18 @@ package com.example.qqaihelper.tools
 class FormatRouter(
     private val repository: ToolRepository,
     private val includeBuiltins: Boolean,
+    private val includeThirdParty: Boolean = false,
 ) {
     fun route(extension: String): ToolRepository.Tool? {
         val normalized = extension.trim().removePrefix(".").lowercase()
         if (normalized.isEmpty()) return null
         val candidates = repository.listByLru().filter {
-            it.status == ToolRepository.STATUS_NORMAL &&
+                it.status == ToolRepository.STATUS_NORMAL &&
                 (includeBuiltins || !it.builtin) &&
+                (includeThirdParty || it.builtin) &&
                 normalized in it.extensions
         }
-        check(candidates.size <= 1) { "Multiple normal tools for .$normalized" }
+        if (candidates.size > 1) throw AmbiguousDocumentToolException(normalized)
         return candidates.singleOrNull()
     }
 }
