@@ -22,4 +22,14 @@
     <string name="tools_status_enabled">Tool enabled.</string>
     <string name="tools_status_disabled">Tool disabled.</string>
     <string name="tools_status_failed">Could not change tool status.</string>
+    <string name="tools_relearn_action">Relearn tool</string>
+    <string name="tools_relearn_success">A new version is ready for review.</string>
+    <string name="tools_relearn_failed">Relearning failed; the stale tool was preserved.</string>
+    <string name="tools_delete_action">Delete tool</string>
+    <string name="tools_delete_title">Permanently delete tool versions?</string>
+    <string name="tools_delete_message">This permanently deletes %1$d linked versions and their source files. This cannot be undone.</string>
+    <string name="tools_delete_confirm">Delete permanently</string>
+    <string name="tools_delete_success">Tool version lineage deleted.</string>
+    <string name="tools_delete_failed">Could not delete the tool lineage. Check the catalog and retry.</string>
+    <string name="tools_action_in_progress">Processing tool action…</string>
 </resources>

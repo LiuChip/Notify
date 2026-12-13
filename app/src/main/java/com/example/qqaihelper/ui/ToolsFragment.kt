@@ -22,6 +22,7 @@ import com.example.qqaihelper.R
 import com.example.qqaihelper.tools.ToolHealthChecker
 import com.example.qqaihelper.tools.ToolRecovery
 import com.example.qqaihelper.tools.ToolRepository
+import com.example.qqaihelper.tools.RelearnToolAgent
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
@@ -35,6 +36,7 @@ import kotlinx.coroutines.withContext
 class ToolsFragment : Fragment(R.layout.fragment_tools) {
     private var reviewDialog: AlertDialog? = null
     private var importDialog: AlertDialog? = null
+    private var actionDialog: AlertDialog? = null
     private var packageSelectionHandler: ((Uri?) -> Unit)? = null
     private var refreshCatalog: (() -> Unit)? = null
     private val packagePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -51,6 +53,8 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         reviewDialog = null
         importDialog?.dismiss()
         importDialog = null
+        actionDialog?.dismiss()
+        actionDialog = null
         packageSelectionHandler = null
         refreshCatalog = null
         super.onDestroyView()
@@ -71,7 +75,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         var importing = false
         var importStatusMessage: String? = null
         var healthMessage: String? = null
-        var reviewing = false
+        var mutating = false
         lateinit var refresh: () -> Unit
         lateinit var review: (ToolRepository.Tool) -> Unit
 
@@ -141,15 +145,15 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         }
 
         fun repair(tool: ToolRepository.Tool) {
-            if (reviewing || !graph.thirdPartyToolPolicy.isEnabled()) return
-            reviewing = true
+            if (mutating || !graph.thirdPartyToolPolicy.isEnabled()) return
+            mutating = true
             scope.launch {
                 val source = try {
                     withContext(Dispatchers.IO) { repository.readManualRepairSource(tool.id) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    reviewing = false
+                    mutating = false
                     showMessage(R.string.tools_repair_failed)
                     return@launch
                 }
@@ -181,7 +185,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                             } catch (_: Exception) {
                                 showMessage(R.string.tools_repair_failed)
                             } finally {
-                                reviewing = false
+                                mutating = false
                             }
                         }
                     }
@@ -189,17 +193,84 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                 reviewDialog = dialog
                 dialog.setOnDismissListener {
                     reviewDialog = null
-                    if (!saving) reviewing = false
+                    if (!saving) mutating = false
                 }
                 dialog.show()
             }
+        }
+
+        fun relearn(tool: ToolRepository.Tool) {
+            if (mutating || !graph.thirdPartyToolPolicy.isEnabled() || tool.builtin || tool.status != ToolRepository.STATUS_STALE) return
+            mutating = true
+            refresh()
+            scope.launch {
+                try {
+                    val reason = if (tool.recoveryReason == "sample_mismatch") {
+                        RelearnToolAgent.FailureReason.SAMPLE_MISMATCH
+                    } else {
+                        RelearnToolAgent.FailureReason.REPEATED_CONVERSION_FAILURE
+                    }
+                    withContext(Dispatchers.IO) { graph.relearnToolAgent.relearn(tool.id, reason) }
+                    showMessage(R.string.tools_relearn_success)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (error: Exception) {
+                    Log.w("ToolsFragment", "Tool relearning failed: ${error.javaClass.simpleName}")
+                    showMessage(R.string.tools_relearn_failed)
+                } finally {
+                    mutating = false
+                    if (this@ToolsFragment.view === view) refresh()
+                }
+            }
+        }
+
+        fun delete(tool: ToolRepository.Tool, versionCount: Int) {
+            if (mutating || versionCount <= 0 || !graph.thirdPartyToolPolicy.isEnabled()) return
+            mutating = true
+            var confirmed = false
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.tools_delete_title)
+                .setMessage(getString(R.string.tools_delete_message, versionCount))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.tools_delete_confirm) { _, _ ->
+                    confirmed = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                check(graph.thirdPartyToolPolicy.isEnabled())
+                                ToolRecovery(repository).deleteLineage(tool.id, versionCount)
+                            }
+                            showMessage(R.string.tools_delete_success)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (error: Exception) {
+                            Log.w("ToolsFragment", "Tool deletion failed: ${error.javaClass.simpleName}")
+                            showMessage(R.string.tools_delete_failed)
+                        } finally {
+                            mutating = false
+                            if (this@ToolsFragment.view === view) refresh()
+                        }
+                    }
+                }
+                .create()
+            actionDialog = dialog
+            dialog.setOnDismissListener {
+                actionDialog = null
+                if (!confirmed) {
+                    mutating = false
+                    if (this@ToolsFragment.view === view) refresh()
+                }
+            }
+            dialog.show()
         }
 
         refresh = {
             scope.launch {
                 val rows = try {
                     withContext(Dispatchers.IO) {
-                        repository.listByLru().map { tool -> tool to repository.canReviewReplacement(tool) }
+                        repository.listByLru().map { tool ->
+                            Triple(tool, repository.canReviewReplacement(tool), repository.thirdPartyLineageCount(tool.id))
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -227,7 +298,11 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                         message.text = importStatus
                         message.isVisible = true
                     }
-                    if (rows.any { (tool, _) -> tool.builtin && File(tool.scriptPath).name == "docx_to_markdown.py" }) {
+                    if (mutating) {
+                        message.setText(R.string.tools_action_in_progress)
+                        message.isVisible = true
+                    }
+                    if (rows.any { (tool, _, _) -> tool.builtin && File(tool.scriptPath).name == "docx_to_markdown.py" }) {
                         catalog.addView(MaterialButton(requireContext()).apply {
                             setText(R.string.tools_health_action)
                             isEnabled = !checking
@@ -261,21 +336,27 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                             })
                         }
                     }
-                    rows.forEach { (tool, canReview) ->
-                        val canRepair = thirdPartyEnabled && !tool.builtin && tool.status == ToolRepository.STATUS_STALE
+                    rows.forEach { (tool, canReview, lineageCount) ->
+                        val canRecover = thirdPartyEnabled && !mutating && !tool.builtin && tool.status == ToolRepository.STATUS_STALE
                         catalog.addTool(tool, repository, canReview, { review(tool) },
-                            if (canRepair) ({ repair(tool) }) else null) { id, enabled ->
+                            if (canRecover) ({ relearn(tool) }) else null,
+                            if (canRecover) ({ repair(tool) }) else null,
+                            if (canRecover && lineageCount > 0) ({ delete(tool, lineageCount) }) else null) { id, enabled ->
+                            if (mutating) return@addTool
+                            mutating = true
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) {
                                         repository.setStatus(id, if (enabled) ToolRepository.STATUS_NORMAL else ToolRepository.STATUS_STALE)
                                     }
                                     showMessage(if (enabled) R.string.tools_status_enabled else R.string.tools_status_disabled)
-                                    refresh()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
                                     showMessage(R.string.tools_status_failed)
+                                } finally {
+                                    mutating = false
+                                    if (this@ToolsFragment.view === view) refresh()
                                 }
                             }
                         }
@@ -296,15 +377,15 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         }
 
         review = { tool ->
-            if (!reviewing) {
-                reviewing = true
+            if (!mutating) {
+                mutating = true
                 scope.launch {
                     val result = try {
                         withContext(Dispatchers.IO) { repository.reviewReplacement(tool.id) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        reviewing = false
+                        mutating = false
                         showMessage(R.string.tools_review_unavailable)
                         return@launch
                     }
@@ -323,13 +404,13 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                             } catch (_: Exception) {
                                 showMessage(R.string.tools_review_failed)
                             } finally {
-                                reviewing = false
+                                mutating = false
                             }
                         }
                     }.also { dialog ->
                         dialog.setOnDismissListener {
                             reviewDialog = null
-                            if (!confirming) reviewing = false
+                            if (!confirming) mutating = false
                         }
                     }
                 }
@@ -367,7 +448,9 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         repository: ToolRepository,
         canReview: Boolean,
         review: () -> Unit,
+        relearn: (() -> Unit)?,
         repair: (() -> Unit)?,
+        delete: (() -> Unit)?,
         status: (Long, Boolean) -> Unit,
     ) {
         val row = LinearLayout(context).apply {
@@ -405,9 +488,21 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
             repository.canEnable(tool.id)) {
             row.addView(MaterialButton(context).apply { setText(R.string.tools_status_enable_action); setOnClickListener { status(tool.id, true) } })
         }
+        relearn?.let { action ->
+            row.addView(MaterialButton(context).apply {
+                setText(R.string.tools_relearn_action)
+                setOnClickListener { action() }
+            })
+        }
         repair?.let { action ->
             row.addView(MaterialButton(context).apply {
                 setText(R.string.tools_repair_action)
+                setOnClickListener { action() }
+            })
+        }
+        delete?.let { action ->
+            row.addView(MaterialButton(context).apply {
+                setText(R.string.tools_delete_action)
                 setOnClickListener { action() }
             })
         }

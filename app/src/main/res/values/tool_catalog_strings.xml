@@ -24,4 +24,14 @@
     <string name="tools_status_enabled">工具已启用。</string>
     <string name="tools_status_disabled">工具已停用。</string>
     <string name="tools_status_failed">无法更改工具状态。</string>
+    <string name="tools_relearn_action">重新学习</string>
+    <string name="tools_relearn_success">已生成待审核的新版本。</string>
+    <string name="tools_relearn_failed">重新学习失败；旧工具仍保持失效。</string>
+    <string name="tools_delete_action">删除工具</string>
+    <string name="tools_delete_title">永久删除工具版本链？</string>
+    <string name="tools_delete_message">将永久删除此工具的 %1$d 个关联版本及源码。此操作无法恢复。</string>
+    <string name="tools_delete_confirm">永久删除</string>
+    <string name="tools_delete_success">工具版本链已删除。</string>
+    <string name="tools_delete_failed">删除失败。请检查工具目录后重试。</string>
+    <string name="tools_action_in_progress">正在处理工具操作…</string>
 </resources>

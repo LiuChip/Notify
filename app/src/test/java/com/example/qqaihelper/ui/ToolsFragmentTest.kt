@@ -9,6 +9,8 @@ import androidx.test.core.app.ActivityScenario
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.tools.ToolRepository
+import com.example.qqaihelper.tools.ToolRecovery
+import com.example.qqaihelper.ai.LlmClient
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -191,6 +193,128 @@ class ToolsFragmentTest {
         scenario.awaitToolsText("Could not approve this replacement. Review it again.")
         assertEquals(ToolRepository.STATUS_PENDING, repository.get(candidate.id)?.status)
         assertEquals(null, repository.approvalFor(candidate.id))
+    }
+
+    @Test
+    fun staleThirdPartyToolShowsRelearnRepairAndDeleteActions() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            lateinit var repository: ToolRepository
+            scenario.onActivity { activity ->
+                val graph = HomeActivity.graphFor(activity)
+                graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
+                repository = graph.toolRepository
+            }
+            val stale = repository.create("Stale parser", listOf("txt"), "Read text", "# old", false)
+            repository.setStatus(stale.id, ToolRepository.STATUS_NORMAL)
+            repository.setStatus(stale.id, ToolRepository.STATUS_STALE)
+            scenario.openToolsTab()
+            scenario.awaitToolsText("Relearn tool")
+            scenario.onActivity { activity ->
+                val text = visibleText(activity.toolsView())
+                assertTrue("Repair manually" in text)
+                assertTrue("Delete tool" in text)
+            }
+        }
+    }
+
+    @Test
+    fun builtInStaleToolHasNoRecoveryActionsAndOpeningCatalogDoesNotCallModel() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            lateinit var repository: ToolRepository
+            var modelCalls = 0
+            scenario.onActivity { activity ->
+                val graph = HomeActivity.graphFor(activity)
+                graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
+                graph.relearnLlmClientForTests = object : LlmClient {
+                    override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                        modelCalls++
+                        error("Opening the catalog must not call the model")
+                    }
+                }
+                repository = graph.toolRepository
+            }
+            val builtin = repository.create("Debug built-in", listOf("txt"), "Fixture", "# fixture", true)
+            repository.setStatus(builtin.id, ToolRepository.STATUS_STALE)
+            scenario.openToolsTab()
+            scenario.awaitToolsText(builtin.name)
+            scenario.onActivity { activity ->
+                val text = visibleText(activity.toolsView())
+                assertFalse("Relearn tool" in text)
+                assertFalse("Repair manually" in text)
+                assertFalse("Delete tool" in text)
+            }
+            assertEquals(0, modelCalls)
+        }
+    }
+
+    @Test
+    fun deleteConfirmationShowsLineageCountAndCancelPreservesTools() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            lateinit var repository: ToolRepository
+            scenario.onActivity { activity ->
+                val graph = HomeActivity.graphFor(activity)
+                graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
+                repository = graph.toolRepository
+            }
+            val original = repository.create("Delete chain", listOf("txt"), "Read text", "# original", false)
+            repository.setStatus(original.id, ToolRepository.STATUS_NORMAL)
+            repository.setStatus(original.id, ToolRepository.STATUS_STALE)
+            val candidate = repository.createReplacement(original.id, original.extensions, original.description, "# replacement")
+            scenario.openToolsTab()
+
+            var dialog = scenario.openCatalogDialog("Delete tool")
+            val prompt = visibleText(dialog.window!!.decorView)
+            assertTrue(prompt.any { it.contains("2 linked versions") })
+            assertTrue(prompt.any { it.contains("cannot be undone") })
+            scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick() }
+            assertTrue(repository.get(original.id) != null)
+            assertTrue(repository.get(candidate.id) != null)
+
+            dialog = scenario.openCatalogDialog("Delete tool")
+            scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+            scenario.awaitToolsText(original.name, present = false)
+            assertEquals(null, repository.get(original.id))
+            assertEquals(null, repository.get(candidate.id))
+        }
+    }
+
+    @Test
+    fun relearnCreatesOnlyPendingLinkedReplacement() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            lateinit var repository: ToolRepository
+            var modelCalls = 0
+            scenario.onActivity { activity ->
+                val graph = HomeActivity.graphFor(activity)
+                graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
+                graph.relearnLlmClientForTests = object : LlmClient {
+                    override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                        modelCalls++
+                        return """{"name":"Relearned parser","extensions":["txt"],"description":"Read text safely","source":"# never run"}"""
+                    }
+                }
+                repository = graph.toolRepository
+            }
+            val stale = repository.create("Stale parser", listOf("txt"), "Read text", "# old source", false)
+            repository.setStatus(stale.id, ToolRepository.STATUS_NORMAL)
+            repository.recordThirdPartyFailure(stale.id, "sample_mismatch")
+            scenario.openToolsTab()
+            scenario.onActivity { activity ->
+                val matches = ArrayList<View>()
+                activity.toolsView().findViewsWithText(matches, "Relearn tool", View.FIND_VIEWS_WITH_TEXT)
+                matches.single().performClick()
+            }
+            scenario.awaitToolsText("Review replacement")
+            val pending = repository.listByName(stale.name).single { it.id != stale.id }
+            assertEquals(ToolRepository.STATUS_PENDING, pending.status)
+            assertEquals(stale.id, pending.predecessorId)
+            val persistedStale = repository.get(stale.id)
+            assertEquals(ToolRepository.STATUS_STALE, persistedStale?.status)
+            assertEquals(1, persistedStale?.failureCount)
+            assertEquals(0, persistedStale?.useCount)
+            assertEquals(0, pending.useCount)
+            assertEquals("# old source", File(stale.scriptPath).readText())
+            assertEquals(1, modelCalls)
+        }
     }
 
     @Test

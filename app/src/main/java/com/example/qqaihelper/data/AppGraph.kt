@@ -29,6 +29,7 @@ import com.example.qqaihelper.reminder.ReminderRecoveryWorker
 import com.example.qqaihelper.reminder.ReminderScheduler
 import com.example.qqaihelper.tools.BuiltInDocxHealthSample
 import com.example.qqaihelper.tools.ToolRepository
+import com.example.qqaihelper.tools.RelearnToolAgent
 import com.example.qqaihelper.tools.ToolImporter
 import com.example.qqaihelper.tools.ThirdPartyToolPolicy
 import com.example.qqaihelper.tools.ToolHealthChecker
@@ -407,6 +408,15 @@ class AppGraph(
 
     private val privateTools = File(appContext.noBackupFilesDir, "tools")
     internal val toolRepository = ToolRepository(helper, privateTools)
+    internal var relearnLlmClientForTests: LlmClient? = null
+    internal val relearnToolAgent by lazy {
+        RelearnToolAgent(
+            toolRepository,
+            privateTools,
+            relearnLlmClientForTests ?: DeferredLlmClient { OpenAiCompatibleClient.from(appContext) },
+            thirdPartyToolPolicy::isEnabled,
+        )
+    }
     internal val thirdPartyToolPolicy by lazy { ThirdPartyToolPolicy(appContext) }
     internal val toolImporter by lazy {
         ToolImporter(
