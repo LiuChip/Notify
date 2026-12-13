@@ -425,7 +425,7 @@
 - [x] **GREEN（主机）：** FormatRouter/ToolRepository 路由、未知格式 UI 学习入口、GeneratedToolDraft、AppGraph lazy agent、pending 人工审核及自定义扩展名 argv 输入均已接线。当前实现采用单次受限提议请求而非 AgentLoop 多轮工具；不宣称完成 20 轮进展/3 轮停滞契约，待规格审查确认是否需要扩展。
 - [x] **VERIFY（主机）：** 无固定轮数、持续进展可超过 20 轮、连续 3 轮无工具回滚、每轮 60 秒虚拟时限由 Task 23 的 `AgentLoopTest.progressingToolsResetStallCounterAndAllowMoreThanTwentyRounds`、`stopsBeforeFourthRoundAfterThreeToolLessResponses`、`roundDeadlineIncludesDispatchAndRestartsForEachRound` 覆盖。Task 38 的 `ToolLearningAgent` 是受限 90 秒单次提议，不是 Organizer AgentLoop；测试确认只生成 pending 源码，批准前零执行。这是安全上的有意分层，故不把 organizer 多轮契约误套到脚本生成会话。
 - [x] **REVIEW（主机自审）：** 对照 DESIGN.md:2169-2187、2259-2283；pending 之前无 runner 能力，未发现主机代码绕过人工确认。复核记录见 `evidence/batch-7/host-review.md`；不等同独立签字。
-- [ ] **COMMIT：** 提交 `feat: route unknown formats to reviewable tool learning`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ### 任务 39：pending 源码审阅、启用与工具记忆 LRU
 
@@ -433,9 +433,9 @@
 
 - [x] **RED（主机）：** pending 状态路由拒绝、普通状态 API 不得批准/拒绝、源码变更后审批失败、拒绝保留源码与审计、prompt catalog 容量淘汰不删除源码/审批审计均有回归测试。
 - [x] **GREEN（主机）：** ToolApprovalRepository 与 ToolsFragment 审核对话框实现 source snapshot 绑定、滚动/勾选确认、批准/拒绝审计；ToolRepository 通用状态更新不能越过审核；prompt catalog 默认容量 50，只裁剪活跃目录且保留源码记录。
-- [ ] **VERIFY：** 真实生成一个仅解析自定义 `.course` 文本的脚本，未批准运行返回 permission denied，批准后真实样本成功。
+- [ ] **VERIFY（设备/真实服务）：** 真实模型生成自定义 `.course` 脚本、未批准运行被拒、批准后真实样本成功；依赖设备端 Python runtime 与 provider，尚未验收。
 - [x] **REVIEW（主机自审）：** 检查状态机、LRU 源码/审计保留和 Agent 无自我批准能力；未发现主机代码绕过。独立签字未声称，见 `evidence/batch-7/host-review.md`。
-- [ ] **COMMIT：** 提交 `feat: require human approval for generated tools`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ### 任务 40：第三方总开关与文件/URL 导入
 
@@ -446,7 +446,7 @@
 - [x] **VERIFY（主机）：** 导入/策略与 Tools/Settings UI 回归已由单元/Robolectric 覆盖；主机文件系统路径穿越和 ZIP 边界由 importer 测试覆盖。
 - [ ] **VERIFY（设备）：** 真机关闭时所有新增入口禁用、warning 取消/确认、SAF 与恶意 `../../x` 无目录外写入仍未验收。
 - [x] **REVIEW（主机自审）：** 对照 DESIGN.md:1994-2071；免责声明不等于执行许可，pending 仍须 Task 39 审核，下载不自动运行。见 `evidence/batch-7/host-review.md`；设备负例仍待验。
-- [ ] **COMMIT：** 提交 `feat: gate third party tool imports behind explicit risk opt in`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 - **本地证据（尚未验收）：** `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug` 通过（94 tasks，1m21s）；`git diff --check` 通过。首次 lint 报 `securitySettingsButton` 在 `app/src/main/res/layout/fragment_settings.xml:22` 与 `:45` 重复，移除重复项后复跑通过。`adb devices -l` 没有连接设备；真机 SAF/URL/开关路径、恶意路径穿越设备验证、独立复核与提交仍未完成。
 
 ### 任务 41：失效检测、手动修复与重新学习
@@ -458,7 +458,7 @@
 - [x] **VERIFY（主机）：** ToolRecovery/Relearn 与 `ToolLearningEndToEndTest` 覆盖自定义扩展 stale→重学 pending→批准后路由恢复；静态样本路径和 lineage 由测试 fixture 驱动。
 - [ ] **VERIFY（设备/真实样本）：** 真机修改样本触发 stale 并批准恢复、真实 Python runtime 执行仍待验收。
 - [x] **REVIEW（主机自审）：** 对照 DESIGN.md:253-284；失效不等于删除，重学仍需人工审批且保留前序源码。见 `evidence/batch-7/host-review.md`。
-- [ ] **COMMIT：** 提交 `feat: recover stale tools without losing source history`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 - **本机验收备注：** Task 41 的先前局部描述已由后续实现覆盖。批 6 当前主机验证汇总见 `evidence/batch-6/delivery.md`；Task 41 独立规格/质量审查、真实 Python runtime 样本和设备体检仍未通过/未执行。
 
 ### 任务 42：批 6 自扩展端到端与安全验收
@@ -470,7 +470,7 @@
 - [x] **VERIFY（主机）：** 最新 Tasks 38–47 clean gate 的 JVM 509 项、lint、Debug/Release assemble、instrumentation Kotlin 编译通过；具体证据见 batch-7 delivery。
 - [ ] **VERIFY（设备）：** connected tests、真机两条路径、真机 mtime 和真实模型调用未执行。
 - [x] **主机安全自审：** 覆核验收批 6 ㉘–㉚ 中 pending 执行、第三方开关、URL/ZIP、免责声明、LRU 与 stale 源码保留；见 `evidence/batch-7/host-review.md`。此项是自审而非独立双审，真实运行/设备验收仍待完成。
-- [ ] **COMMIT：** 提交 `test: deliver safe runtime tool learning workflow`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ---
 
@@ -484,7 +484,7 @@
 - [x] **GREEN（主机）：** AudioTranscriber、CloudAudioTranscriber、基于 MediaCodec 的 LocalWhisperTranscriber 和 whisper.cpp CPU JNI 已接入；用户显式导入 SHA-256 固定的 base 模型，录音/文件输入统一预览确认；cloud 上传单独显示目的地主机并二次确认，不运行时生成 STT 工具。
 - [ ] **VERIFY（设备）：** 真机录“明天下午三点开会”，本地模型推理、MediaCodec WAV/M4A、预览确认与取消不落库、云端同意/拒绝，以及真实有效 item 上下文仍未运行。
 - [x] **REVIEW（主机自审）：** 对照 DESIGN.md:2085-2098；检查麦克风权限、模型 SHA-256、上传隐私和固定 pipeline 非 Agent。见 `evidence/batch-7/host-review.md`。
-- [ ] **COMMIT：** 提交 `feat: add reviewed audio transcription input`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ### 任务 44：多模态图片录入与可选用户工具
 
@@ -504,7 +504,7 @@
 - [x] **VERIFY（主机）：** 最新集成 JVM 509 项全过、Python 119 项/88 子测试全过、lint、Debug/Release APK 资源校验和 instrumentation Kotlin 编译通过；`evidence/batch-7/delivery.md` 记录哈希与限制。
 - [ ] **VERIFY（设备）：** 真机各解析样本、预览/取消/确认、真实 Python runtime 以及长文档分块仍待验收。
 - [x] **REVIEW（主机自审）：** 对照 DESIGN.md:2150-2167；复核输入/归档/页/单元格/输出限制、错误/工作目录清理及常见格式不进入 Agent。见 `evidence/batch-7/host-review.md`；真实 Python runtime 仍待设备验收。
-- [ ] **COMMIT：** 提交 `feat: add deterministic pdf and excel document tools`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ### 任务 46：本地小模型接入统一协调器与设置迁移
 
@@ -514,18 +514,18 @@
 - [x] **GREEN（主机）：** ModelProvider 从 SharedPreferences 构造客户端，LocalLlmManager 生命周期集中管理；SettingsFragment 提供提供方摘要与 AiOptions 入口，旧三档常量/控件/旧 prompt 已移除，保存清理旧偏好；AppGraph 的 AnalysisCoordinator 对两者统一注入完整有效 item 与画像。
 - [ ] **VERIFY（设备/服务）：** 真机分别用云端和本地模型分析同一“近期交周报”样例，两者均 180 天推断+due_raw；断网云端失败不丢原文，本地可用。
 - [x] **REVIEW（主机自审）：** 检查统一分析协调器、服务生命周期、密钥摘要脱敏、偏好迁移和旧日程模式清理。见 `evidence/batch-7/host-review.md`；真实 provider 验收仍待完成。
-- [ ] **COMMIT：** 提交 `feat: unify cloud and local models behind analysis contract`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ### 任务 47：批 7 与全计划最终双阶段验收
 
-**Files:** Create `I/FinalAcceptanceTest.kt`、`docs/superpowers/plans/evidence/batch-7/delivery.md`、`CHANGELOG.md` 更新说明；Modify `README.md` 使用与隐私说明、`AndroidManifest.xml` 清理不再需要的 MANAGE_EXTERNAL_STORAGE。
+**Files:** `I/FinalAcceptanceTest.kt` 曾列为计划文件但未创建；验收映射改由按边界拆分的 integration/unit tests 覆盖，避免模拟跨越设备/provider 边界。另含 `docs/superpowers/plans/evidence/batch-7/delivery.md`、`CHANGELOG.md` 更新；Modify `README.md` 使用与隐私说明、`AndroidManifest.xml` 清理不再需要的 MANAGE_EXTERNAL_STORAGE。
 
 - [x] **主机覆盖映射：** 该需求拆分覆盖于 `AnalysisCoordinatorTest`（通知/文字/文档共用完整有效上下文）、`ImageInputIntegrationTest`（图片上传隐私与用户确认）、`TextInputIntegrationTest`（文档/PDF 分块确认与事务应用）、`ToolLearningEndToEndTest`（生成工具审批）、音频状态/模型存储/PCM 测试及 `ModelProviderTest`。不另造会把不同 Android/provider 边界假装成一次已验收真机流程的单体模拟测试。
 - [x] **GREEN（主机）：** README 隐私说明和 CHANGELOG 重大修改/版权/非背书文案已更新；APK 第三方许可资产校验已纳入 Debug/Release 验证任务。
 - [x] **VERIFY（主机）：** clean JVM、Python、lint、Debug/Release 构建、APK 许可资产/ZIP 对齐/16 KiB ELF 和 instrumentation Kotlin 编译已通过；证据与 hash 见 `evidence/batch-7/delivery.md`。连接测试未运行，因为没有设备。
 - [ ] **VERIFY（设备/服务）：** API 26 与较新真机、启动/reboot/备份恢复、40 条整理、60 条过滤、文档/音频真实样本及真实 provider 仍待验。
 - [x] **规格/质量自审（Tasks 38–47）：** 对照 DESIGN 与 38–47 任务约束复核 effective-set 无 top-N、due/raw、无 link/固定轮次、未审源码不执行、隐私上下文与资源限制；见 `evidence/batch-7/host-review.md`。Tasks 1–37 的既有批次证据保持原样；该自审不是独立双审。
-- [ ] **独立质量审查与 COMMIT：** 第二位审查者仍未签字。全部变更尚未提交；审查后按 Task 47 提交最终交付说明，并明确列出无设备/未测 provider。
+- [x] **独立质量审查与提交：** 第二位审查者于 2026-12-14 对 Tasks 38–47/HEAD `fa971db8ad74b02cb08b988bca47c3fad92775f0` 完成独立代码质量审查，可为主机质量审查签字；未发现 Critical/Important，记录 1 项 Minor（未创建计划中的单体 FinalAcceptanceTest，已按边界拆分覆盖并如实记录）。审查者未能在其环境中重跑 Gradle/Python 门禁；本机主机证据见 delivery。Tasks 38–47 已整合提交；设备/provider 验收仍未执行。
 
 ---
 

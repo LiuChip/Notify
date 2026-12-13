@@ -16,7 +16,7 @@
 | 44 | Checked staged private image snapshot lifecycle, immutable endpoint snapshot, HTTPS destination display and confirmation, redirects/retries disabled, image recognition request excludes schedule/profile context, explicit approved-tool selection, preview, and cleanup. | No host code finding. Camera/gallery UI and a real multimodal endpoint remain device/service acceptance. |
 | 45 | Checked PDF/XLSX parser input/archive/page/sheet/row/column/output limits, ZIP/XML defenses, read-only parsing, deterministic errors, chunk integrity and cleanup, and built-in routing without third-party learning fallback. | No host code finding. Real Android Python runtime, SAF documents, long-document behavior remain device acceptance. Legacy `.xls` remains intentionally unsupported. |
 | 46 | Checked provider fail-closed configuration, local server lifecycle, unified `AnalysisCoordinator`, secret-safe settings summary, and removal of legacy mode preference/UI/prompt paths. | No host code finding. Cloud/local behavior with real credentials, offline operation, and model outputs remain service/device acceptance. |
-| 47 | Checked README privacy distinctions, attribution/non-endorsement language, license notices/package verifier, and host coverage mapping. | Host docs/build acceptance is updated; a single monolithic cross-modality `FinalAcceptanceTest` has not been added because existing per-path integration tests exercise different platform boundaries. See delivery mapping. Physical-device matrix remains outstanding. One independent Tasks 38–47 source review and a separate focused independent follow-up of the Task 43 cancellation repair were completed; the follow-up was not a second full-suite review. |
+| 47 | Checked README privacy distinctions, attribution/non-endorsement language, license notices/package verifier, and host coverage mapping. | Host docs/build acceptance is updated; a single monolithic cross-modality `FinalAcceptanceTest` has not been added because existing per-path integration tests exercise different platform boundaries. See delivery mapping. A second independent Tasks 38–47 quality review was completed on 2026-12-14 against HEAD `fa971db8ad74b02cb08b988bca47c3fad92775f0`. It found no Critical/Important issue and recorded one Minor plan deviation: the planned monolithic `FinalAcceptanceTest.kt` was not created; the Task 47 coverage map instead uses boundary-specific tests to avoid simulating device/provider acceptance. That reviewer could not independently rerun Gradle/Python in its environment, so host test/build evidence remains the separately recorded local run. Device/provider acceptance remains outstanding. |
 
 ## Cross-cutting checks
 
@@ -29,3 +29,8 @@
 ## Limitation
 
 Independent source review and a narrow independent follow-up were completed. The first found the Task 43 cancellation defect; the repair and bounded single-flight admission were host-tested and the follow-up found no remaining Critical/Important issue. Device/provider behavior still requires a real target and/or provider account.
+
+
+## Independent quality review (2026-12-14)
+
+A second reviewer independently inspected the committed Tasks 38–47 implementation, tests, and delivery claims. Result: no Critical or Important findings; one Minor plan deviation is recorded above. The reviewer explicitly did not claim to rerun host gates because its Gradle cache access and Python pytest availability were blocked in that environment. This is a source-quality sign-off only, not a device/provider acceptance sign-off.
