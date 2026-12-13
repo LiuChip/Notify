@@ -20,7 +20,8 @@
 新增 `app/src/main/java/com/example/qqaihelper/tools/FormatRouter.kt`：
 
 - 输入文件扩展名，输出可执行工具或“无可用工具”。
-- 只选择 `ToolRepository` 中 `status=normal` 的第三方工具。
+- 只选择 `ToolRepository` 中 `status=normal` 的工具；release 构建只允许第三方工具。
+- debug 构建可以额外选择 `normal` 的内置测试工具（当前只有 DOCX），用于真机验收体检→失效→恢复链路；它仍不参与删除/重新学习/第三方执行记账。
 - `pending`、`stale`、未知扩展名一律不返回可执行工具。
 - 同一扩展名若存在多个 normal 版本，视为不变式冲突并显式失败，不随机选择。
 - 不查询模型、不执行脚本、不做静默回退。
