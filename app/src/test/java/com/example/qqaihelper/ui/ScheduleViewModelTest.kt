@@ -120,6 +120,17 @@ class ScheduleViewModelTest {
     }
 
     @Test
+    fun emptyEventContainersAreNotRendered() {
+        graph.events.create(event("Empty"), NOW)
+
+        viewModel.loadSchedule()
+        val state = awaitState()
+
+        assertEquals(emptyList<EventGroup>(), state.events)
+        assertTrue(state.isEmpty)
+    }
+
+    @Test
     fun uncategorizedItemsHaveOneNullEventGroup() {
         val eventId = graph.events.create(event("Project"), NOW)
         graph.items.create(item("Attached", eventId), NOW)
