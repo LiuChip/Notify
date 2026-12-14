@@ -282,7 +282,7 @@ class AppPickerDialogTest {
 
     @Test
     fun excludesSelfPackage() {
-        installApp("com.example.qqaihelper", "messageAIHelper")
+        installApp(context.packageName, "messageAIHelper")
         installApp("com.tencent.mm", "微信")
 
         val dialog = AppPickerDialog(context)
@@ -292,7 +292,7 @@ class AppPickerDialogTest {
         val adapter = recyclerView!!.adapter as AppPickerAdapter
 
         val items = adapter.currentItems()
-        assertFalse("必须排除本应用自身", items.any { it.packageName == "com.example.qqaihelper" })
+        assertFalse("必须排除本应用自身", items.any { it.packageName == context.packageName })
         assertTrue("应保留其他应用", items.any { it.packageName == "com.tencent.mm" })
 
         dialog.dismiss()
