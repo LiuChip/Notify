@@ -48,8 +48,12 @@ class AnalysisCoordinator(
 
     suspend fun analyze(request: AnalysisRequest): AnalysisResult =
         withContext(Dispatchers.IO) {
-            AnalysisResult(analyzeDecision(request, ::recordExposure), emptyList(), null)
+            AnalysisResult(analyzeDecision(request, onModelReply = ::recordExposure), emptyList(), null)
         }
+
+    // Unlike notification processing, chat must use the model selected for this turn.
+    internal suspend fun analyzeConversation(request: AnalysisRequest, client: LlmClient): Decision =
+        withContext(Dispatchers.IO) { analyzeDecision(request, client, ::recordExposure) }
 
     internal data class DocumentAttempt(
         val decisions: List<Pair<AnalysisRequest, Decision>>,
@@ -68,14 +72,15 @@ class AnalysisCoordinator(
 
     private suspend fun analyzeDecision(
         request: AnalysisRequest,
+        chatClient: LlmClient? = null,
         onModelReply: (List<Long>) -> Unit
     ): Decision {
         val now = clock.now()
         val effective = itemRepository.queryEffective(now)
         val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
         AppLogger.d("Analyze[${request.source}] 注入日程 ${effective.size} 条 + 画像 ${profile.size} 条")
-        val user = AnalysisPrompt.user(request, effective, profile)
-        val raw = llmClient.complete(AnalysisPrompt.SYSTEM, user, FIRST_CONTENT_TIMEOUT_MS)
+        val user = AnalysisPrompt.user(request, effective, profile, null, now, conversation = chatClient != null)
+        val raw = (chatClient ?: llmClient).complete(AnalysisPrompt.SYSTEM, user, FIRST_CONTENT_TIMEOUT_MS)
         onModelReply(profile.map { it.id })
         return DecisionParser.parse(raw)
     }
@@ -101,7 +106,7 @@ class AnalysisCoordinator(
         val containers = effective.mapNotNull { it.eventId }.distinct().sorted().mapNotNull(eventRepository::get)
         val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
         return NotificationContext(
-            AnalysisPrompt.user(request, effective, profile, containers), effective,
+            AnalysisPrompt.user(request, effective, profile, containers, now), effective,
             containers.map { it.id }.toSet(), profile.map { it.id }
         )
     }

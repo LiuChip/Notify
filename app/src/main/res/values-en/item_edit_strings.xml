@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="item_create_heading">New schedule item</string>
+    <string name="item_create_future_required">That time has passed. Choose a future date and time.</string>
     <string name="item_edit_heading">Edit item</string>
     <string name="item_edit_title">Title</string>
     <string name="item_edit_type">Type</string>

@@ -67,6 +67,9 @@ class ItemEditActivity : AppCompatActivity() {
             ?: intent.getBooleanExtra(EXTRA_CONFIRM_INFERRED, false)
         enableEdgeToEdge()
         setContentView(R.layout.activity_item_edit)
+        if (itemId == 0L && !intent.hasExtra(EXTRA_DRAFT_ID)) {
+            findViewById<TextView>(R.id.itemEditHeading).setText(R.string.item_create_heading)
+        }
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.itemEditScroll)) { view, windowInsets ->
             val padding = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
@@ -138,6 +141,7 @@ class ItemEditActivity : AppCompatActivity() {
             ItemEditViewModel.Error.INVALID_PROPOSAL -> R.string.draft_proposal_invalid
             ItemEditViewModel.Error.LOAD -> R.string.item_edit_load_failed
             ItemEditViewModel.Error.DUE -> R.string.item_edit_due_required
+            ItemEditViewModel.Error.PAST -> R.string.item_create_future_required
             ItemEditViewModel.Error.EVENT -> R.string.item_edit_event_invalid
             ItemEditViewModel.Error.CONFLICT -> R.string.item_edit_conflict
             ItemEditViewModel.Error.RECURRENCE -> R.string.item_edit_recurrence_invalid

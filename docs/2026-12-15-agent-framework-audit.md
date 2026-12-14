@@ -40,3 +40,14 @@
 6. 用假 provider 覆盖多工具、连续调用、失败后恢复、取消、截断参数、重复 ID、未授权工具、重启恢复，以及工具关闭后 fail-closed 等回归场景；再对用户配置的实际模型验收其协议兼容性。
 
 本次核查未擅自把上述大范围 runtime 改造塞进一个系统提示词修复中；它是独立于当前已完成 prompt bug 修复的后续架构任务。
+
+
+## 2026-12-15 follow-up: bounded schedule action in chat
+
+The reported schedule-write failure was addressed with a deliberately narrow, local action. When chat input has a positive schedule signal (and is not an example, question, cancellation, or modification), `ConversationScheduleAssistant` invokes the currently selected LLM through `AnalysisCoordinator`, parses the existing strict `Decision` JSON contract, applies it through `DecisionApplier`, and returns a success result only when an item ID was committed. `ConversationViewModel` persists the action result in the assistant turn and process-event list; it does not make a second free-form model call for that turn, avoiding a contradictory/hallucinated completion after the write. Analysis failures and `ignore` decisions are surfaced as “not added,” not as success.
+
+The action is intentionally fail-closed for incomplete input: a time without a date and a meeting date without a start time request clarification; past timestamps are rejected; a yearless month/day that would be moved more than 180 days into a later year asks the user for the year rather than silently rolling forward. Normal chat continues through `completeConversation`. The Schedule page's top-right “New” action now opens a blank `SCHEDULE` item editor, persists it, and returns to a list-visible item; an empty event container is no longer the create target.
+
+Verification for this follow-up: 571 app JVM tests and 2 local-LLM JVM tests passed; `:app:lintDebug` and `:app:assembleRelease` passed. Two emulator UI acceptance tests passed using a local `MockWebServer` (one verifies the chat-to-database-to-schedule-list path; one creates a schedule from the top-right button and verifies it in the list). The signed release APK was installed over the existing app package on the connected phone; the phone was locked, so no physical-screen interaction, real-provider call, or live credential test was performed. No endpoint or user API key was added to the repository.
+
+This improves the user-facing schedule action but does **not** change the framework audit conclusion: the provider protocol still has no `tools` schema / `tool_calls` parser, generic bounded Agent Loop, structured tool-call/result transcript, or per-tool permission recheck. The direct action supports only a narrow new-item path; chat-driven updates, deletions, multi-item batches, and arbitrary tools still require the separate Agent Runtime work described above.

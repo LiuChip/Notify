@@ -24,6 +24,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.ModelEndpointActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.ai.ConversationScheduleAssistant
 import com.example.qqaihelper.data.ConversationStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
@@ -39,7 +40,17 @@ class ConversationFragment : Fragment() {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 require(modelClass.isAssignableFrom(ConversationViewModel::class.java))
-                return ConversationViewModel(requireActivity().application, ConversationStore(requireContext())) as T
+                val graph = HomeActivity.graphFor(requireContext())
+                return ConversationViewModel(
+                    requireActivity().application,
+                    ConversationStore(requireContext()),
+                    scheduleAssistant = ConversationScheduleAssistant(
+                        graph.analysisCoordinator,
+                        graph.decisionApplier,
+                        graph.items,
+                        graph.clock,
+                    ),
+                ) as T
             }
         })[ConversationViewModel::class.java]
     }

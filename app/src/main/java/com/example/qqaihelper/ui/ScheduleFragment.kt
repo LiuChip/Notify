@@ -57,7 +57,10 @@ class ScheduleFragment : Fragment() {
             startActivity(EventEditActivity.newIntent(requireContext(), eventId))
         }
         view.findViewById<MaterialButton>(R.id.scheduleCreateEvent).setOnClickListener {
-            startActivity(EventEditActivity.newIntent(requireContext()))
+            // "新建" on the schedule page creates a visible schedule item. An empty event
+            // container is intentionally not shown by the schedule list, which made the old
+            // event editor appear to do nothing after saving.
+            startActivity(ItemEditActivity.createIntent(requireContext(), 0L))
         }
         view.findViewById<MaterialButton>(R.id.scheduleDrafts).setOnClickListener {
             startActivity(Intent(requireContext(), DraftInboxActivity::class.java))

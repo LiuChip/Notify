@@ -36,10 +36,11 @@ object AnalysisPrompt {
 
     private const val INSTRUCTIONS = """你是日程整理助手。先通读【当前有效日程】，再分析【本次输入】的正文，不凭想象补全。
 按以下规则选择 action：
-· create：新安排。简短的“时间词 + 动作 + 对象”是待办任务，type 为 task。即使没有具体日期也要记录。
+· create：新安排。会议、预约、上课等固定时段安排，type 为 schedule；简短的“时间词 + 动作 + 对象”且没有固定时段的事项，type 为 task。即使没有具体日期也要记录。
 · update：已有安排的补充，target_event_id 填对应的整数事件 ID。
 · ignore：仅限与日程无关的闲聊、广告等。
 若时间与已有日程重叠，在 reason 中指出。
+正文包含明确日期或时间时，结合【当前时间与时区】换算为 UTC ISO-8601（格式 yyyy-MM-dd'T'HH:mm:ss.SSS'Z'）写入 due_text；due_raw 保留用户原文中的时间词。无法可靠换算时 due_text 必须为 null，不要猜测。
 """
 
     private const val OUTPUT = """
@@ -67,7 +68,9 @@ type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词�
         request: AnalysisRequest,
         effective: List<Item>,
         profile: List<ProfileFact>,
-        containers: List<Event>?
+        containers: List<Event>?,
+        currentMillis: Long? = null,
+        conversation: Boolean = false,
     ): String = buildString {
         append(EFFECTIVE_SECTION)
         append("共 ${effective.size} 条（全量，无筛选）\n")
@@ -91,11 +94,20 @@ type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词�
         append("共 ${profile.size} 条（最多 $PROFILE_LIMIT 条，最近接触优先）\n")
         append(profileJsonArray(profile))
         append('\n')
+        currentMillis?.let {
+            append("【当前时间与时区】\n")
+            val zone = java.time.ZoneId.systemDefault()
+            append("当前时间：").append(java.time.Instant.ofEpochMilli(it).atZone(zone)).append('\n')
+            append("时区：").append(zone.id).append('\n')
+        }
         append(INPUT_SECTION)
         append('\n')
         if (request.sourceApp != null) append("来源应用：").append(request.sourceApp).append('\n')
         if (request.sourceSender != null) append("来源发送者：").append(request.sourceSender).append('\n')
-        if (request.source == InputSource.TEXT) {
+        if (conversation) {
+            append("正文来自普通对话。只有用户在陈述一项自己的新安排或要求新增时才用 create。")
+            append("提问、举例、假设、否定、取消、修改和仅要求总结时一律 ignore。不要把已过的日期顺延到明年。\n")
+        } else if (request.source == InputSource.TEXT) {
             append("这是用户主动录入的日程或待办。请提取要做的事作为标题，保留时间原词。若为新待办，使用 create 和 task。仅输出决策 JSON。\n")
         }
         append("正文：\n")

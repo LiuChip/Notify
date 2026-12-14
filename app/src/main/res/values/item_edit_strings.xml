@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="item_create_heading">新建日程</string>
+    <string name="item_create_future_required">所选时间已过，请选择未来的日期和时间。</string>
     <string name="item_edit_heading">编辑条目</string>
     <string name="item_edit_title">标题</string>
     <string name="item_edit_type">类型</string>

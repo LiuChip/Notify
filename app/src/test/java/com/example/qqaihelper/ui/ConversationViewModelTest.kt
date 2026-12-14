@@ -53,7 +53,7 @@ class ConversationViewModelTest {
         assertTrue(viewModel.state.value.messages.isEmpty())
     }
 
-    @Test fun scheduleRequestUsesBuiltInOrganizationInstructionsWithoutClaimingCalendarWrites() {
+    @Test fun scheduleRequestIsAllowedToUseTheAppScheduleActionButCannotClaimWithoutSuccess() {
         assertTrue(viewModel.send("下周三下午两点和李医生复诊，提前半小时提醒我"))
         awaitCondition { !viewModel.state.value.sending && client.calls.size == 1 }
 
@@ -61,8 +61,9 @@ class ConversationViewModelTest {
         assertTrue(system.contains("擅长理解、归纳和整理日程与待办"))
         assertTrue(system.contains("不得只因你不能直接访问或写入应用日历"))
         assertTrue(system.contains("待确认"))
-        assertTrue(system.contains("当前 AI 对话不能直接保存或修改日程"))
-        assertTrue(system.contains("不得声称已创建、保存、修改或删除任何日程/待办"))
+        assertTrue(system.contains("可以调用应用提供的日程整理能力"))
+        assertFalse(system.contains("当前 AI 对话不能直接保存或修改日程"))
+        assertTrue(system.contains("只有收到日程写入成功结果后，才能告诉用户已经添加"))
     }
 
     @Test fun editingAndResendingUpdatesOneUserTurnInsteadOfAppendingADuplicate() {

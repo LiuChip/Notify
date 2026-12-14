@@ -56,7 +56,7 @@ class ItemEditViewModel(
         val createsEventByDefault: Boolean = false
     )
 
-    enum class Error { UNAVAILABLE, INVALID_PROPOSAL, LOAD, TITLE, DUE, EVENT, CONFLICT, RECURRENCE, SAVE }
+    enum class Error { UNAVAILABLE, INVALID_PROPOSAL, LOAD, TITLE, DUE, PAST, EVENT, CONFLICT, RECURRENCE, SAVE }
     enum class Shortcut { TODAY, TOMORROW, WEEK, MONTH, SIX_MONTHS }
 
     private val scheduler = ReminderScheduler(graph.appContextValue)
@@ -68,6 +68,12 @@ class ItemEditViewModel(
             val loaded = try {
                 withContext(Dispatchers.IO) {
                     sourceDraftId?.let { return@withContext loadProposal(it) }
+                    if (itemId == 0L) {
+                        return@withContext State(
+                            draft = Draft("", ItemType.SCHEDULE, null, false, null, ""),
+                            events = graph.events.listWithSummary(),
+                        )
+                    }
                     val item = graph.items.get(itemId)
                     if (item == null || item.deletedAt != null || item.mergedInto != null) {
                         State(error = Error.UNAVAILABLE)
@@ -122,7 +128,9 @@ class ItemEditViewModel(
             val result = try {
                 withContext(Dispatchers.IO) {
                     val now = graph.clock.now()
-                    sourceDraftId?.let { return@withContext saveProposal(it, current, draft, now) }
+                    if (sourceDraftId != null || itemId == 0L) {
+                        return@withContext saveNew(current, draft, now)
+                    }
                     // Read the latest row and write in the same transaction so hidden fields
                     // changed while the editor was open are not overwritten from a stale copy.
                     val affectedEventIds = graph.items.editAvailable(itemId, now) { item ->
@@ -210,25 +218,32 @@ class ItemEditViewModel(
         )
     }
 
-    private fun saveProposal(id: Long, current: State, draft: Draft, now: Long): State {
+    private fun saveNew(current: State, draft: Draft, now: Long): State {
+        // The schedule lists only effective items. Don't accept an already hidden new entry.
+        val due = requireNotNull(draft.due)
+        if (sourceDraftId == null && due < now) return current.copy(error = Error.PAST)
         val title = draft.title.trim()
         val timestamp = ScheduleTime.iso(now)
         var eventId = draft.eventId
-        val createdItemId = graph.drafts.applyPending(id) {
+        fun createItem(): Long {
             if (eventId == null && current.createsEventByDefault) {
                 eventId = graph.events.createManual(title, startAt = null, endAt = null, now = now)
             }
-            graph.items.create(
+            return graph.items.create(
                 Item(
                     id = 0, eventId = eventId, type = draft.type, title = title,
-                    due = ScheduleTime.iso(requireNotNull(draft.due)), dueInferred = draft.dueInferred,
+                    due = ScheduleTime.iso(due), dueInferred = draft.dueInferred,
                     dueRaw = current.dueRaw, nextOccurrence = null, rrule = null, done = false,
                     content = draft.content.ifBlank { null }, sourceItems = null, mergedInto = null,
                     deletedAt = null, sourceApp = null, sourceSender = null, importance = null,
                     aiCreated = false, createdAt = timestamp, updatedAt = null
                 ), now
             )
-        } ?: return current.copy(error = Error.UNAVAILABLE)
+        }
+        val createdItemId = if (sourceDraftId == null) createItem() else {
+            graph.drafts.applyPending(sourceDraftId) { createItem() }
+                ?: return current.copy(error = Error.UNAVAILABLE)
+        }
         val reminderFailed = try {
             scheduler.reconcile(createdItemId)
             eventId?.let(scheduler::reconcileEvent)

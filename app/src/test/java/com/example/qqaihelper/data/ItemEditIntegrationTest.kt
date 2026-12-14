@@ -73,6 +73,28 @@ class ItemEditIntegrationTest {
     }
 
     @Test
+    fun zeroItemIdOpensNewScheduleDraftAndSaveCreatesAnItem() {
+        val editor = ItemEditViewModel(graph, 0L, SavedStateHandle())
+        await { editor.state.value.draft != null || editor.state.value.error != null }
+
+        assertEquals(null, editor.state.value.error)
+        assertEquals(ItemType.SCHEDULE, editor.state.value.draft?.type)
+        assertEquals(null, editor.state.value.draft?.due)
+
+        editor.setTitle("创建按钮测试会议")
+        editor.setDue(now + 3 * day)
+        editor.save()
+        await { editor.state.value.saved || editor.state.value.error != null }
+
+        assertEquals(null, editor.state.value.error)
+        val saved = graph.items.search("创建按钮测试会议").single()
+        assertEquals(ItemType.SCHEDULE, saved.type)
+        assertEquals(ScheduleTime.iso(now + 3 * day), saved.due)
+        assertEquals(null, saved.eventId)
+        assertEquals(false, saved.aiCreated)
+    }
+
+    @Test
     fun cancelingOrInvalidatingDraftEditorKeepsProposalPendingAndWritesNothing() {
         val draftId = graph.drafts.insertDraft(
             "NOTIFICATION", "unclear reminder",
