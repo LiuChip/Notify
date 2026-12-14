@@ -1,0 +1,68 @@
+# Android 真机验收记录（2026-12-14）
+
+截至 `04c7d2f`，最新隔离 APK 在 Android 17（API 37、arm64-v8a）上通过全部 284 项自动化测试。正式发布和真实服务验收仍有缺口，见文末。
+
+## 结果核对
+
+| 范围 | 结果 | 计数口径 |
+| --- | --- | --- |
+| Android 非界面组 | 258 通过，123.427 秒 | 同一次后台运行，白名单开启后每 5 秒采样，未观察到主进程冻结 |
+| Android 界面组 | 26 通过 | 分别打开 AUTOTEST 后单项运行，每项都收到正常结束和成功状态 |
+| JVM | 515 通过，82 套，0 失败、错误或跳过 | `app/build/test-results/testDebugUnitTest/TEST*.xml` |
+| Python | 145 通过，另有 132 个通过的子测试 | 含应用 Python、打包工具和 OCR 清理检查 |
+| 默认构建 | lint、Debug、未签名 Release、AndroidTest APK 均成功 | 默认应用仍为 `com.example.qqaihelper`，桌面名 `messageAIHelper` |
+
+用 `-e log true` 枚举最终 APK 中的测试方法，按 `类名#方法名` 对照实际运行结果。两个分组没有交集，合计与清单完全一致。只计 `INSTRUMENTATION_STATUS_CODE: 0` 且运行以 `INSTRUMENTATION_CODE: -1` 正常结束的测试。枚举、旧 APK、失败后重试、被主动停止的轮次均不额外计数。早期界面连续启动曾在第 8 项等待，主动终止产生的 `Process crashed` 没有计作自发崩溃。未确定连续启动等待的具体原因。
+
+## 已验证的行为
+
+- 手工 QA 和自动化分包。更新手工包后首页连续 40 秒保持前台。另一次显式冷启动耗时 855 毫秒，10、20、30 秒采样均为同一进程、首页位于前台。历史原包有一条 2026-11-27 退出记录为异常崩溃，缺少堆栈，原因仍未确定。原包未更新、清理或卸载。
+- 日程与通知使用测试数据。`OrganizeProductionIntegrationTest` 验证了 40 条有效日程、预览、取消、提交和撤销，以及独立进程死亡后的草案回滚与已提交事务恢复。`NotificationBurstDeviceTest` 通过两个来源的 60 条输入验证了 6 批过滤和 SQLite 统计。模型回复由测试提供。`SqliteBackupTest` 覆盖本地备份往返、旧版本、异常和重复还原，提醒测试包含真实闹钟设置与撤销。
+- `ToolImportDeviceTest` 验证了开关关闭时文件和 URL 按钮禁用、风险提示取消与确认、关闭时拒绝三个导入入口、应用自有 `content://` ZIP 导入后处于待审状态，以及路径穿越样本被拒。`PackagedToolDeviceTest` 使用固定模型回复和真实 CPython 运行 `.course` 样本，检查审批、禁用、连续三次失败、手动修复、再审批及原脚本内容和修改时间。修改内置 DOCX 样本后体检报告失效，恢复并重新启用后通过。
+- `OfflineSpeechDeviceTest` 用上游 JFK WAV 和转码的 44.1 kHz 双声道 M4A 运行 MediaCodec 和 Whisper base。取消较长识别任务后，后续转写能识别参考词。未精确测量原生推理响应取消的耗时。音频授权弹窗验证了目标域名和确认回调。图片拒绝后的迟到确认没有读文件或发起请求。`ImageSnapshotDeviceTest` 用生成的 JPEG 和 FileProvider 验证快照、取消、损坏输入、8 MiB 上限及文件清理。
+- `PackagedPythonIntegrationTest` 9 项通过，覆盖 SQLite、SSL、zlib、事务、DOCX、PDF 和 XLSX。运行时从 APK 原生库目录启动。生成的 60 页 PDF 触发多个分块，每页 28 行全部按页核对，预览工作目录关闭后为空。界面组覆盖编辑、取消、确认和分块提交。依赖包中的 `et_xmlfile-2.0.0.dist-info/LICENCE.python` 曾导致实际 ZIP 安装回归失败，修复仅允许对应元数据位置，普通模块目录的同名文件仍会被拒。
+
+## 复现条件
+
+1. 按 [QA 载荷说明](../../../../../tools/task33-cpython-spike/README.md#isolated-device-qa-payload-2026-12-14) 构建。使用固定摘要的 CPython 3.14.4 Android ARM64 包，重建产物与实测载荷的标准库 ZIP 及原生文件逐字节一致，`verify_bootstrap.sh` 通过。使用 NDK 27.2.12479018 构建 QA 启动器。手机自带的 Python 模块未参与测试。
+2. 先核对 APK 包名和测试目标。手工交互使用 `.acceptance`（messageAIHelper QA），自动化只使用 `.automation`（messageAIHelper AUTOTEST）和 `.automation.test`。自动化会重建测试数据库，不能指向真实用户数据。该设备默认 ADB 身份为 UID 0，本轮通过 `/system/bin/su 2000` 降至普通 shell，使用 `pm install -r -t -S` 流式更新隔离包。没有调整全局调试模式或自动授予通知权限。
+3. 在自动化包的私有 `files/qa-fixtures` 准备 `jfk.wav`、`jfk.m4a` 和 `ggml-base.bin`。模型 SHA-256 为 `60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe`。在普通 shell 运行 `am instrument -w -r -e packagedPython true -e offlineSpeech true`，添加下述过滤参数，最后接 `com.example.qqaihelper.automation.test/androidx.test.runner.AndroidJUnitRunner`。
+4. 后台用 `-e notClass` 排除下列类或方法，逗号连接，每项加前缀 `com.example.qqaihelper.`。界面组逐项用 `-e class` 指定完整类名和方法，每次先启动 `com.example.qqaihelper.automation/com.example.qqaihelper.HomeActivity`。没有后台白名单时，可对非界面测试选用 `-e listener com.example.qqaihelper.ForegroundTestListener` 显示 Debug 进度页。本轮未使用该监听器。
+
+```text
+agent.OrganizeProductionIntegrationTest#activityRecreationKeepsPendingReviewUntilExplicitConfirmation
+ai.TextInputIntegrationTest
+input.UploadConsentDeviceTest#audioDialogShowsDestinationAndOnlyPositiveButtonStartsUpload
+tools.DocxPreviewDialogTest
+tools.PdfPreviewDialogTest
+tools.ToolImportDeviceTest#disabledImportButtonsRemainUnavailableAfterCatalogLoads
+tools.ToolImportDeviceTest#warningRequiresExplicitAcknowledgement
+ui.ProfileSettingsIntegrationTest
+ui.CaptureRulesSettingsIntegrationTest
+```
+
+主机使用 JDK 17 和本地依赖缓存运行以下命令。
+
+```sh
+bash gradlew --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease :app:assembleDebugAndroidTest
+pytest -q app/src/test/python tools/termux/test_packaging.py tools/test_check_no_bundled_ocr.py
+git diff --check
+```
+
+普通 APK 的 `zipalign -c -P 16 4` 和 OCR 扫描通过。两包各核对了 8 项许可证与依赖资源、4 个 ARM64 库的 ELF LOAD 对齐，均达到 16 KiB。两包默认均未带 Python 解释器或 bootstrap。以下摘要仅用于定位这次本机构建。
+
+| 产物 | SHA-256 |
+| --- | --- |
+| Debug | `5e130fd66107a89391050888ac6796c4954a1bd201ccafd35451b432c8316c3c` |
+| 未签名 Release | `4cdb83aa7a8bcb8ab7b440d9c8935c17d01e0263c836e9e0f1467329554110e0` |
+
+## 尚未完成的验收
+
+1. 原应用异常需原包复现时间和对应堆栈。API 26 还需要兼容的 ARM64 目标，当前实测设备为 API 37。
+2. 整机重启后检查提醒恢复，使用系统文件选择器导出和还原测试备份。
+3. 在允许通知监听和提醒展示的测试环境中验证真实系统投递。
+4. 使用实际配置的本地与云端模型，对照“近期交周报”的 180 天推断和 `due_raw`，验证断网时云端失败保留原文和本地可用性。
+5. 真实模型生成、重新学习和审核 `.course`，通过系统文件选择器与受控 HTTPS 站点导入。
+6. 中文录音、实际麦克风授权和云端语音转写。
+7. 实际相机、相册、旋转返回和多模态服务，检查用户授权与请求内容。
+8. [正式 Termux 构建](../../../../../tools/termux/BUILD.md) 的工具链兼容性和完整来源、许可清单仍需确认。仓库要求 NDK r28c，已有 Python 3.14 实验配方使用 r29/r30。正式载荷仍需独立构建与设备复验。

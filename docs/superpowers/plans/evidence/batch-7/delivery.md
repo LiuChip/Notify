@@ -1,5 +1,9 @@
 # Batch 7 host delivery checkpoint (Tasks 43–47)
 
+**Device update (2026-12-14).** The [Android 17 device report](../batch-7/device-acceptance.md) records 284 passing instrumented tests, including QA CPython and offline Whisper. It supersedes the earlier device availability statements below. Real provider and release acceptance remain open.
+
+## Historical host checkpoint
+
 **Status:** host-side implementation and verification complete for this checkpoint; not final acceptance. The latest clean integrated host gate is recorded below. Device/provider acceptance remains unrun and is not inferred from compilation, JVM tests, or APK inspection.
 
 ## Task 43 — audio and fixed Whisper transcription

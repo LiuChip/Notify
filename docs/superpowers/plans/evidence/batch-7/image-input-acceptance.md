@@ -1,6 +1,6 @@
 # Batch 7 image input acceptance
 
-Gallery and camera entry points are wired and locally tested. Live provider and physical-device acceptance are pending. Use synthetic images without personal details; never attach provider credentials or raw sensitive responses to evidence.
+The [Android 17 run](device-acceptance.md) covered generated JPEG capture and restoration, snapshot ownership, cancellation, size and format rejection, and late confirmation after refusal. Live provider and physical-device acceptance are pending. Use synthetic images without personal details; never attach provider credentials or raw sensitive responses to evidence.
 
 ## Bundled OCR removal — 44A
 
