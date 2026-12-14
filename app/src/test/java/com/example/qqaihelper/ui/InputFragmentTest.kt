@@ -77,9 +77,14 @@ class InputFragmentTest {
             activity.activityResultRegistry.dispatchResult(
                 request.requestCode, Activity.RESULT_OK, Intent().setData(Uri.parse("content://documents/duplicate")),
             )
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val message = activity.findViewById<TextView>(R.id.analysisResult).text.toString()
+            // MIME lookup runs on Dispatchers.IO before the fragment posts its result.
+            val result = activity.findViewById<TextView>(R.id.analysisResult)
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
+            while (result.text.isEmpty() && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                if (result.text.isEmpty()) Thread.sleep(10)
+            }
+            val message = result.text.toString()
             assertEquals(activity.getString(R.string.document_tool_ambiguous, "docx"), message)
             assertNotEquals(activity.getString(R.string.docx_open_failed), message)
         }
