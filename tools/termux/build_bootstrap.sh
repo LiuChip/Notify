@@ -15,7 +15,7 @@ out=$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$out")
 mkdir -p "$out"
 # Data-only allowlist: never archive arbitrary stage files or native binaries.
 python3 - "$stage" "$out/bootstrap-arm64-v8a.zip" <<'PY'
-import os, sys, zipfile
+import hashlib, os, re, sys, zipfile
 stage, dest = sys.argv[1:]
 allowed=[]
 base=os.path.join(stage, 'lib/python3')
@@ -33,6 +33,25 @@ for root, dirs, files in os.walk(base):
 if not allowed: raise SystemExit('missing standard-library data: lib/python3/')
 if 'lib/python3/python314.zip' not in allowed:
     raise SystemExit('missing runtime standard-library archive: lib/python3/python314.zip')
+# Validate only the paths selected above. Never open a path supplied by the manifest.
+remaining = set(allowed) | {'bin/python3'}
+with open(os.path.join(stage, 'MANIFEST.sha256'), encoding='utf-8') as manifest:
+    for number, line in enumerate(manifest, 1):
+        if line.startswith('#') or not line.strip():
+            continue
+        record = re.fullmatch(r'([0-9a-f]{64}) [ *](.+)', line.rstrip('\n'))
+        if not record or record[2] not in remaining:
+            raise SystemExit(f'Invalid or duplicate MANIFEST.sha256 record at line {number}')
+        relative = record[2]
+        remaining.remove(relative)
+        digest = hashlib.sha256()
+        with open(os.path.join(stage, relative), 'rb') as source:
+            for block in iter(lambda: source.read(1024 * 1024), b''):
+                digest.update(block)
+        if digest.hexdigest() != record[1]:
+            raise SystemExit(f'MANIFEST.sha256 mismatch for {relative}')
+if remaining:
+    raise SystemExit(f'MANIFEST.sha256 missing entry for {min(remaining)}')
 allowed.append('MANIFEST.sha256')
 missing=[p for p in allowed if not os.path.isfile(os.path.join(stage,p))]
 if missing: raise SystemExit('missing staged entry: '+', '.join(missing))

@@ -12,7 +12,37 @@ class PackagingFixtures(unittest.TestCase):
         (self.stage/'lib/python3').mkdir(parents=True)
         (self.stage/'bin/python3').write_bytes(b'fixture-not-cpython')
         (self.stage/'lib/python3/python314.zip').write_text('# fixture\n')
-        (self.stage/'MANIFEST.sha256').write_text('fixture provenance; not CPython\n')
+        records = ['# fixture provenance; not CPython']
+        for name in ('bin/python3', 'lib/python3/python314.zip'):
+            digest = hashlib.sha256((self.stage/name).read_bytes()).hexdigest()
+            records.append(f'{digest}  {name}')
+        (self.stage/'MANIFEST.sha256').write_text('\n'.join(records) + '\n')
+
+    def test_manifest_requires_exact_staged_inputs(self):
+        manifest = self.stage/'MANIFEST.sha256'
+        original = manifest.read_text()
+        first = original.splitlines()[1]
+        for contents in ('', '# metadata only\n', original + first + '\n',
+                         original + first.replace('bin/python3', 'bin/missing') + '\n',
+                         original.replace(first[:64], '0'*64), original.replace('  bin/', ' bin/')):
+            with self.subTest(contents=contents):
+                manifest.write_text(contents)
+                result = self.run_pack()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('MANIFEST.sha256', result.stderr)
+                self.assertFalse((self.base/'out/bootstrap-arm64-v8a.zip').exists())
+
+    def test_manifest_rejects_changed_or_unlisted_python_data(self):
+        for name in ('new.py', 'python314.zip'):
+            with self.subTest(name=name):
+                entry = self.stage/'lib/python3'/name
+                entry.write_bytes(b'changed')
+                result = self.run_pack()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('MANIFEST.sha256', result.stderr)
+                self.assertFalse((self.base/'out/bootstrap-arm64-v8a.zip').exists())
+                entry.unlink()
+
     def run_pack(self):
         return subprocess.run(['bash',str(SCRIPT),str(self.ndk),str(self.stage),str(self.base/'out')],capture_output=True,text=True)
     def test_plain_data_is_packaged_and_native_is_excluded(self):
