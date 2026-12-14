@@ -22,6 +22,17 @@ class ToolRepositoryTest {
     private lateinit var tools: ToolRepository
     private lateinit var scripts: File
 
+    private fun approve(tool: ToolRepository.Tool) {
+        ToolApprovalRepository(tools).run { approve(review(tool.id), "fixture", "2026-12-06T12:00:00Z") }
+    }
+
+    // Older databases can contain active tools without an approval record. Only those roots
+    // can be re-enabled directly, and only until a replacement has been approved.
+    private fun seedLegacyActive(tool: ToolRepository.Tool) {
+        helper.writableDatabase.execSQL("UPDATE tool SET status='normal' WHERE id=?", arrayOf(tool.id))
+        assertNull(tools.approvalFor(tool.id))
+    }
+
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
@@ -66,20 +77,23 @@ class ToolRepositoryTest {
     }
 
     @Test
-    fun statusTransitionsAllowPendingToNormalAndNormalToStaleButDoNotDeleteStaleSource() {
+    fun pendingRequiresReviewAndStaleSourceIsPreserved() {
         val pending = tools.create("parser", listOf("txt"), "Read text", "pass", false)
 
-        tools.setStatus(pending.id, "normal")
+        assertThrows(IllegalArgumentException::class.java) { tools.setStatus(pending.id, "normal") }
+        approve(pending)
         tools.setStatus(pending.id, "stale")
 
         assertEquals("stale", tools.get(pending.id)?.status)
+        assertFalse(tools.canEnable(pending.id))
+        assertThrows(IllegalStateException::class.java) { tools.setStatus(pending.id, "normal") }
         assertTrue(File(pending.scriptPath).isFile)
     }
 
     @Test
     fun replacementApprovalKeepsPredecessorAndRequiresExplicitApproval() {
         val predecessor = tools.create("parser", listOf("txt"), "Read text", "old source", false)
-        tools.setStatus(predecessor.id, "normal")
+        approve(predecessor)
         tools.setStatus(predecessor.id, "stale")
 
         val candidate = tools.createReplacement(predecessor.id, listOf("txt"), "Improved reader", "new source")
@@ -87,7 +101,7 @@ class ToolRepositoryTest {
         assertEquals("pending", candidate.status)
         assertEquals(predecessor.id, tools.get(candidate.id)?.predecessorId)
         assertTrue(File(predecessor.scriptPath).isFile)
-        assertThrows(IllegalStateException::class.java) { tools.setStatus(candidate.id, "normal") }
+        assertThrows(IllegalArgumentException::class.java) { tools.setStatus(candidate.id, "normal") }
 
         tools.approveReplacement(candidate.id, "user-7", "2026-12-07T12:00:00Z")
 
@@ -100,7 +114,7 @@ class ToolRepositoryTest {
     @Test
     fun replacementApprovalPersistsAcrossRepositoryInstances() {
         val predecessor = tools.create("persisted", listOf("csv"), "Old", "old", false)
-        tools.setStatus(predecessor.id, "normal")
+        approve(predecessor)
         tools.setStatus(predecessor.id, "stale")
         val candidate = tools.createReplacement(predecessor.id, listOf("csv"), "New", "new")
         tools.approveReplacement(candidate.id, "reviewer", "2026-12-07T12:00:00Z")
@@ -114,7 +128,7 @@ class ToolRepositoryTest {
     @Test
     fun replacementLineageSupportsMultipleStaleRelearnCycles() {
         val original = tools.create("parser", listOf("txt"), "Original", "v1", false)
-        tools.setStatus(original.id, "normal")
+        approve(original)
         tools.setStatus(original.id, "stale")
         val second = tools.createReplacement(original.id, listOf("txt"), "Second", "v2")
         tools.approveReplacement(second.id, "reviewer-1", "2026-12-07T12:00:00Z")
@@ -133,7 +147,7 @@ class ToolRepositoryTest {
     @Test
     fun approvedReplacementCannotBeReapprovedAfterBeingStaled() {
         val predecessor = tools.create("parser", listOf("txt"), "Original", "v1", false)
-        tools.setStatus(predecessor.id, "normal")
+        approve(predecessor)
         tools.setStatus(predecessor.id, "stale")
         val candidate = tools.createReplacement(predecessor.id, listOf("txt"), "Second", "v2")
         tools.approveReplacement(candidate.id, "reviewer", "2026-12-07T12:00:00Z")
@@ -149,7 +163,7 @@ class ToolRepositoryTest {
     @Test
     fun replacementCannotApproveAfterItsPredecessorIsNoLongerStale() {
         val predecessor = tools.create("parser", listOf("txt"), "Read text", "old source", false)
-        tools.setStatus(predecessor.id, "normal")
+        seedLegacyActive(predecessor)
         tools.setStatus(predecessor.id, "stale")
         val candidate = tools.createReplacement(predecessor.id, listOf("txt"), "Improved reader", "new source")
         tools.setStatus(predecessor.id, "normal")
@@ -164,7 +178,7 @@ class ToolRepositoryTest {
     @Test
     fun oldPendingSiblingCannotApproveAfterAnotherSiblingIsApprovedAndStaled() {
         val predecessor = tools.create("parser", listOf("txt"), "Original", "v1", false)
-        tools.setStatus(predecessor.id, "normal")
+        approve(predecessor)
         tools.setStatus(predecessor.id, "stale")
         val first = tools.createReplacement(predecessor.id, listOf("txt"), "First", "v2")
         val sibling = tools.createReplacement(predecessor.id, listOf("txt"), "Sibling", "v2b")
@@ -179,12 +193,12 @@ class ToolRepositoryTest {
     }
 
     @Test
-    fun rootCanBeRepairedAfterUnapprovedChildIsRejected() {
+    fun legacyRootCanBeReenabledAfterDirectChildActivationIsDenied() {
         val root = tools.create("parser", listOf("txt"), "Original", "v1", false)
-        tools.setStatus(root.id, "normal")
+        seedLegacyActive(root)
         tools.setStatus(root.id, "stale")
         val unapproved = tools.createReplacement(root.id, listOf("txt"), "Candidate", "v2")
-        assertThrows(IllegalStateException::class.java) { tools.setStatus(unapproved.id, "normal") }
+        assertThrows(IllegalArgumentException::class.java) { tools.setStatus(unapproved.id, "normal") }
 
         tools.setStatus(root.id, "normal")
 
@@ -195,7 +209,7 @@ class ToolRepositoryTest {
     @Test
     fun rootCanBeRepairedWhileUnapprovedChildIsOnlyPending() {
         val root = tools.create("parser", listOf("txt"), "Original", "v1", false)
-        tools.setStatus(root.id, "normal")
+        seedLegacyActive(root)
         tools.setStatus(root.id, "stale")
         val unapproved = tools.createReplacement(root.id, listOf("txt"), "Candidate", "v2")
 
@@ -209,7 +223,7 @@ class ToolRepositoryTest {
     @Test
     fun rootCannotBeReactivatedAfterApprovedDescendantReplacesIt() {
         val root = tools.create("parser", listOf("txt"), "Original", "v1", false)
-        tools.setStatus(root.id, "normal")
+        seedLegacyActive(root)
         tools.setStatus(root.id, "stale")
         val child = tools.createReplacement(root.id, listOf("txt"), "Second", "v2")
         tools.approveReplacement(child.id, "reviewer", "2026-12-07T12:00:00Z")
@@ -223,7 +237,7 @@ class ToolRepositoryTest {
     @Test
     fun canEnableUsesRepositoryLineageForStaleRootsAndApprovedReplacements() {
         val root = tools.create("parser", listOf("txt"), "Original", "v1", false)
-        tools.setStatus(root.id, "normal")
+        seedLegacyActive(root)
         tools.setStatus(root.id, "stale")
         val child = tools.createReplacement(root.id, listOf("txt"), "Second", "v2")
         tools.approveReplacement(child.id, "reviewer", "2026-12-07T12:00:00Z")
@@ -238,7 +252,7 @@ class ToolRepositoryTest {
     @Test
     fun canEnableAllowsRepairWhenOnlyUnapprovedDescendantsExist() {
         val root = tools.create("parser", listOf("txt"), "Original", "v1", false)
-        tools.setStatus(root.id, "normal")
+        seedLegacyActive(root)
         tools.setStatus(root.id, "stale")
         tools.createReplacement(root.id, listOf("txt"), "Candidate", "v2")
 
@@ -250,10 +264,10 @@ class ToolRepositoryTest {
     @Test
     fun canEnableRejectsAnActiveIndependentToolWithTheSameName() {
         val oldRoot = tools.create("parser", listOf("txt"), "Original", "v1", false)
-        tools.setStatus(oldRoot.id, "normal")
+        seedLegacyActive(oldRoot)
         tools.setStatus(oldRoot.id, "stale")
         val activeRoot = tools.create("parser", listOf("txt"), "Independent", "v2", false)
-        tools.setStatus(activeRoot.id, "normal")
+        approve(activeRoot)
 
         assertFalse(tools.canEnable(oldRoot.id))
         assertThrows(IllegalStateException::class.java) { tools.setStatus(oldRoot.id, "normal") }

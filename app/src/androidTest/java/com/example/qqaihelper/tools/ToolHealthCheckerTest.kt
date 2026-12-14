@@ -134,8 +134,8 @@ class ToolHealthCheckerTest {
                     val missing = repository.create("missing", listOf("txt"), "Missing", "pass", true)
                     val offline = repository.create("offline", listOf("txt"), "Unavailable", "pass", true)
                     val failing = repository.create("failing", listOf("txt"), "Repeated failure", "pass", true)
-                    val thirdParty = repository.create("third party", listOf("txt"), "Imported", "pass", false)
-                    repository.setStatus(thirdParty.id, "normal")
+                    val thirdParty = repository.create("third party", listOf("course"), "Imported", "pass", false)
+                    ToolApprovalRepository(repository).run { approve(review(thirdParty.id), "fixture") }
                     val fixture = root.resolve("sample.txt").apply { writeText("sample") }
                     val digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
                     val invoked = mutableSetOf<Long>()
