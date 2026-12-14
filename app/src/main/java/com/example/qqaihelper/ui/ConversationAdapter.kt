@@ -59,13 +59,22 @@ class ConversationAdapter(
         parent: ViewGroup,
         private val onUserLongPress: (ConversationMessage) -> Unit,
         private val onAttachmentClick: (ConversationMessage) -> Unit,
-    ) : RecyclerView.ViewHolder(LinearLayout(parent.context)) {
+    ) : RecyclerView.ViewHolder(
+        LinearLayout(parent.context).apply {
+            // LinearLayoutManager should create full-width params for vertical rows, but an
+            // explicit RecyclerView.LayoutParams keeps the row full-width during real binding.
+            layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+    ) {
         private val context = parent.context
         private val root = itemView as LinearLayout
         private val markwon = Markwon.builder(context)
             .usePlugin(TablePlugin.create(context))
             .build()
-        private val outer = LinearLayout(context)
+        private val outer = FrameLayout(context)
         private val bubble = MaterialCardView(context)
         private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         private val processCard = MaterialCardView(context)
@@ -80,7 +89,6 @@ class ConversationAdapter(
         init {
             root.orientation = LinearLayout.VERTICAL
             root.setPadding(dp(2), dp(5), dp(2), dp(5))
-            outer.orientation = LinearLayout.VERTICAL
             bubble.radius = dp(16).toFloat()
             bubble.cardElevation = 0f
             bubble.strokeWidth = 0
@@ -88,7 +96,11 @@ class ConversationAdapter(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ))
-            outer.addView(bubble)
+            outer.addView(bubble, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.LEFT,
+            ))
             processCard.radius = dp(16).toFloat()
             processCard.cardElevation = 0f
             processCard.strokeWidth = dp(1)
@@ -141,19 +153,21 @@ class ConversationAdapter(
             // putting the same TextViews/cards into a fresh column throws "child already has a parent".
             column.removeAllViews()
             val isUser = item.role == ConversationStore.ROLE_USER
-            val alignment = if (isUser) Gravity.END else Gravity.START
-            val screenWidthDp = (context.resources.displayMetrics.widthPixels /
-                context.resources.displayMetrics.density).toInt()
-            val userBubbleWidthDp = (screenWidthDp * USER_BUBBLE_WIDTH_FRACTION).toInt()
+            // Conversation roles map to physical screen edges: user on the right, assistant on the left.
+            // Gravity.END can resolve to the left edge under an RTL view direction.
+            val alignment = if (isUser) Gravity.RIGHT else Gravity.LEFT
+            val userBubbleWidthPx = ((context.resources.displayMetrics.widthPixels - dp(36)) *
+                USER_BUBBLE_WIDTH_FRACTION).toInt()
             bubble.apply {
                 radius = dp(if (isUser) 20 else 0).toFloat()
                 cardElevation = 0f
                 strokeWidth = 0
                 setCardBackgroundColor(if (isUser) 0xFFF0F0F0.toInt() else android.graphics.Color.TRANSPARENT)
-                layoutParams = LinearLayout.LayoutParams(
-                    if (isUser) userBubbleWidthDp else ViewGroup.LayoutParams.MATCH_PARENT,
+                layoutParams = FrameLayout.LayoutParams(
+                    if (isUser) userBubbleWidthPx else ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { gravity = alignment }
+                    Gravity.TOP or alignment,
+                )
             }
             if (isUser) {
                 // Let long-press reach the bubble's edit/retract action instead of text selection.
@@ -218,7 +232,6 @@ class ConversationAdapter(
                     if (!item.complete) column.addView(loading)
                 }
             }
-            outer.gravity = alignment
         }
 
         private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()

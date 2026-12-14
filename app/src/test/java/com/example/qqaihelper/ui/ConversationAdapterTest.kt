@@ -54,30 +54,53 @@ class ConversationAdapterTest {
 
     @Test fun userTurnHasARealRightAlignedWideBubbleAndAssistantUsesFullRowWidth() {
         var longPressed: ConversationMessage? = null
-        val adapter = ConversationAdapter(onUserLongPress = { longPressed = it })
-        val parent = FrameLayout(context)
-        val holder = adapter.onCreateViewHolder(parent, 0)
-        val user = message(1, ConversationStore.ROLE_USER, "A question for the model", emptyList())
+        val metrics = context.resources.displayMetrics
+        val oldWidth = metrics.widthPixels
+        val oldDensity = metrics.density
+        metrics.widthPixels = 1080
+        metrics.density = 3f
+        try {
+            val adapter = ConversationAdapter(onUserLongPress = { longPressed = it })
+            val parent = FrameLayout(context)
+            val holder = adapter.onCreateViewHolder(parent, 0)
+            val user = message(1, ConversationStore.ROLE_USER, "A question for the model", emptyList())
 
-        holder.bind(user, false) { }
+            holder.bind(user, false) { }
 
-        val root = holder.itemView as LinearLayout
-        val row = root.getChildAt(0) as LinearLayout
-        assertEquals("row must occupy the available width for END gravity to work", ViewGroup.LayoutParams.MATCH_PARENT, row.layoutParams.width)
-        val userBubble = row.getChildAt(0) as MaterialCardView
-        assertEquals(Gravity.END, (userBubble.layoutParams as LinearLayout.LayoutParams).gravity)
-        assertTrue(
-            "user message should have a broad right-side frame",
-            userBubble.layoutParams.width >= (context.resources.displayMetrics.widthPixels /
-                context.resources.displayMetrics.density * 0.80f).toInt(),
-        )
-        assertTrue("long press should open message edit/retract actions", userBubble.performLongClick())
-        assertEquals(user, longPressed)
+            val root = holder.itemView as LinearLayout
+            assertEquals(
+                "each conversation row must occupy the RecyclerView content width",
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                root.layoutParams.width,
+            )
+            val row = root.getChildAt(0) as FrameLayout
+            assertEquals("row must occupy the available width for edge gravity to work", ViewGroup.LayoutParams.MATCH_PARENT, row.layoutParams.width)
+            val userBubble = row.getChildAt(0) as MaterialCardView
+            assertEquals(Gravity.TOP or Gravity.RIGHT, (userBubble.layoutParams as FrameLayout.LayoutParams).gravity)
+            assertTrue(
+                "user message should have a broad bubble measured in pixels, not a narrow unscaled dp value",
+                userBubble.layoutParams.width >= (context.resources.displayMetrics.widthPixels * 0.75f).toInt(),
+            )
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(metrics.widthPixels, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.AT_MOST),
+            )
+            root.layout(0, 0, metrics.widthPixels, root.measuredHeight)
+            assertTrue(
+                "user bubble should align to the right edge of the measured row: left=${userBubble.left}, right=${userBubble.right}, row=${row.width}",
+                userBubble.right >= row.width - 1,
+            )
+            assertTrue("long press should open message edit/retract actions", userBubble.performLongClick())
+            assertEquals(user, longPressed)
 
-        holder.bind(message(2, ConversationStore.ROLE_ASSISTANT, "Answer", emptyList()), false) { }
-        val assistantRow = root.getChildAt(0) as LinearLayout
-        val assistantBubble = assistantRow.getChildAt(0) as MaterialCardView
-        assertEquals("assistant response should use the full conversation width", ViewGroup.LayoutParams.MATCH_PARENT, assistantBubble.layoutParams.width)
+            holder.bind(message(2, ConversationStore.ROLE_ASSISTANT, "Answer", emptyList()), false) { }
+            val assistantRow = root.getChildAt(0) as FrameLayout
+            val assistantBubble = assistantRow.getChildAt(0) as MaterialCardView
+            assertEquals("assistant response should use the full conversation width", ViewGroup.LayoutParams.MATCH_PARENT, assistantBubble.layoutParams.width)
+        } finally {
+            metrics.widthPixels = oldWidth
+            metrics.density = oldDensity
+        }
     }
 
     @Test fun assistantMarkdownIsRenderedAsStyledTextInsteadOfRawMarkup() {
