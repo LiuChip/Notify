@@ -91,3 +91,10 @@ git diff --check
 6. 中文录音、实际麦克风授权和云端语音转写。
 7. 实际相机、相册、旋转返回和多模态服务，检查用户授权与请求内容。
 8. [正式 Termux 构建](../../../../../tools/termux/BUILD.md) 的工具链兼容性和完整来源、许可清单仍需确认。仓库要求 NDK r28c，已有 Python 3.14 实验配方使用 r29/r30。正式载荷仍需独立构建与设备复验。
+
+### 2026-12-14 断线恢复与定向复测补充
+
+- USB 线重新连接后，序列号 `5fd74693` 恢复在线；`adb shell /system/bin/su 2000 id` 确认测试命令仍以普通 shell（UID 2000）执行，未使用 root。由于真机安装策略仍返回 `INSTALL_FAILED_USER_RESTRICTED: Invalid apk`，没有覆盖原应用，也没有改动系统安装设置。
+- 使用保持唤醒、关闭锁屏干扰的 API 35 ARM64 只读模拟器定向复测界面组。撤销测试稳定复现“数据库已软删除、闹钟已撤销，但列表保留空事件容器”的 UI 问题；已在 `ScheduleViewModel` 中过滤无有效条目的事件容器，并以 `ScheduleViewModelTest.emptyEventContainersAreNotRendered` 回归覆盖。该单测及完整 JVM（app 与 localllm）均通过。
+- 同轮其余受焦点影响的界面项在保持唤醒后通过；整理页测试仍受 Android 权限控制器抢焦点影响，出现模型请求已完成但确认窗口未获焦点的失败，尚不能作为稳定产品失败或通过。模拟器已关闭，未保存快照。
+- 本轮 Python 全量门禁为 147 项、140 个子测试通过。工作树未提交改动，当前仅保留两个本地提交：正式 bootstrap 清单逐文件校验和空事件容器修复。主机可用空间约 13 GiB；`.tooling` 约 17 GiB，暂不删除其中 SDK、缓存或测试素材。
