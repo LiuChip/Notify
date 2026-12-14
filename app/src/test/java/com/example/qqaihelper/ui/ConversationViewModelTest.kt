@@ -53,6 +53,18 @@ class ConversationViewModelTest {
         assertTrue(viewModel.state.value.messages.isEmpty())
     }
 
+    @Test fun scheduleRequestUsesBuiltInOrganizationInstructionsWithoutClaimingCalendarWrites() {
+        assertTrue(viewModel.send("下周三下午两点和李医生复诊，提前半小时提醒我"))
+        awaitCondition { !viewModel.state.value.sending && client.calls.size == 1 }
+
+        val system = client.systemPrompts.single()
+        assertTrue(system.contains("擅长理解、归纳和整理日程与待办"))
+        assertTrue(system.contains("不得只因你不能直接访问或写入应用日历"))
+        assertTrue(system.contains("待确认"))
+        assertTrue(system.contains("当前 AI 对话不能直接保存或修改日程"))
+        assertTrue(system.contains("不得声称已创建、保存、修改或删除任何日程/待办"))
+    }
+
     @Test fun editingAndResendingUpdatesOneUserTurnInsteadOfAppendingADuplicate() {
         assertTrue(viewModel.send("Original question", ConversationViewModel.ConversationAttachment("notes.txt", "source note")))
         awaitCondition { !viewModel.state.value.sending && client.calls.size == 1 }
@@ -118,6 +130,7 @@ class ConversationViewModelTest {
 
     private class RecordingClient : LlmClient {
         val calls = mutableListOf<List<LlmMessage>>()
+        val systemPrompts = mutableListOf<String>()
 
         override suspend fun complete(system: String, user: String, timeoutMs: Long): String = "answer"
 
@@ -128,6 +141,7 @@ class ConversationViewModelTest {
             onContent: (String) -> Unit,
             onThinking: () -> Unit,
         ): String {
+            systemPrompts += system
             calls += messages
             onThinking()
             onContent("Answer")
