@@ -22,6 +22,12 @@ set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
 
 add_subdirectory(third_party/whisper.cpp whisper-build)
 
+# Unoptimized inference kernels can time out even on short audio in Debug builds.
+# Keep the JNI bridge debuggable and leave Release optimization flags untouched.
+foreach(kernel IN ITEMS ggml-base ggml-cpu whisper)
+    target_compile_options(${kernel} PRIVATE $<$<CONFIG:Debug>:-O2>)
+endforeach()
+
 add_library(message_ai_whisper SHARED whisper_jni.cpp)
 find_library(android-log log)
 target_link_libraries(message_ai_whisper PRIVATE whisper ${android-log})
