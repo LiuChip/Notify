@@ -1,6 +1,7 @@
 package com.example.qqaihelper.ui
 
 import android.view.Gravity
+import android.widget.FrameLayout
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -11,6 +12,8 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.qqaihelper.data.ConversationMessage
 import com.example.qqaihelper.data.ConversationStore
 import com.google.android.material.card.MaterialCardView
+import io.noties.markwon.Markwon
+import io.noties.markwon.ext.tables.TablePlugin
 
 /** Timeline renderer: user turns are editable/retractable; model process details are collapsible. */
 class ConversationAdapter(
@@ -59,7 +62,12 @@ class ConversationAdapter(
     ) : RecyclerView.ViewHolder(LinearLayout(parent.context)) {
         private val context = parent.context
         private val root = itemView as LinearLayout
+        private val markwon = Markwon.builder(context)
+            .usePlugin(TablePlugin.create(context))
+            .build()
         private val outer = LinearLayout(context)
+        private val bubble = MaterialCardView(context)
+        private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         private val processCard = MaterialCardView(context)
         private val processHeader = TextView(context)
         private val processDetails = LinearLayout(context)
@@ -73,6 +81,14 @@ class ConversationAdapter(
             root.orientation = LinearLayout.VERTICAL
             root.setPadding(dp(2), dp(5), dp(2), dp(5))
             outer.orientation = LinearLayout.VERTICAL
+            bubble.radius = dp(16).toFloat()
+            bubble.cardElevation = 0f
+            bubble.strokeWidth = 0
+            bubble.addView(column, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            outer.addView(bubble)
             processCard.radius = dp(16).toFloat()
             processCard.cardElevation = 0f
             processCard.strokeWidth = dp(1)
@@ -81,7 +97,18 @@ class ConversationAdapter(
             processHeader.setTextColor(0xFF59616B.toInt())
             processDetails.orientation = LinearLayout.VERTICAL
             processDetails.setPadding(dp(14), 0, dp(14), dp(12))
-            processCard.addView(processHeader)
+            processCard.addView(processHeader, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            content.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            attachment.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
             content.textSize = 15f
             content.setTextColor(0xFF202124.toInt())
             content.setTextIsSelectable(true)
@@ -100,26 +127,37 @@ class ConversationAdapter(
             }
             loading.addView(loadingIndicator)
             loading.addView(loadingText)
-            root.addView(outer)
+            // A wrap-content row prevented Gravity.END from having any free space, so user turns
+            // looked left-aligned even though both the row and bubble requested END gravity.
+            root.addView(outer, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
         }
 
         fun bind(item: ConversationMessage, expanded: Boolean, onExpand: (Boolean) -> Unit) {
-            outer.removeAllViews()
+            // RecyclerView reuses this holder while streaming and after a process row is expanded.
+            // Keep one view hierarchy and detach its reusable children before rebuilding the row;
+            // putting the same TextViews/cards into a fresh column throws "child already has a parent".
+            column.removeAllViews()
             val isUser = item.role == ConversationStore.ROLE_USER
             val alignment = if (isUser) Gravity.END else Gravity.START
-            val maxWidth = (context.resources.displayMetrics.widthPixels * 0.84f).toInt()
-            val maxWidthDp = (maxWidth / context.resources.displayMetrics.density).toInt()
-            val bubble = MaterialCardView(context).apply {
-                radius = dp(if (isUser) 20 else 12).toFloat()
+            val screenWidthDp = (context.resources.displayMetrics.widthPixels /
+                context.resources.displayMetrics.density).toInt()
+            val userBubbleWidthDp = (screenWidthDp * USER_BUBBLE_WIDTH_FRACTION).toInt()
+            bubble.apply {
+                radius = dp(if (isUser) 20 else 0).toFloat()
                 cardElevation = 0f
-                setCardBackgroundColor(if (isUser) 0xFFE8EEF9.toInt() else 0xFFF4F5F6.toInt())
                 strokeWidth = 0
-                layoutParams = LinearLayout.LayoutParams(maxWidthDp, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    gravity = alignment
-                }
+                setCardBackgroundColor(if (isUser) 0xFFF0F0F0.toInt() else android.graphics.Color.TRANSPARENT)
+                layoutParams = LinearLayout.LayoutParams(
+                    if (isUser) userBubbleWidthDp else ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { gravity = alignment }
             }
-            val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             if (isUser) {
+                // Let long-press reach the bubble's edit/retract action instead of text selection.
+                content.setTextIsSelectable(false)
                 content.text = item.content
                 column.addView(content)
                 if (!item.attachmentName.isNullOrBlank()) {
@@ -133,11 +171,18 @@ class ConversationAdapter(
                     true
                 }
             } else {
+                content.setTextIsSelectable(true)
+                bubble.setOnLongClickListener(null)
                 if (item.events.isNotEmpty()) {
                     processHeader.text = (if (expanded) "⌄ " else "› ") + "模型过程 · ${item.events.size} 步"
                     processHeader.isClickable = true
                     processHeader.setOnClickListener { onExpand(!expanded) }
                     processDetails.removeAllViews()
+                    processCard.removeAllViews()
+                    processCard.addView(processHeader, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ))
                     if (expanded) {
                         item.events.forEachIndexed { index, event ->
                             processDetails.addView(TextView(context).apply {
@@ -149,9 +194,14 @@ class ConversationAdapter(
                         }
                     }
                     processDetails.visibility = if (expanded) View.VISIBLE else View.GONE
-                    if (processCard.childCount > 1) processCard.removeViewAt(1)
-                    if (processDetails.parent == null) processCard.addView(processDetails)
-                    column.addView(processCard)
+                    if (expanded) processCard.addView(processDetails, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ))
+                    column.addView(processCard, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ))
                 }
                 if (!item.complete) {
                     loadingText.text = when {
@@ -163,16 +213,18 @@ class ConversationAdapter(
                 if (!item.complete && item.content.isEmpty()) {
                     column.addView(loading)
                 } else {
-                    content.text = item.content
+                    markwon.setMarkdown(content, item.content)
                     if (item.content.isNotBlank()) column.addView(content)
                     if (!item.complete) column.addView(loading)
                 }
             }
-            bubble.addView(column)
             outer.gravity = alignment
-            outer.addView(bubble)
         }
 
         private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
+
+        companion object {
+            private const val USER_BUBBLE_WIDTH_FRACTION = 0.84f
+        }
     }
 }

@@ -13,6 +13,7 @@ import com.example.qqaihelper.tools.ToolRepository
 import com.example.qqaihelper.tools.ToolRecovery
 import com.example.qqaihelper.ai.LlmClient
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.switchmaterial.SwitchMaterial
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -72,21 +73,8 @@ class ToolsFragmentTest {
 
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             scenario.openToolsTab()
-            scenario.awaitToolsText("Delete tool")
-            scenario.onActivity { activity ->
-                val matches = ArrayList<View>()
-                activity.toolsView().findViewsWithText(matches, "Delete tool", View.FIND_VIEWS_WITH_TEXT)
-                matches.single().performClick()
-            }
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            var dialog: AlertDialog? = null
-            do {
-                shadowOf(Looper.getMainLooper()).idle()
-                dialog = ShadowDialog.getLatestDialog() as? AlertDialog
-                if (dialog?.isShowing == true) break
-                Thread.sleep(10)
-            } while (System.nanoTime() < deadline)
-            assertTrue("Delete confirmation should appear", dialog?.isShowing == true)
+            val dialog = scenario.openCatalogDialog("Delete tool", "Manual delete")
+            assertTrue("Delete confirmation should appear", dialog.isShowing)
             scenario.onActivity { dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
             scenario.awaitToolsText("Manual delete", present = false)
         }
@@ -150,10 +138,13 @@ class ToolsFragmentTest {
             scenario.awaitToolsText(tool.name)
             scenario.onActivity { activity ->
                 val catalog = activity.findViewById<View>(R.id.toolsCatalogRows)
-                assertEquals(listOf(tool.name, ".docx, .odt", tool.description, "Delete tool"), visibleText(catalog))
+                assertEquals(listOf(tool.name, ".docx, .odt", "ⓘ", "", tool.description), visibleText(catalog))
                 val title = ArrayList<View>()
                 catalog.findViewsWithText(title, tool.name, View.FIND_VIEWS_WITH_TEXT)
                 assertFalse("Tool metadata itself is inert", title.single().isClickable)
+                var card: View = title.single()
+                while (card.parent != null && card.parent !== catalog) card = card.parent as View
+                assertTrue("Long-pressing a third-party tool opens its delete action", card.isLongClickable)
             }
             assertEquals(tool, repository.get(tool.id))
         }
@@ -163,17 +154,20 @@ class ToolsFragmentTest {
     fun catalogShowsPerReplacementApprovalAndCanDisableActiveTool() = withReplacement { scenario, repository, candidate ->
         val dialog = scenario.openReview()
         scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
-        scenario.awaitToolsText("Disable tool")
+        scenario.awaitToolStatus(repository, candidate.id, ToolRepository.STATUS_NORMAL)
         val approval = checkNotNull(repository.approvalFor(candidate.id))
         scenario.onActivity { activity ->
+            val root = activity.toolsView()
             val approvalText = activity.getString(R.string.tools_replacement_approved, "local-device-user", approval.approvedAt)
-            assertTrue(approvalText in visibleText(activity.toolsView()))
-            val matches = ArrayList<View>()
-            activity.toolsView().findViewsWithText(matches, "Disable tool", View.FIND_VIEWS_WITH_TEXT)
-            matches.single().performClick()
+            assertTrue(approvalText in visibleText(root))
+            val toggle = root.findViewWithTag<SwitchMaterial>("tool-toggle-${candidate.id}")
+            assertTrue(toggle.isChecked)
+            assertTrue(toggle.isEnabled)
+            toggle.isChecked = false
         }
-        scenario.awaitToolsText("Disable tool", present = false)
-        assertEquals(ToolRepository.STATUS_STALE, repository.get(candidate.id)?.status)
+        scenario.awaitToolStatus(repository, candidate.id, ToolRepository.STATUS_STALE)
+        // Approved replacement versions cannot be reactivated through the stale-tool recovery path.
+        scenario.awaitToolToggle(candidate.id, checked = false, enabled = false)
     }
 
     @Test
@@ -187,8 +181,8 @@ class ToolsFragmentTest {
 
         val dialog = scenario.openReview()
         scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
-        // The catalog refresh clears the transient success message and renders the active tool action.
-        scenario.awaitToolsText("Disable tool")
+        // The catalog refresh clears the transient success message and reflects the enabled switch.
+        scenario.awaitToolStatus(repository, candidate.id, ToolRepository.STATUS_NORMAL)
         assertEquals(ToolRepository.STATUS_NORMAL, repository.get(candidate.id)?.status)
         assertEquals("local-device-user", repository.approvalFor(candidate.id)?.approvedBy)
     }
@@ -251,7 +245,14 @@ class ToolsFragmentTest {
             scenario.onActivity { activity ->
                 val text = visibleText(activity.toolsView())
                 assertTrue("Repair manually" in text)
-                assertTrue("Delete tool" in text)
+                assertFalse("Deletion is intentionally a long-press action", "Delete tool" in text)
+                val matches = ArrayList<View>()
+                activity.toolsView().findViewsWithText(matches, stale.name, View.FIND_VIEWS_WITH_TEXT)
+                var card: View = matches.first()
+                while (card.parent != null && card.parent !== activity.findViewById<View>(R.id.toolsCatalogRows)) {
+                    card = card.parent as View
+                }
+                assertTrue(card.isLongClickable)
             }
         }
     }
@@ -445,7 +446,7 @@ class ToolsFragmentTest {
             assertTrue(reviewText.any { it.contains("# original") })
             assertTrue(reviewText.any { it.contains("# repaired") })
             scenario.onActivity { review.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
-            scenario.awaitToolsText("Disable tool")
+            scenario.awaitToolStatus(repository, candidate.id, ToolRepository.STATUS_NORMAL)
             assertEquals(ToolRepository.STATUS_NORMAL, repository.get(candidate.id)?.status)
             assertEquals(ToolRepository.STATUS_STALE, repository.get(original.id)?.status)
         }
@@ -468,7 +469,7 @@ class ToolsFragmentTest {
     private fun ActivityScenario<HomeActivity>.openReview(): AlertDialog = openCatalogDialog("Review replacement")
 
     private fun ActivityScenario<HomeActivity>.openCatalogDialog(action: String, toolName: String? = null): AlertDialog {
-        awaitToolsText(action)
+        if (action != "Delete tool") awaitToolsText(action)
         onActivity { activity ->
             val root = activity.toolsView()
             val actionView = if (toolName == null) {
@@ -482,11 +483,16 @@ class ToolsFragmentTest {
                 while (row?.parent != null && row.parent !== activity.findViewById<View>(R.id.toolsCatalogRows)) {
                     row = row.parent as? View
                 }
-                val matches = ArrayList<View>()
-                row?.findViewsWithText(matches, action, View.FIND_VIEWS_WITH_TEXT)
-                matches.single()
+                if (action == "Delete tool") {
+                    checkNotNull(row)
+                } else {
+                    val matches = ArrayList<View>()
+                    row?.findViewsWithText(matches, action, View.FIND_VIEWS_WITH_TEXT)
+                    matches.single()
+                }
             }
-            actionView.performClick()
+            if (toolName != null && action == "Delete tool") actionView.performLongClick()
+            else actionView.performClick()
         }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         do {
@@ -501,6 +507,21 @@ class ToolsFragmentTest {
     private fun ActivityScenario<HomeActivity>.openToolsTab() = onActivity { activity ->
         activity.findViewById<BottomNavigationView>(R.id.bottomNav).selectedItemId = R.id.tools
         activity.supportFragmentManager.executePendingTransactions()
+    }
+
+    private fun ActivityScenario<HomeActivity>.awaitToolToggle(toolId: Long, checked: Boolean, enabled: Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var actual: Pair<Boolean, Boolean>? = null
+        do {
+            shadowOf(Looper.getMainLooper()).idle()
+            onActivity { activity ->
+                val toggle = activity.toolsView().findViewWithTag<SwitchMaterial>("tool-toggle-$toolId")
+                actual = toggle?.let { it.isChecked to it.isEnabled }
+            }
+            if (actual == (checked to enabled)) return
+            Thread.sleep(10)
+        } while (System.nanoTime() < deadline)
+        assertEquals("Tool $toolId switch did not settle", checked to enabled, actual)
     }
 
     private fun ActivityScenario<HomeActivity>.awaitToolStatus(

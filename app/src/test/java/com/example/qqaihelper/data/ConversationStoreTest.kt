@@ -78,6 +78,33 @@ class ConversationStoreTest {
         assertNotNull(store.latestSession())
     }
 
+
+    @Test fun deletingSessionRemovesOnlyItsMessages() {
+        val removed = store.createSession()
+        val retained = store.createSession()
+        store.addMessage(removed.id, "user", "Remove me")
+        store.addMessage(retained.id, "user", "Keep me")
+
+        assertTrue(store.deleteSession(removed.id))
+        assertFalse(store.deleteSession(removed.id))
+        assertEquals(listOf(retained.id), store.sessions().map { it.id })
+        assertTrue(store.messages(removed.id).isEmpty())
+        assertEquals("Keep me", store.messages(retained.id).single().content)
+    }
+
+    @Test fun clearingHistoryCreatesFreshEmptySessionAtomically() {
+        val old = store.createSession()
+        store.addMessage(old.id, "user", "Old prompt")
+        val another = store.createSession()
+        store.addMessage(another.id, "assistant", "Old answer")
+
+        val fresh = store.clearAllAndCreateSession(now = 1234L)
+
+        assertEquals(listOf(fresh), store.sessions())
+        assertTrue(store.messages(fresh.id).isEmpty())
+        assertEquals(1234L, fresh.updatedAt)
+    }
+
     @Test fun emptySessionHasFallbackTitleAndIncompleteAssistantCanBeUpdated() {
         val session = store.createSession()
         val pending = store.addMessage(session.id, "assistant", "", listOf("waiting"), complete = false)

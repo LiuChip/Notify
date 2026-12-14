@@ -4,6 +4,11 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.app.ActivityCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -37,7 +42,18 @@ class HomeActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_home)
+        val root = findViewById<View>(R.id.homeRoot)
+        WindowInsetsControllerCompat(window, root).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            applySystemBarInsets(view, insets)
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
 
         // 恢复用户上次选择的语言（如果有）
         LocaleHelper.applyLanguageOnStartup(this)
@@ -111,6 +127,13 @@ class HomeActivity : BaseActivity() {
     }
 
     companion object {
+        internal fun applySystemBarInsets(view: View, insets: WindowInsetsCompat) {
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+        }
+
         private const val KEY_SELECTED_TAB = "home_selected_tab"
         private const val REQUEST_POST_NOTIFICATIONS = 1001
 

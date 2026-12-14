@@ -56,6 +56,26 @@ class ConversationViewModel(
         }
     }
 
+    fun deleteConversation(id: String) {
+        if (mutableState.value.sending) return
+        viewModelScope.launch(Dispatchers.IO) {
+            store.deleteSession(id)
+            val sessions = store.sessions()
+            val currentId = mutableState.value.sessionId
+            val next = sessions.firstOrNull { it.id == currentId }
+                ?: sessions.firstOrNull()
+                ?: store.createSession()
+            publish(next)
+        }
+    }
+
+    fun clearHistory() {
+        if (mutableState.value.sending) return
+        viewModelScope.launch(Dispatchers.IO) {
+            publish(store.clearAllAndCreateSession())
+        }
+    }
+
     fun refreshModelName() {
         mutableState.value = mutableState.value.copy(modelName = savedModelName())
     }

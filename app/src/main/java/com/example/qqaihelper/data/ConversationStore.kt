@@ -23,15 +23,48 @@ class ConversationStore(context: Context) {
         }
     }
 
-    fun createSession(now: Long = System.currentTimeMillis()): ConversationSession {
+    fun createSession(now: Long = System.currentTimeMillis()): ConversationSession =
+        insertSession(helper.writableDatabase, now)
+
+    /** Deletes one conversation and its messages as one transaction. */
+    fun deleteSession(sessionId: String): Boolean {
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            val exists = db.rawQuery("SELECT 1 FROM chat_session WHERE id=?", arrayOf(sessionId)).use { it.moveToFirst() }
+            if (!exists) return false
+            db.delete("chat_message", "session_id=?", arrayOf(sessionId))
+            check(db.delete("chat_session", "id=?", arrayOf(sessionId)) == 1) { "Conversation changed during deletion" }
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Clears every conversation and creates a fresh one atomically, so chat is always usable. */
+    fun clearAllAndCreateSession(now: Long = System.currentTimeMillis()): ConversationSession {
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("chat_message", null, null)
+            db.delete("chat_session", null, null)
+            val session = insertSession(db, now)
+            db.setTransactionSuccessful()
+            return session
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun insertSession(db: SQLiteDatabase, now: Long): ConversationSession {
         val session = ConversationSession(UUID.randomUUID().toString(), DEFAULT_TITLE, now)
-        val values = ContentValues().apply {
+        db.insertOrThrow("chat_session", null, ContentValues().apply {
             put("id", session.id)
             put("title", session.title)
             put("created_at", now)
             put("updated_at", now)
-        }
-        helper.writableDatabase.insertOrThrow("chat_session", null, values)
+        })
         return session
     }
 

@@ -164,10 +164,10 @@ class ModelEndpointActivity : BaseActivity() {
         val context = this
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(4), dp(20), 0)
+            setPadding(dp(20), dp(ModelPickerDialogLayout.TOP_PADDING_DP), dp(20), 0)
         }
         val search = EditText(context).apply {
-            hint = "搜索模型或提供方"
+            hint = "搜索模型或提供方 · ${models.size} 个模型"
             setSingleLine(true)
             setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
             compoundDrawablePadding = dp(10)
@@ -179,8 +179,13 @@ class ModelEndpointActivity : BaseActivity() {
             isFillViewport = true
             addView(rows, LinearLayout.LayoutParams(-1, -2))
         }
-        root.addView(search, LinearLayout.LayoutParams(-1, dp(52)))
-        root.addView(scroll, LinearLayout.LayoutParams(-1, dp(360)).apply { topMargin = dp(12) })
+        root.addView(search, LinearLayout.LayoutParams(-1, dp(ModelPickerDialogLayout.SEARCH_HEIGHT_DP)))
+        root.addView(
+            scroll,
+            LinearLayout.LayoutParams(-1, dp(ModelPickerDialogLayout.LIST_HEIGHT_DP)).apply {
+                topMargin = dp(ModelPickerDialogLayout.LIST_GAP_DP)
+            },
+        )
 
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle("选择模型")
@@ -188,12 +193,10 @@ class ModelEndpointActivity : BaseActivity() {
             .setNegativeButton("取消", null)
             .create()
 
-        fun render(query: String = "") {
+        fun render(query: String) {
             rows.removeAllViews()
-            val normalized = query.trim().lowercase()
-            val filtered = models.filter {
-                normalized.isEmpty() || it.id.lowercase().contains(normalized) || it.provider.lowercase().contains(normalized)
-            }
+            scroll.scrollTo(0, 0)
+            val filtered = filterModelCatalog(models, query)
             if (filtered.isEmpty()) {
                 rows.addView(TextView(context).apply {
                     text = "没有匹配的模型"
@@ -215,8 +218,8 @@ class ModelEndpointActivity : BaseActivity() {
                         textSize = 15f
                         setTextColor(0xFF202124.toInt())
                         gravity = Gravity.CENTER_VERTICAL
-                        minHeight = dp(48)
-                        setPadding(dp(12), dp(8), dp(12), dp(8))
+                        minHeight = dp(40)
+                        setPadding(dp(12), dp(4), dp(12), dp(4))
                         isClickable = true
                         isFocusable = true
                         background = androidx.core.content.ContextCompat.getDrawable(context, android.R.drawable.list_selector_background)
@@ -229,10 +232,13 @@ class ModelEndpointActivity : BaseActivity() {
                 }
             }
         }
-        render()
+
+        render("")
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = render(s?.toString().orEmpty())
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                render(s?.toString().orEmpty())
+            }
             override fun afterTextChanged(s: Editable?) = Unit
         })
         dialog.show()

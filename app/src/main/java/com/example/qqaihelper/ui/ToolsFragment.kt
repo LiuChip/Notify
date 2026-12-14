@@ -25,6 +25,8 @@ import com.example.qqaihelper.tools.ToolRecovery
 import com.example.qqaihelper.tools.ToolRepository
 import com.example.qqaihelper.tools.RelearnToolAgent
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.switchmaterial.SwitchMaterial
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import java.time.Instant
@@ -459,6 +461,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                             if (canDelete && lineageCount > 0) ({ delete(tool, lineageCount) }) else null) { id, enabled ->
                             if (mutating) return@addTool
                             mutating = true
+                            refresh()
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) {
@@ -571,65 +574,119 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         delete: (() -> Unit)?,
         status: (Long, Boolean) -> Unit,
     ) {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            val spacing = resources.getDimensionPixelSize(R.dimen.tools_catalog_spacing)
-            setPadding(0, spacing, 0, spacing)
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+
+        val card = MaterialCardView(context).apply {
+            radius = dp(20).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1)
+            setCardBackgroundColor(com.google.android.material.color.MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorSurface
+            ))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+            delete?.let { deleteAction -> setOnLongClickListener { deleteAction(); true } }
+            isLongClickable = delete != null
+            contentDescription = if (delete != null) "${tool.name}，长按删除" else tool.name
         }
-        row.addView(TextView(context).apply {
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val labels = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        labels.addView(TextView(context).apply {
             TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
             text = tool.name
             ViewCompat.setAccessibilityHeading(this, true)
         })
-        row.addView(TextView(context).apply {
+        labels.addView(TextView(context).apply {
             TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
             text = tool.extensions.joinToString(", ") { ".$it" }
         })
-        row.addView(TextView(context).apply {
+        val info = MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "ⓘ"
+            contentDescription = "查看 ${tool.name} 的说明"
+            minWidth = dp(40)
+            minimumWidth = dp(40)
+            minHeight = dp(40)
+            minimumHeight = dp(40)
+            setPadding(dp(4), 0, dp(4), 0)
+            setOnClickListener {
+                val statusText = when (tool.status) {
+                    ToolRepository.STATUS_NORMAL -> "已启用"
+                    ToolRepository.STATUS_STALE -> "已停用或需要检查"
+                    ToolRepository.STATUS_PENDING -> "等待审核"
+                    else -> "不可用"
+                }
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(tool.name)
+                    .setMessage("${tool.description}\n\n支持格式：${tool.extensions.joinToString(", ") { ".$it" }}\n状态：$statusText\n使用次数：${tool.useCount}")
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+        }
+        val toggleAllowed = tool.status == ToolRepository.STATUS_NORMAL ||
+            (tool.status == ToolRepository.STATUS_STALE && repository.canEnable(tool.id))
+        val toggle = SwitchMaterial(context).apply {
+            isChecked = tool.status == ToolRepository.STATUS_NORMAL
+            isEnabled = toggleAllowed
+            contentDescription = if (isChecked) "停用 ${tool.name}" else "启用 ${tool.name}"
+            setOnCheckedChangeListener { _, enabled -> status(tool.id, enabled) }
+            tag = "tool-toggle-${tool.id}"
+        }
+        header.addView(labels)
+        header.addView(info, LinearLayout.LayoutParams(dp(44), dp(48)))
+        header.addView(toggle, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        content.addView(header)
+        content.addView(TextView(context).apply {
             TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
             text = tool.description
+            maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(8), 0, 0)
         })
+
         if (tool.predecessorId != null) {
             val approval = repository.approvalFor(tool.id)
-            row.addView(TextView(context).apply {
+            content.addView(TextView(context).apply {
                 TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
                 text = if (approval == null) getString(R.string.tools_replacement_unapproved)
                 else getString(R.string.tools_replacement_approved, approval.approvedBy, approval.approvedAt)
+                setPadding(0, dp(6), 0, 0)
             })
         }
-        if (canReview) {
-            row.addView(MaterialButton(context).apply { setText(R.string.tools_review_action); setOnClickListener { review() } })
-        }
-        reviewPending?.let { action ->
-            row.addView(MaterialButton(context).apply {
+        if (canReview || reviewPending != null || relearn != null || repair != null) {
+            val actionRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.END
+                setPadding(0, dp(8), 0, 0)
+            }
+            if (canReview) actionRow.addView(MaterialButton(context).apply {
+                setText(R.string.tools_review_action)
+                setOnClickListener { review() }
+            })
+            reviewPending?.let { action -> actionRow.addView(MaterialButton(context).apply {
                 setText(R.string.tools_pending_review_action)
                 setOnClickListener { action() }
-            })
-        }
-        if (tool.status == ToolRepository.STATUS_NORMAL && !tool.builtin) {
-            row.addView(MaterialButton(context).apply { setText(R.string.tools_status_disable_action); setOnClickListener { status(tool.id, false) } })
-        } else if (tool.status == ToolRepository.STATUS_STALE && !tool.builtin &&
-            repository.canEnable(tool.id)) {
-            row.addView(MaterialButton(context).apply { setText(R.string.tools_status_enable_action); setOnClickListener { status(tool.id, true) } })
-        }
-        relearn?.let { action ->
-            row.addView(MaterialButton(context).apply {
+            }) }
+            relearn?.let { action -> actionRow.addView(MaterialButton(context).apply {
                 setText(R.string.tools_relearn_action)
                 setOnClickListener { action() }
-            })
-        }
-        repair?.let { action ->
-            row.addView(MaterialButton(context).apply {
+            }) }
+            repair?.let { action -> actionRow.addView(MaterialButton(context).apply {
                 setText(R.string.tools_repair_action)
                 setOnClickListener { action() }
-            })
+            }) }
+            content.addView(actionRow)
         }
-        delete?.let { action ->
-            row.addView(MaterialButton(context).apply {
-                setText(R.string.tools_delete_action)
-                setOnClickListener { action() }
-            })
-        }
-        addView(row)
+        card.addView(content)
+        addView(card)
     }
 }

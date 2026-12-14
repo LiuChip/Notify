@@ -16,6 +16,15 @@
             android:paddingVertical="16dp">
 
             <TextView
+                android:id="@+id/toolsPageTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:text="工具能力"
+                android:textAppearance="?attr/textAppearanceHeadlineSmall"
+                android:textStyle="bold" />
+
+            <TextView
                 android:id="@+id/toolsCatalogMessage"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

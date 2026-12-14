@@ -114,6 +114,7 @@ class ConversationFragment : Fragment() {
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
+            var lastReportedError: String? = null
             viewModel.state.collect { state ->
                 val wasNearBottom = recycler.adapter?.itemCount == 0 ||
                     (recycler.layoutManager as? LinearLayoutManager)?.findLastVisibleItemPosition()?.let {
@@ -126,6 +127,12 @@ class ConversationFragment : Fragment() {
                 val modelLabel = state.modelName.ifBlank { "选择模型" }
                 view.findViewById<com.google.android.material.button.MaterialButton>(R.id.chatModelSelector).text = modelLabel
                 updateSendButton(state.sending, state.loading)
+                if (state.error == null) {
+                    lastReportedError = null
+                } else if (state.error != lastReportedError) {
+                    lastReportedError = state.error
+                    Toast.makeText(requireContext(), "模型请求未完成，请检查模型设置与网络。", Toast.LENGTH_LONG).show()
+                }
                 if (wasNearBottom && rows.itemCount > 0) recycler.post { recycler.scrollToPosition(rows.itemCount - 1) }
             }
         }
@@ -152,13 +159,33 @@ class ConversationFragment : Fragment() {
         val sessions = viewModel.state.value.sessions
         if (sessions.isEmpty()) return
         val current = viewModel.state.value.sessionId
-        MaterialAlertDialogBuilder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle("对话历史")
             .setItems(sessions.map { if (it.id == current) "✓  ${it.title}" else it.title }.toTypedArray()) { _, which ->
                 viewModel.selectConversation(sessions[which].id)
             }
+            .setNeutralButton("清空全部") { _, _ ->
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("清空全部对话？")
+                    .setMessage("将永久删除 ${sessions.size} 个对话及其消息，此操作无法撤销。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("清空") { _, _ -> viewModel.clearHistory() }
+                    .show()
+            }
             .setNegativeButton("关闭", null)
-            .show()
+            .create()
+        dialog.show()
+        dialog.listView.setOnItemLongClickListener { _, _, which, _ ->
+            val selected = sessions[which]
+            dialog.dismiss()
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("删除此对话？")
+                .setMessage("“${selected.title}”及其全部消息将被永久删除。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除") { _, _ -> viewModel.deleteConversation(selected.id) }
+                .show()
+            true
+        }
     }
 
     private fun showAttachmentActions() {

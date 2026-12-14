@@ -77,6 +77,35 @@ class ConversationViewModelTest {
         assertTrue(messages.last().events.any { it.startsWith("模型已开始回答") })
     }
 
+
+    @Test fun clearingHistoryReplacesItWithOneEmptyConversation() {
+        assertTrue(viewModel.send("History entry"))
+        awaitCondition { !viewModel.state.value.sending && viewModel.state.value.messages.size == 2 }
+        val previousSession = checkNotNull(viewModel.state.value.sessionId)
+
+        viewModel.clearHistory()
+        awaitCondition {
+            !viewModel.state.value.loading && viewModel.state.value.sessionId != previousSession &&
+                viewModel.state.value.messages.isEmpty()
+        }
+
+        assertEquals(1, viewModel.state.value.sessions.size)
+        assertEquals(ConversationStore.DEFAULT_TITLE, viewModel.state.value.sessions.single().title)
+        assertTrue(store.messages(checkNotNull(viewModel.state.value.sessionId)).isEmpty())
+    }
+
+    @Test fun deletingCurrentConversationSelectsAnotherOrCreatesAnEmptyOne() {
+        assertTrue(viewModel.send("Entry to remove"))
+        awaitCondition { !viewModel.state.value.sending && viewModel.state.value.messages.size == 2 }
+        val session = checkNotNull(viewModel.state.value.sessionId)
+
+        viewModel.deleteConversation(session)
+        awaitCondition { !viewModel.state.value.loading && viewModel.state.value.sessionId != session }
+
+        assertEquals(1, viewModel.state.value.sessions.size)
+        assertTrue(viewModel.state.value.messages.isEmpty())
+    }
+
     private fun awaitCondition(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (!condition() && System.nanoTime() < deadline) {
