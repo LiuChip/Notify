@@ -70,6 +70,14 @@ class OpenAiCompatibleClientTest {
         server.shutdown()
     }
 
+    @Test fun slowFirstTokenUsesTheRequestedCallBudget() = runBlocking {
+        val base = OkHttpClient.Builder().readTimeout(80, TimeUnit.MILLISECONDS).build()
+        server.enqueue(MockResponse().setHeadersDelay(300, TimeUnit.MILLISECONDS)
+            .setBody("""{"choices":[{"message":{"content":"ready"}}]}"""))
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, base)
+        assertEquals("ready", client.complete(SYSTEM, USER, 3_000))
+    }
+
     private fun endpoint(): String = server.url("/v1/chat/completions").toString()
 
     private fun runClient(timeoutMs: Long = 5000): String =

@@ -67,6 +67,8 @@ class OpenAiCompatibleClient(
             .build()
         // callTimeout 作用于整个调用；newBuilder 共享连接池与线程池，逐调用派生开销可忽略。
         val client = baseClient.newBuilder()
+            // The model may spend most of the budget generating its first response byte.
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .build()
         return try {
