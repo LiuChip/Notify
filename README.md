@@ -22,6 +22,9 @@
 - ✅ 备忘录支持**重要性分级**（高/中/低），默认只显示中高重要性的条目
 - ✅ **支持离线本地小模型**（可选）：无需联网、不消耗 API 额度，完全在手机本地推理
 - ✅ **音频录入**：录音或选择 WAV/M4A；可导入校验过的 Whisper base 模型离线转写，也可选择云端转写（上传前单独确认），转写文字经预览确认后才分析
+- ✅ **四栏主界面**：日程（含草稿箱入口）、AI 对话、工具、设置
+- ✅ **AI 对话**：多轮历史、模型选择、首 token 流式输出、可折叠思考/文件读取过程，支持编辑重新生成与撤回
+- ✅ **模型端点管理**：连接测试、自动检索并搜索/分组远端模型；API 端点与 Key 由用户本地配置，不写入代码
 - ✅ **文档与图片录入**：图片识别前展示发送目的地；PDF/XLSX 使用内置确定性解析并提供可编辑预览；未知格式生成工具只能进入待审核状态
 
 **数据持久化**：备忘录默认写入外部存储（`/sdcard/Download/messageAIHelper/`），App 卸载重装不丢数据；同时支持 **ZIP 备份导出/导入**。
@@ -100,6 +103,14 @@ User data stays on-device by default. Content is sent only when you choose cloud
 
 云端与本地提供方使用同一分析协调器；每次分析都带入全部有效日程和已确认画像，不再提供旧的三档分析模式或“未来 N 天”开关。提醒和写入前的冲突检查由应用逻辑执行。
 
+### 💬 AI 对话与模型端点
+
+- 主界面固定为「日程 / AI 对话 / 工具 / 设置」四栏；草稿箱由日程页进入。
+- AI 对话支持多轮本地会话、模型选择、流式回答、长按编辑并重新生成、撤回当前消息及其后续依赖内容。
+- 模型过程与文件读取记录可折叠查看。思考状态会显示，但不会默认泄露模型内部思维链正文；用户可打开已读取附件核对实际发送内容。
+- 云端模型设置可测试连接并自动读取兼容 OpenAI 的模型清单。端点和 API Key 只由用户在本机设置，不包含在源码、资源、测试或文档中。
+- 超时仅限制等待首个流式思考/回答片段；首片段后不设置总生成时限。非流式兼容服务只能以首个响应字节作为近似信号。
+
 ### 🎙️ 音频、图片与文档录入
 
 - 录音和 WAV/M4A 文件都遵循“转写 → 可编辑预览 → 用户确认 → 分析”；麦克风权限仅在用户点录音时申请。
@@ -147,9 +158,10 @@ User data stays on-device by default. Content is sent only when you choose cloud
 
 ### 1. 初始配置
 
-1. 安装 APK 并打开 App
-2. 首次启动授予 **日历权限** 和 **通知使用权**
-3. 主页 → 齿轮图标 → 「配置中心」→ 填入 API URL / Key / 模型名 → 保存
+1. 安装 APK 并打开 App；按需授予通知权限。
+2. 进入「设置」→「权限管理」，按功能申请通知/录音/日历权限，或打开通知读取等系统授权页。
+3. 进入「设置」→「云端 API 端点与模型」，填写服务地址和 Key 后可测试连接；选择「检索模型」自动读取模型清单，或手动填写模型名，再保存。
+4. 在「AI 对话」页选择已配置模型即可开始对话；点击输入框左侧的加号可读取文字文件，或进入语音、图片、文档录入流程。
 
 ### 2. 授予存储权限（推荐）
 
@@ -222,8 +234,8 @@ curl "http://<手机IP>:8080/?token=<您的Token>&msg=明天下午3点开会"
 ```
 app/src/main/java/com/example/qqaihelper/
 ├── BaseActivity.kt              # Activity 基类（统一页面切换动画）
-├── HomeActivity.kt              # 主入口（卡片式仪表盘）
-├── MainActivity.kt              # 配置中心（API、白名单、过滤）
+├── HomeActivity.kt              # 主入口（四栏导航）
+├── MainActivity.kt              # 遗留配置界面（当前不作为主入口）
 ├── SettingsActivity.kt          # 更多设置（保活、定时、Webhook、语言、备份）
 ├── AiOptionsActivity.kt         # 云端/本地模型设置与插件管理
 ├── MemoListActivity.kt          # 备忘录列表（折叠/多选）
@@ -427,9 +439,10 @@ Cloud and local providers share one analysis coordinator. Every analysis receive
 ## 🚀 Usage Guide
 
 ### 1. Initial Setup
-1. Install APK and launch
-2. Grant **Calendar** and **Notification Access** permissions
-3. Home → Gear icon → Config Center → Enter API URL / Key / Model
+1. Install APK and launch; grant notification permission when requested.
+2. Open **Settings → Permissions** to request runtime permissions as needed or open Android special-access pages.
+3. Open **Settings → Cloud API Endpoint and Model**, enter the service endpoint and key, test the connection, discover models, and save.
+4. Choose the configured model in **AI Chat**. Use the plus button beside the composer for text files or the audio/image/document input workflows.
 
 ### 2. Grant Storage Permission (Recommended)
 1. Go to "More Settings" → "📁 Storage Location"

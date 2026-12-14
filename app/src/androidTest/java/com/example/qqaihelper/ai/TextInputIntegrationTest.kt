@@ -18,6 +18,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.example.qqaihelper.data.Action
 import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.ConversationStore
 import com.example.qqaihelper.data.AiUndoRepository
 import com.example.qqaihelper.ui.ScheduleFragment
 import com.example.qqaihelper.ui.ScheduleViewModel
@@ -62,6 +63,7 @@ class TextInputIntegrationTest {
         context = ApplicationProvider.getApplicationContext()
         HomeActivity.resetGraphForTests()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        context.deleteDatabase("agent_conversations.db")
         helper = ScheduleDbHelper(context)
         db = helper.writableDatabase
         items = ItemRepository(helper)
@@ -410,77 +412,85 @@ class TextInputIntegrationTest {
     }
 
     @Test
-    fun interruptedCloudConnectionPreservesEditableInputForRetry() {
+    fun failedCloudTurnRemainsInConversationForEditing() {
         org.junit.Assume.assumeTrue(context.packageName == "com.example.qqaihelper.automation")
         val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
         val keys = listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME)
         val local = AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED
         val saved = prefs.all.filterKeys { it in keys || it == local }
         val text = "近期交周报"
-        // Drop the connection at a private loopback endpoint without changing device connectivity.
-        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
-            server.soTimeout = 5000
-            try {
-                check(prefs.edit().putBoolean(local, false)
-                    .putString(AiOptionsActivity.KEY_API_URL, "http://127.0.0.1:${server.localPort}/qa")
-                    .putString(AiOptionsActivity.KEY_API_KEY, "qa-only")
-                    .putString(AiOptionsActivity.KEY_MODEL_NAME, "qa").commit())
-                ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
-                    scenario.onActivity { activity ->
-                        activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
-                            .selectedItemId = R.id.input
-                    }
-                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                    scenario.onActivity { activity ->
-                        activity.findViewById<TextInputEditText>(R.id.inputEditText).setText(text)
-                        assertTrue(activity.findViewById<MaterialButton>(R.id.analyzeButton).performClick())
-                    }
-                    server.accept().use { connection ->
-                        connection.soTimeout = 5000
-                        assertTrue(connection.getInputStream().read() >= 0)
-                    }
-                    val deadline = android.os.SystemClock.elapsedRealtime() + 5000
-                    var failed = false
-                    while (!failed && android.os.SystemClock.elapsedRealtime() < deadline) {
+        val conversationStore = ConversationStore(context)
+        try {
+            // Drop the connection at a private loopback endpoint without changing device connectivity.
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 5000
+                try {
+                    check(prefs.edit().putBoolean(local, false)
+                        .putString(AiOptionsActivity.KEY_API_URL, "http://127.0.0.1:${server.localPort}/qa")
+                        .putString(AiOptionsActivity.KEY_API_KEY, "qa-only")
+                        .putString(AiOptionsActivity.KEY_MODEL_NAME, "qa").commit())
+                    ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
                         scenario.onActivity { activity ->
-                            val result = activity.findViewById<android.widget.TextView>(R.id.analysisResult)
-                            failed = result.text.startsWith("LLM 传输失败")
-                            if (failed) {
-                                assertEquals(text, activity.findViewById<TextInputEditText>(R.id.inputEditText).text.toString())
-                                assertTrue(activity.findViewById<MaterialButton>(R.id.analyzeButton).isEnabled)
-                            }
+                            activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
+                                .selectedItemId = R.id.chat
                         }
-                        if (!failed) Thread.sleep(25)
+                        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                        scenario.onActivity { activity ->
+                            activity.findViewById<TextInputEditText>(R.id.chatComposer).setText(text)
+                            assertTrue(activity.findViewById<MaterialButton>(R.id.chatSendButton).performClick())
+                        }
+                        server.accept().use { connection ->
+                            connection.soTimeout = 5000
+                            assertTrue(connection.getInputStream().read() >= 0)
+                        }
+
+                        val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+                        var failedTurn: List<com.example.qqaihelper.data.ConversationMessage> = emptyList()
+                        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                            val session = conversationStore.latestSession()
+                            val messages = session?.let { conversationStore.messages(it.id) }.orEmpty()
+                            if (messages.any { it.role == ConversationStore.ROLE_ASSISTANT && it.complete && "模型请求失败" in it.events }) {
+                                failedTurn = messages
+                                break
+                            }
+                            Thread.sleep(25)
+                        }
+                        assertTrue("Expected persisted failed assistant turn", failedTurn.isNotEmpty())
+                        assertEquals(text, failedTurn.first { it.role == ConversationStore.ROLE_USER }.content)
+                        assertTrue(failedTurn.last().events.contains("模型请求失败"))
+                        scenario.onActivity { activity ->
+                            assertEquals(2, activity.findViewById<RecyclerView>(R.id.chatMessageList).adapter?.itemCount)
+                            assertEquals("", activity.findViewById<TextInputEditText>(R.id.chatComposer).text.toString())
+                            assertTrue(activity.findViewById<MaterialButton>(R.id.chatSendButton).isEnabled)
+                        }
+                        assertEquals(0L, countRows("item"))
+                        assertEquals(0L, countRows("draft"))
                     }
-                    assertTrue("Expected transport error", failed)
-                    assertEquals(0L, countRows("item"))
-                    assertEquals(0L, countRows("draft"))
+                } finally {
+                    check(prefs.edit().apply {
+                        keys.forEach { putString(it, saved[it] as String?) }
+                        if (local in saved) putBoolean(local, saved[local] as Boolean) else remove(local)
+                    }.commit())
                 }
-            } finally {
-                check(prefs.edit().apply {
-                    keys.forEach { putString(it, saved[it] as String?) }
-                    if (local in saved) putBoolean(local, saved[local] as Boolean) else remove(local)
-                }.commit())
             }
+        } finally {
+            conversationStore.close()
         }
     }
 
     @Test
-    fun emptyTextDisablesAnalyzeButton() {
+    fun blankChatSendDoesNotCreateMessage() {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
-                    .selectedItemId = R.id.input
+                    .selectedItemId = R.id.chat
             }
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             scenario.onActivity { activity ->
-                val input = activity.findViewById<TextInputEditText>(R.id.inputEditText)
-                val button = activity.findViewById<MaterialButton>(R.id.analyzeButton)
-                assertEquals(false, button.isEnabled)
-                input.setText("待分析")
-                assertEquals(true, button.isEnabled)
-                input.setText("   ")
-                assertEquals(false, button.isEnabled)
+                val list = activity.findViewById<RecyclerView>(R.id.chatMessageList)
+                assertEquals(0, list.adapter?.itemCount)
+                assertTrue(activity.findViewById<MaterialButton>(R.id.chatSendButton).performClick())
+                assertEquals(0, list.adapter?.itemCount)
             }
         }
     }

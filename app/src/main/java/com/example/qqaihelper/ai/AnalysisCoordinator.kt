@@ -75,7 +75,7 @@ class AnalysisCoordinator(
         val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
         AppLogger.d("Analyze[${request.source}] 注入日程 ${effective.size} 条 + 画像 ${profile.size} 条")
         val user = AnalysisPrompt.user(request, effective, profile)
-        val raw = llmClient.complete(AnalysisPrompt.SYSTEM, user, TIMEOUT_MS)
+        val raw = llmClient.complete(AnalysisPrompt.SYSTEM, user, FIRST_CONTENT_TIMEOUT_MS)
         onModelReply(profile.map { it.id })
         return DecisionParser.parse(raw)
     }
@@ -111,7 +111,7 @@ class AnalysisCoordinator(
         onModelReply: (List<Long>) -> Unit
     ): NotificationAttempt {
         AppLogger.d("Analyze[NOTIFICATION] 注入日程 ${context.effective.size} 条 + 画像 ${context.exposedProfileIds.size} 条")
-        val raw = llmClient.complete(AnalysisPrompt.NOTIFICATION_SYSTEM, context.prompt, TIMEOUT_MS)
+        val raw = llmClient.complete(AnalysisPrompt.NOTIFICATION_SYSTEM, context.prompt, FIRST_CONTENT_TIMEOUT_MS)
         onModelReply(context.exposedProfileIds)
         return NotificationAttempt(DecisionParser.parse(raw), context)
     }
@@ -129,6 +129,6 @@ class AnalysisCoordinator(
 
     companion object {
         /** 单次补全超时（毫秒）。 */
-        const val TIMEOUT_MS = 30_000L
+        const val FIRST_CONTENT_TIMEOUT_MS = 120_000L
     }
 }

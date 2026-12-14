@@ -76,15 +76,16 @@ class ToolDeletionTest {
         }
     }
 
-    @Test fun `builtins and non stale tools cannot be physically deleted`() {
+    @Test fun `users can directly delete active third party tools but never builtins`() {
         val builtin = repository.create("built-in", listOf("txt"), "builtin", "builtin source", true)
         val normal = thirdParty("normal", "normal source").also {
             forceLegacyToolStatusForTest(helper.writableDatabase, it.id, ToolRepository.STATUS_NORMAL)
         }
         assertThrows(IllegalStateException::class.java) { recovery.deleteLineage(builtin.id) }
-        assertThrows(IllegalStateException::class.java) { recovery.deleteLineage(normal.id) }
+        assertEquals(1, recovery.deleteLineage(normal.id))
         assertTrue(File(builtin.scriptPath).isFile)
-        assertTrue(File(normal.scriptPath).isFile)
+        assertFalse(File(normal.scriptPath).exists())
+        assertEquals(null, repository.get(normal.id))
     }
 
     @Test fun `restores source and database after rename failure`() {

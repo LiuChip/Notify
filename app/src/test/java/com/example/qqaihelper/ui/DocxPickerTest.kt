@@ -2,7 +2,6 @@ package com.example.qqaihelper.ui
 
 import android.content.Intent
 import android.view.View
-import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -18,10 +17,8 @@ import org.robolectric.annotation.Config
 class DocxPickerTest {
     @Test
     fun inputTabOpensSystemPickerForSupportedDocuments() {
-        Robolectric.buildActivity(HomeActivity::class.java).setup().use { controller ->
+        Robolectric.buildActivity(ManualInputActivity::class.java).setup().use { controller ->
             val activity = controller.get()
-            activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
-                .selectedItemId = R.id.input
             activity.supportFragmentManager.executePendingTransactions()
             val button = requireNotNull(activity.findViewById<View>(R.id.pickDocxButton))
             assertTrue(button.performClick())

@@ -19,4 +19,12 @@ class DeferredLlmClient(private val factory: () -> LlmClient) : LlmClient {
 
     override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
         delegate.complete(system, user, timeoutMs)
+
+    override suspend fun completeConversation(
+        system: String,
+        messages: List<LlmMessage>,
+        timeoutMs: Long,
+        onContent: (String) -> Unit,
+        onThinking: () -> Unit,
+    ): String = delegate.completeConversation(system, messages, timeoutMs, onContent, onThinking)
 }

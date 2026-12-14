@@ -10,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -60,9 +59,7 @@ class RelearnToolAgent(
             .put("source_summary", summary)
             .put("failure_reason", reason.promptValue)
             .put("extensions", JSONArray(old.extensions))
-        val response = withTimeout(TIMEOUT_MS) {
-            llm.complete(SYSTEM + proposalFormat(old.extensions), request.toString(), TIMEOUT_MS)
-        }
+        val response = llm.complete(SYSTEM + proposalFormat(old.extensions), request.toString(), FIRST_CONTENT_TIMEOUT_MS)
         val candidate = try {
             decode(response, old.extensions)
         } catch (_: java.io.IOException) {
@@ -123,7 +120,7 @@ class RelearnToolAgent(
     }
 
     private companion object {
-        const val TIMEOUT_MS = 90_000L
+        const val FIRST_CONTENT_TIMEOUT_MS = 120_000L
         const val MAX_SOURCE_LENGTH = 64 * 1024
         const val SYSTEM = "Propose a replacement local document-to-Markdown parser for the requested extension. " +
             "The fingerprint and failure reason are background only. Do not copy them to the answer. " +

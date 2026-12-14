@@ -1,35 +1,40 @@
 package com.example.qqaihelper.ai
 
 import android.content.Context
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.IOException
-import java.io.InterruptedIOException
-import java.util.concurrent.TimeUnit
 
 /**
- * OpenAI chat/completions 兼容客户端（任务 9）。
+ * OpenAI-compatible chat-completions transport for cloud providers and the local model server.
  *
- * 云端与本地模型走同一契约（REVIEW：云端/本地同一契约）：
- * - 云端：用户在 MainActivity 配置的完整端点 URL（SharedPreferences key
- *   "api_url"，现有行为即完整 chat/completions 地址）+ api_key + model_name；
- * - 本地：local_model_enabled=true 时取 LocalLlmManager 的
- *   http://127.0.0.1:port/v1/chat/completions + "sk-local" + 插件 id 作为 model，
- *   与 QQNotificationListener 现网行为一致（载荷复用 messages/temperature 形状，
- *   不再在各调用方复制网络代码）。
+ * [timeoutMs] is a first-content timeout only. Requests ask for SSE streaming; once the first
+ * generated content or reasoning delta arrives, the deadline is cancelled and generation may continue
+ * for as long as the provider streams. Thinking therefore consumes only the first-output budget; it
+ * does not impose a separate cap on the answer or the complete request. Socket read and whole-call timeouts are disabled so slow
+ * thinking and long answers are not cut off. Non-streaming compatible servers remain supported,
+ * with their first response body byte acting as the first-response signal.
  *
- * 超时通过 callTimeout 作用于整个调用（连接+响应体），每次 complete 独立生效。
- * 任何失败统一抛 [LlmException]（含 HTTP 非 2xx、超时、IO、响应畸形、配置缺失），
- * 消息不包含密钥。
+ * Failures are sanitized: HTTP response bodies, endpoint URLs, prompts, and API keys are never
+ * copied into exception messages or logs.
  */
 class OpenAiCompatibleClient(
     private val endpoint: String,
@@ -38,107 +43,249 @@ class OpenAiCompatibleClient(
     private val baseClient: OkHttpClient = DEFAULT_CLIENT,
 ) : LlmClient {
 
-    override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+    override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
+        completeConversation(system, listOf(LlmMessage(ROLE_USER, user)), timeoutMs)
+
+    override suspend fun completeConversation(
+        system: String,
+        messages: List<LlmMessage>,
+        timeoutMs: Long,
+        onContent: (String) -> Unit,
+        onThinking: () -> Unit,
+    ): String {
         if (endpoint.isBlank() || apiKey.isBlank() || model.isBlank()) {
             throw LlmException("LLM 配置不完整：端点/密钥/模型名任一为空")
         }
-        if (timeoutMs <= 0) {
-            throw LlmException("LLM 超时必须为正数毫秒，实际 ${timeoutMs}ms")
+        if (timeoutMs <= 0) throw LlmException("首个模型输出等待时间必须为正数毫秒")
+        if (messages.isEmpty() || messages.any { it.role !in ALLOWED_ROLES }) {
+            throw LlmException("LLM 对话消息无效")
+        }
+        val payloadMessages = JSONArray().put(JSONObject().put("role", ROLE_SYSTEM).put("content", system))
+        messages.forEach { message ->
+            payloadMessages.put(JSONObject().put("role", message.role).put("content", message.content))
         }
         val payload = JSONObject()
             .put("model", model)
             .put("temperature", TEMPERATURE)
-            .put(
-                "messages",
-                JSONArray()
-                    .put(JSONObject().put("role", ROLE_SYSTEM).put("content", system))
-                    .put(JSONObject().put("role", ROLE_USER).put("content", user))
-            )
-        val requestBuilder = Request.Builder()
-        try {
-            requestBuilder.url(endpoint)
+            .put("stream", true)
+            .put("messages", payloadMessages)
+        val request = try {
+            Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer $apiKey")
+                .header("Accept", "text/event-stream, application/json")
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
         } catch (_: IllegalArgumentException) {
-            // Do not expose the configured URL or the parser's diagnostic.
             throw LlmException("LLM 端点 URL 无效")
         }
-        val request = requestBuilder
-            .addHeader("Authorization", "Bearer $apiKey")
-            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
-        // callTimeout 作用于整个调用；newBuilder 共享连接池与线程池，逐调用派生开销可忽略。
         val client = baseClient.newBuilder()
-            // The model may spend most of the budget generating its first response byte.
-            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
             .build()
-        return try {
-            withContext(Dispatchers.IO) {
-                suspendCancellableCoroutine { continuation ->
-                    val call = client.newCall(request)
-                    // Keep cancellation attached until the response body has been read and closed.
-                    continuation.invokeOnCancellation { call.cancel() }
-                    if (!continuation.isActive) return@suspendCancellableCoroutine
-                    continuation.resumeWith(runCatching {
-                        call.execute().use { response ->
-                            if (!response.isSuccessful) {
-                                // Error bodies may echo credentials or user input.
-                                throw LlmException("LLM HTTP ${response.code}")
-                            }
-                            parseContent(response.body?.string().orEmpty())
-                        }
-                    })
+
+        return executeUntilFirstContent(request, client, timeoutMs, onContent, onThinking)
+    }
+
+    private suspend fun executeUntilFirstContent(
+        request: Request,
+        client: OkHttpClient,
+        firstContentTimeoutMs: Long,
+        onContent: (String) -> Unit,
+        onThinking: () -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            val completed = AtomicBoolean(false)
+            val firstContent = AtomicBoolean(false)
+            val timedOut = AtomicBoolean(false)
+            val timeoutReference = AtomicReference<ScheduledFuture<*>?>(null)
+
+            fun finish(result: Result<String>) {
+                if (!completed.compareAndSet(false, true)) return
+                timeoutReference.getAndSet(null)?.cancel(false)
+                if (continuation.isActive) continuation.resumeWith(result)
+            }
+
+            fun markFirstContent() {
+                if (firstContent.compareAndSet(false, true)) {
+                    timeoutReference.getAndSet(null)?.cancel(false)
                 }
             }
-        } catch (e: InterruptedIOException) {
-            throw LlmException("LLM 调用超时（${timeoutMs}ms）", e)
-        } catch (e: IOException) {
-            throw LlmException("LLM 传输失败：${e.message}", e)
+
+            continuation.invokeOnCancellation {
+                timeoutReference.getAndSet(null)?.cancel(false)
+                call.cancel()
+            }
+            val deadline = FIRST_CONTENT_TIMER.schedule({
+                if (firstContent.compareAndSet(false, true)) {
+                    timedOut.set(true)
+                    call.cancel()
+                    finish(Result.failure(LlmException("等待模型首个输出超时（${firstContentTimeoutMs}ms）")))
+                }
+            }, firstContentTimeoutMs, TimeUnit.MILLISECONDS)
+            timeoutReference.set(deadline)
+            if (firstContent.get() || !continuation.isActive) deadline.cancel(false)
+            if (!continuation.isActive) return@suspendCancellableCoroutine
+
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    val failure = if (timedOut.get() || (e is InterruptedIOException && !firstContent.get())) {
+                        LlmException("等待模型首个输出超时（${firstContentTimeoutMs}ms）")
+                    } else {
+                        LlmException("LLM 传输失败")
+                    }
+                    finish(Result.failure(failure))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        response.use {
+                            if (!it.isSuccessful) throw LlmException("LLM HTTP ${it.code}")
+                            val body = it.body ?: throw LlmException("LLM 响应为空")
+                            val content = if (body.contentType()?.subtype.equals("event-stream", ignoreCase = true)) {
+                                parseEventStream(body.source(), ::markFirstContent, onContent, onThinking)
+                            } else {
+                                parseNonStreamingBody(body.source(), ::markFirstContent) { onContent(it) }
+                            }
+                            if (content.isBlank()) throw LlmException("LLM 响应内容为空")
+                            // A non-streaming response can contain no body bytes before parsing the content.
+                            markFirstContent()
+                            finish(Result.success(content))
+                        }
+                    } catch (error: LlmException) {
+                        finish(Result.failure(error))
+                    } catch (error: IOException) {
+                        val failure = if (timedOut.get() || (error is InterruptedIOException && !firstContent.get())) {
+                            LlmException("等待模型首个输出超时（${firstContentTimeoutMs}ms）")
+                        } else {
+                            LlmException("LLM 传输失败")
+                        }
+                        finish(Result.failure(failure))
+                    } catch (_: Exception) {
+                        finish(Result.failure(LlmException("LLM 响应无法解析")))
+                    }
+                }
+            })
         }
+    }
+
+    private fun parseEventStream(
+        source: okio.BufferedSource,
+        onFirstContent: () -> Unit,
+        onContent: (String) -> Unit,
+        onThinking: () -> Unit,
+    ): String {
+        val output = StringBuilder()
+        val eventData = StringBuilder()
+        var thinkingReported = false
+
+        fun consumeEvent(): Boolean {
+            if (eventData.isEmpty()) return false
+            val data = eventData.toString().trimEnd('\n')
+            eventData.clear()
+            if (data == DONE_EVENT) return true
+            val root = try {
+                JSONObject(data)
+            } catch (error: JSONException) {
+                throw LlmException("LLM 流式响应不是合法 JSON", error)
+            }
+            val choices = root.optJSONArray(KEY_CHOICES) ?: return false
+            for (index in 0 until choices.length()) {
+                val choice = choices.optJSONObject(index) ?: continue
+                val delta = choice.optJSONObject(KEY_DELTA) ?: choice.optJSONObject(KEY_MESSAGE) ?: continue
+                val text = contentText(delta.opt(KEY_CONTENT))
+                val reasoning = sequenceOf("reasoning_content", "reasoning", "analysis")
+                    .mapNotNull { delta.opt(it) }
+                    .any { contentText(it).isNotBlank() }
+                if (text.isNotEmpty() || reasoning) onFirstContent()
+                if (reasoning && !thinkingReported) {
+                    thinkingReported = true
+                    onThinking()
+                }
+                if (text.isNotEmpty()) {
+                    output.append(text)
+                    onContent(text)
+                }
+            }
+            return false
+        }
+
+        while (true) {
+            val line = source.readUtf8Line() ?: break
+            if (line.isEmpty()) {
+                if (consumeEvent()) break
+            } else if (line.startsWith("data:")) {
+                eventData.append(line.substringAfter("data:").trimStart()).append('\n')
+            }
+        }
+        if (eventData.isNotEmpty()) consumeEvent()
+        return output.toString()
+    }
+
+    private fun parseNonStreamingBody(
+        source: okio.BufferedSource,
+        onFirstResponseByte: () -> Unit,
+        onContent: (String) -> Unit,
+    ): String {
+        val response = Buffer()
+        while (true) {
+            val read = source.read(response, RESPONSE_CHUNK_BYTES)
+            if (read == -1L) break
+            if (read > 0) onFirstResponseByte()
+        }
+        return parseContent(response.readUtf8()).also(onContent)
+    }
+
+    private fun contentText(value: Any?): String = when (value) {
+        is String -> value
+        is JSONArray -> buildString {
+            for (index in 0 until value.length()) {
+                val item = value.optJSONObject(index)
+                append(item?.optString("text").orEmpty())
+            }
+        }
+        else -> ""
     }
 
     private fun parseContent(bodyText: String): String {
         val root = try {
             JSONObject(bodyText)
-        } catch (e: JSONException) {
-            throw LlmException("LLM 响应不是合法 JSON", e)
+        } catch (error: JSONException) {
+            throw LlmException("LLM 响应不是合法 JSON", error)
         }
         val choices = root.optJSONArray(KEY_CHOICES)
             ?: throw LlmException("LLM 响应缺少 $KEY_CHOICES")
-        if (choices.length() == 0) {
-            throw LlmException("LLM 响应 $KEY_CHOICES 为空")
-        }
+        if (choices.length() == 0) throw LlmException("LLM 响应 $KEY_CHOICES 为空")
         val message = choices.optJSONObject(0)?.optJSONObject(KEY_MESSAGE)
             ?: throw LlmException("LLM 响应缺少 $KEY_CHOICES[0].$KEY_MESSAGE")
-        val content = message.optString(KEY_CONTENT)
-        if (content.isEmpty()) {
-            throw LlmException("LLM 响应 $KEY_CONTENT 为空")
-        }
+        val content = contentText(message.opt(KEY_CONTENT))
+        if (content.isEmpty()) throw LlmException("LLM 响应 $KEY_CONTENT 为空")
         return content
     }
 
     companion object {
-        /** 与 QQNotificationListener 现网载荷一致：低温度，求稳定结构输出。 */
         const val TEMPERATURE = 0.3
-
         private const val ROLE_SYSTEM = "system"
         private const val ROLE_USER = "user"
+        private val ALLOWED_ROLES = setOf("user", "assistant")
         private const val KEY_CHOICES = "choices"
         private const val KEY_MESSAGE = "message"
+        private const val KEY_DELTA = "delta"
         private const val KEY_CONTENT = "content"
-        private const val LOCAL_API_KEY = "sk-local"
+        private const val DONE_EVENT = "[DONE]"
+        private const val RESPONSE_CHUNK_BYTES = 8_192L
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-
-        /** 与现网行为一致：仅 HTTP/1.1（本地服务端兼容）。 */
-        private val DEFAULT_CLIENT: OkHttpClient = OkHttpClient.Builder()
+        private val FIRST_CONTENT_TIMER = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "llm-first-content-timeout").apply { isDaemon = true }
+        }
+        private val DEFAULT_CLIENT = OkHttpClient.Builder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .build()
 
-        /**
-         * 从现有配置构建客户端（AiOptionsActivity 暴露的 "app_settings" 键）：
-         * local_model_enabled=true → LocalLlmManager 本地端点（含启动本地服务）；
-         * 否则读取 api_url / api_key / model_name。
-         * 配置不完整（云端三键任一为空、本地未选插件或服务启动失败）抛 [LlmException]。
-         */
+        /** Build from the shared cloud/local settings currently used throughout the app. */
         fun from(context: Context): OpenAiCompatibleClient = ModelProvider.from(context)
     }
 }

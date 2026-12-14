@@ -42,7 +42,7 @@ class RelearnToolAgentTest {
             assertEquals(setOf("name", "extensions", "description", "source"), example.keys().asSequence().toSet())
             assertEquals("txt", example.getJSONArray("extensions").getString(0))
             val request = JSONObject(user)
-            assertEquals(90_000L, timeout)
+            assertEquals(120_000L, timeout)
             assertEquals("txt", request.getJSONArray("extensions").getString(0))
             assertEquals("sample_mismatch", request.getString("failure_reason"))
             assertEquals(OLD_SOURCE.toByteArray().size, request.getJSONObject("source_summary").getInt("bytes"))

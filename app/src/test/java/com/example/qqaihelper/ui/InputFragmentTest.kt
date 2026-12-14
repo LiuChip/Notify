@@ -46,7 +46,7 @@ class InputFragmentTest {
     }
 
     @Test fun ambiguousDocumentToolsShowAnActionableErrorInsteadOfCrashing() {
-        Robolectric.buildActivity(HomeActivity::class.java).setup().use { host ->
+        Robolectric.buildActivity(ManualInputActivity::class.java).setup().use { host ->
             val activity = host.get()
             val graph = HomeActivity.graphFor(activity)
             graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
@@ -61,8 +61,6 @@ class InputFragmentTest {
                 "UPDATE tool SET status=?, approved_by=?, approved_at=? WHERE id=?",
                 arrayOf(ToolRepository.STATUS_NORMAL, "legacy-test", "2026-12-14T10:00:00Z", legacyDuplicate.id),
             )
-            activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
-                .selectedItemId = R.id.input
             activity.supportFragmentManager.executePendingTransactions()
             activity.findViewById<android.view.View>(R.id.pickDocxButton).performClick()
             val request = requireNotNull(shadowOf(activity).nextStartedActivityForResult)
@@ -117,10 +115,8 @@ class InputFragmentTest {
             override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<String>?) = 0
         })
 
-        Robolectric.buildActivity(HomeActivity::class.java).setup().use { host ->
+        Robolectric.buildActivity(ManualInputActivity::class.java).setup().use { host ->
             val activity = host.get()
-            activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
-                .selectedItemId = R.id.input
             activity.supportFragmentManager.executePendingTransactions()
             activity.findViewById<android.view.View>(R.id.learnDocumentFormatButton).performClick()
             val request = requireNotNull(shadowOf(activity).nextStartedActivityForResult)
@@ -164,10 +160,8 @@ class InputFragmentTest {
     }
 
     @Test fun packagedPdfDoesNotFallBackToAgentLearning() {
-        Robolectric.buildActivity(HomeActivity::class.java).setup().use { host ->
+        Robolectric.buildActivity(ManualInputActivity::class.java).setup().use { host ->
             val activity = host.get()
-            activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
-                .selectedItemId = R.id.input
             activity.supportFragmentManager.executePendingTransactions()
             activity.findViewById<android.view.View>(R.id.pickDocxButton).performClick()
             val request = requireNotNull(shadowOf(activity).nextStartedActivityForResult)

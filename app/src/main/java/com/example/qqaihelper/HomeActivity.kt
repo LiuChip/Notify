@@ -9,8 +9,7 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.reminder.ReminderNotifier
-import com.example.qqaihelper.ui.InputFragment
-import com.example.qqaihelper.ui.DraftInboxFragment
+import com.example.qqaihelper.ui.ConversationFragment
 import com.example.qqaihelper.ui.ScheduleFragment
 import com.example.qqaihelper.ui.SettingsFragment
 import com.example.qqaihelper.ui.ToolsFragment
@@ -21,7 +20,7 @@ import kotlinx.coroutines.launch
  * 应用主入口：纯导航壳（任务 8，DESIGN.md:80-210 四栏结构）。
  *
  * 职责边界：
- * - 只负责四栏导航（schedule/input/tools/settings）与 fragment 容器切换，
+ * - 只负责四栏导航（日程/AI 对话/工具/设置）与 fragment 容器切换，
  *   不承载业务 UI；各栏内容由对应 Fragment 自行实现（当前为占位壳）；
  * - 生命周期注意（继承自批 0 任务 7）：
  *   - AppLogger 在此初始化（用户打开 App 后最先到达的页面）；
@@ -105,8 +104,7 @@ class HomeActivity : BaseActivity() {
 
     private fun fragmentFor(itemId: Int): Fragment = when (itemId) {
         R.id.schedule -> ScheduleFragment()
-        R.id.input -> InputFragment()
-        R.id.drafts -> DraftInboxFragment()
+        R.id.chat -> ConversationFragment()
         R.id.tools -> ToolsFragment()
         R.id.settings -> SettingsFragment()
         else -> ScheduleFragment()

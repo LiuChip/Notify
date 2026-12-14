@@ -1,0 +1,108 @@
+package com.example.qqaihelper.ui
+
+import android.content.Context
+import android.os.Looper
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
+import com.example.qqaihelper.ai.LlmClient
+import com.example.qqaihelper.ai.LlmMessage
+import com.example.qqaihelper.data.ConversationStore
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ConversationViewModelTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private lateinit var store: ConversationStore
+    private lateinit var viewModelStore: ViewModelStore
+    private lateinit var viewModel: ConversationViewModel
+    private lateinit var client: RecordingClient
+
+    @Before fun setUp() {
+        context.deleteDatabase("agent_conversations.db")
+        store = ConversationStore(context)
+        client = RecordingClient()
+        viewModelStore = ViewModelStore()
+        viewModel = ViewModelProvider(viewModelStore, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                ConversationViewModel(context.applicationContext as android.app.Application, store) { client } as T
+        })[ConversationViewModel::class.java]
+        awaitCondition { !viewModel.state.value.loading }
+    }
+
+    @After fun tearDown() {
+        viewModelStore.clear()
+        context.deleteDatabase("agent_conversations.db")
+    }
+
+    @Test fun blankMessageWithoutAttachmentIsIgnored() {
+        assertFalse(viewModel.send("  "))
+        assertTrue(viewModel.state.value.messages.isEmpty())
+    }
+
+    @Test fun editingAndResendingUpdatesOneUserTurnInsteadOfAppendingADuplicate() {
+        assertTrue(viewModel.send("Original question", ConversationViewModel.ConversationAttachment("notes.txt", "source note")))
+        awaitCondition { !viewModel.state.value.sending && client.calls.size == 1 }
+        val originalUser = viewModel.state.value.messages.single { it.role == ConversationStore.ROLE_USER }
+
+        viewModel.editAndResend(originalUser.id, "Edited question")
+        awaitCondition { !viewModel.state.value.sending && client.calls.size == 2 }
+
+        val messages = viewModel.state.value.messages
+        assertEquals(1, messages.count { it.role == ConversationStore.ROLE_USER })
+        assertEquals(1, messages.count { it.role == ConversationStore.ROLE_ASSISTANT })
+        assertEquals(originalUser.id, messages.single { it.role == ConversationStore.ROLE_USER }.id)
+        val editedUser = messages.single { it.role == ConversationStore.ROLE_USER }
+        assertEquals("Edited question", editedUser.content)
+        assertEquals("notes.txt", editedUser.attachmentName)
+        assertEquals("source note", editedUser.attachmentContent)
+        assertEquals(
+            listOf("user:Edited question\n\n[用户附加文件：notes.txt]\nsource note"),
+            client.calls.last().map { "${it.role}:${it.content}" },
+        )
+        assertTrue(messages.last().events.any { it.startsWith("模型正在思考") })
+        assertTrue(messages.last().events.any { it.startsWith("模型已开始回答") })
+    }
+
+    private fun awaitCondition(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!condition() && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Condition was not met before timeout", condition())
+    }
+
+    private class RecordingClient : LlmClient {
+        val calls = mutableListOf<List<LlmMessage>>()
+
+        override suspend fun complete(system: String, user: String, timeoutMs: Long): String = "answer"
+
+        override suspend fun completeConversation(
+            system: String,
+            messages: List<LlmMessage>,
+            timeoutMs: Long,
+            onContent: (String) -> Unit,
+            onThinking: () -> Unit,
+        ): String {
+            calls += messages
+            onThinking()
+            onContent("Answer")
+            return "Answer"
+        }
+    }
+}

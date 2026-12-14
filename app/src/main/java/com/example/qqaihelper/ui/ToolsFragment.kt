@@ -226,7 +226,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         }
 
         fun delete(tool: ToolRepository.Tool, versionCount: Int) {
-            if (mutating || versionCount <= 0 || !graph.thirdPartyToolPolicy.isEnabled()) return
+            if (mutating || versionCount <= 0 || tool.builtin) return
             mutating = true
             var confirmed = false
             val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -238,7 +238,6 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                     scope.launch {
                         try {
                             withContext(Dispatchers.IO) {
-                                check(graph.thirdPartyToolPolicy.isEnabled())
                                 ToolRecovery(repository).deleteLineage(tool.id, versionCount)
                             }
                             showMessage(R.string.tools_delete_success)
@@ -450,13 +449,14 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                     }
                     rows.forEach { (tool, canReview, lineageCount) ->
                         val canRecover = thirdPartyEnabled && !mutating && !tool.builtin && tool.status == ToolRepository.STATUS_STALE
+                        val canDelete = !mutating && !tool.builtin
                         val canReviewNew = thirdPartyEnabled && !mutating && !tool.builtin &&
                             tool.status == ToolRepository.STATUS_PENDING && tool.predecessorId == null
                         catalog.addTool(tool, repository, canReview, { review(tool) },
                             if (canReviewNew) ({ reviewPending(tool) }) else null,
                             if (canRecover) ({ relearn(tool) }) else null,
                             if (canRecover) ({ repair(tool) }) else null,
-                            if (canRecover && lineageCount > 0) ({ delete(tool, lineageCount) }) else null) { id, enabled ->
+                            if (canDelete && lineageCount > 0) ({ delete(tool, lineageCount) }) else null) { id, enabled ->
                             if (mutating) return@addTool
                             mutating = true
                             scope.launch {

@@ -75,7 +75,7 @@ class ToolLearningAgentTest {
         var enabled = true
         val client = object : LlmClient {
             override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
-                assertEquals(90_000L, timeoutMs)
+                assertEquals(120_000L, timeoutMs)
                 enabled = false
                 return """{"name":"Course reader","extensions":["course"],"description":"Read course schedules","source":"# generated"}"""
             }

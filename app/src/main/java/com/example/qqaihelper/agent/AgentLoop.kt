@@ -7,12 +7,12 @@ import java.io.IOException
 import java.io.StringReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -61,7 +61,7 @@ class AgentLoop(
             val allowed = tools.mapTo(mutableSetOf()) { it.name }
             val system = systemPrompt(tools)
             val preflightItems = preflightContext?.let { read ->
-                withTimeoutOrNull(ROUND_TIMEOUT_MS) { read().getJSONArray("items") }
+                withTimeoutOrNull(FIRST_CONTENT_TIMEOUT_MS) { read().getJSONArray("items") }
                     ?: throw AgentLoopFailure("Calendar context read timed out")
             }
             preflightItems?.let { onRead(it.length()) }
@@ -85,24 +85,18 @@ class AgentLoop(
                 round++
                 val progress = "Calendar proposal round $round"
                 if (!runState.progress(runId, round, progress)) throw CancellationException("Proposal is no longer active")
-                val result = withTimeoutOrNull(ROUND_TIMEOUT_MS) {
-                    onProgress(RunProgress(runId, RunStatus.PROPOSING, round, progress))
-                    val request = JSONObject().put("request", input).put("observations", observations)
-                    effectiveItems?.let { request.put("effective_items", it) }
-                    val serializedRequest = request.toString()
-                    enforceRequestBudget(system, serializedRequest, effectiveItems?.length() ?: 0)
-                    val reply = parse(model.complete(system, serializedRequest, ROUND_TIMEOUT_MS))
-                    currentCoroutineContext().ensureActive()
-                    if (reply is Reply.Tool) {
-                        if (reply.name !in allowed) throw AgentPermissionDenied(reply.name, RunPhase.PROPOSE)
-                        if (RESERVED_ARGS.any(reply.args::has)) throw AgentLoopFailure("Tool arguments cannot select a transaction or phase")
-                        val result = dispatcher.dispatch(tid, reply.name, reply.args)
-                        observations.put(JSONObject().put("tool", reply.name).put("result", result))
-                    }
-                    reply
-                } ?: run {
-                    failureStatus = "Calendar proposal round timed out"
-                    throw AgentLoopFailure(failureStatus)
+                onProgress(RunProgress(runId, RunStatus.PROPOSING, round, progress))
+                val request = JSONObject().put("request", input).put("observations", observations)
+                effectiveItems?.let { request.put("effective_items", it) }
+                val serializedRequest = request.toString()
+                enforceRequestBudget(system, serializedRequest, effectiveItems?.length() ?: 0)
+                val result = parse(model.complete(system, serializedRequest, FIRST_CONTENT_TIMEOUT_MS))
+                currentCoroutineContext().ensureActive()
+                if (result is Reply.Tool) {
+                    if (result.name !in allowed) throw AgentPermissionDenied(result.name, RunPhase.PROPOSE)
+                    if (RESERVED_ARGS.any(result.args::has)) throw AgentLoopFailure("Tool arguments cannot select a transaction or phase")
+                    val toolResult = dispatcher.dispatch(tid, result.name, result.args)
+                    observations.put(JSONObject().put("tool", result.name).put("result", toolResult))
                 }
                 currentCoroutineContext().ensureActive()
                 when (result) {
@@ -222,7 +216,7 @@ class AgentLoop(
     }
 
     private companion object {
-        const val ROUND_TIMEOUT_MS = 60_000L
+        const val FIRST_CONTENT_TIMEOUT_MS = 120_000L
         /** Hard ceiling for serialized system + user prompt UTF-8 bytes. */
         const val MAX_REQUEST_BYTES = 1_048_576
         // All loop instances serialize access to staging through cancellation cleanup.

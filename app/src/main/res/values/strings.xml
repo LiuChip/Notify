@@ -45,8 +45,7 @@
 
     <!-- ================ 四栏导航（任务 8） ================ -->
     <string name="tab_schedule">日程</string>
-    <string name="tab_input">录入</string>
-    <string name="tab_drafts">草稿箱</string>
+    <string name="tab_chat">AI 对话</string>
     <string name="draft_inbox_empty">暂无待确认草稿</string>
     <string name="draft_accept">确认</string>
     <string name="draft_dismiss">忽略</string>
@@ -54,6 +53,29 @@
     <string name="draft_content_preview">原文：%1$s\n建议：%2$s</string>
     <string name="draft_inspect_content">原文：%1$s\n建议内容：%2$s\n原因：%3$s\n\n确认只会标记为已审阅，不会自动写入日程。</string>
     <string name="tab_tools">工具</string>
+    <string name="permission_center_title">权限管理</string>
+    <string name="permission_center_intro">仅在使用对应功能时申请。特殊权限会跳转到 Android 系统设置。</string>
+    <string name="permission_runtime_title">运行时权限</string>
+    <string name="permission_special_title">系统特殊访问</string>
+    <string name="permission_notification_label">通知权限</string>
+    <string name="permission_notification_action">申请通知权限</string>
+    <string name="permission_microphone_label">麦克风</string>
+    <string name="permission_microphone_action">申请录音权限</string>
+    <string name="permission_calendar_label">日历读写</string>
+    <string name="permission_calendar_action">申请日历权限</string>
+    <string name="permission_listener_label">通知读取权限</string>
+    <string name="permission_listener_action">打开通知读取设置</string>
+    <string name="permission_alarm_label">精确提醒</string>
+    <string name="permission_alarm_action">打开精确提醒设置</string>
+    <string name="permission_overlay_label">悬浮窗</string>
+    <string name="permission_overlay_action">打开悬浮窗设置</string>
+    <string name="permission_status_granted">%1$s：已授权</string>
+    <string name="permission_status_missing">%1$s：未授权</string>
+    <string name="permission_status_unavailable">%1$s：当前系统无需单独授权</string>
+    <string name="permission_open_settings_failed">无法打开系统设置页面。</string>
+    <string name="permission_open_settings_button">权限管理</string>
+    <string name="permission_denied_hint">权限未授予。你可以稍后在系统应用设置中开启。</string>
+    <string name="permission_open_app_settings">打开系统设置</string>
     <string name="tab_settings">设置</string>
     <string name="schedule_placeholder">日程页（占位）—— 批 1 任务 13 接入分组日程</string>
     <string name="schedule_search_hint">搜索标题、内容或来源</string>

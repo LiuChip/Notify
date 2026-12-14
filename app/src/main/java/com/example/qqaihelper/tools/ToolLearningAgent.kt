@@ -9,7 +9,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -36,9 +35,7 @@ class ToolLearningAgent(
             .put("extension", normalized)
             .put("brief_description", summary)
             .toString()
-        val response = withTimeout(TIMEOUT_MS) {
-            llm.complete(SYSTEM_PROMPT + proposalFormat(listOf(normalized)), request, TIMEOUT_MS)
-        }
+        val response = llm.complete(SYSTEM_PROMPT + proposalFormat(listOf(normalized)), request, FIRST_CONTENT_TIMEOUT_MS)
         val candidate = decode(response, normalized)
 
         currentCoroutineContext().ensureActive()
@@ -126,7 +123,7 @@ class ToolLearningAgent(
     }
 
     private companion object {
-        const val TIMEOUT_MS = 90_000L
+        const val FIRST_CONTENT_TIMEOUT_MS = 120_000L
         const val MAX_SUMMARY_LENGTH = 500
         const val MAX_NAME_LENGTH = 80
         const val MAX_DESCRIPTION_LENGTH = 160

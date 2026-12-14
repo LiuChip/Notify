@@ -17,10 +17,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * 任务 8：五栏 XML 导航壳与 DayNight（Robolectric）。
+ * 任务 8：四栏 XML 导航壳与 DayNight（Robolectric）。
  *
  * 行为契约（DESIGN.md:80-210）：
- * - HomeActivity 是纯导航壳：BottomNavigationView 恰好五项 schedule/input/drafts/tools/settings；
+ * - HomeActivity 是纯导航壳：BottomNavigationView 恰好四项 schedule/chat/tools/settings；
  * - 点击切换 fragmentContainer 内的 Fragment（按 tag，不叠加重复）；
  * - 默认选中 schedule；重建（配置变更）后保留选中项；
  * - 主题 values 与 values-night 均以 Theme.Material3.DayNight.NoActionBar 为 parent：
@@ -52,16 +52,15 @@ class HomeNavigationTest {
     }
 
     @Test
-    fun bottomNavHasExactlyFiveTabsInDeclaredOrder() {
+    fun bottomNavHasExactlyFourTabsInDeclaredOrder() {
         launchHome().use { scenario ->
             scenario.onActivity { activity ->
                 val menu = bottomNavOf(activity).menu
-                assertEquals(5, menu.size())
+                assertEquals(4, menu.size())
                 assertEquals(R.id.schedule, menu.getItem(0).itemId)
-                assertEquals(R.id.input, menu.getItem(1).itemId)
-                assertEquals(R.id.drafts, menu.getItem(2).itemId)
-                assertEquals(R.id.tools, menu.getItem(3).itemId)
-                assertEquals(R.id.settings, menu.getItem(4).itemId)
+                assertEquals(R.id.chat, menu.getItem(1).itemId)
+                assertEquals(R.id.tools, menu.getItem(2).itemId)
+                assertEquals(R.id.settings, menu.getItem(3).itemId)
             }
         }
     }
@@ -73,10 +72,9 @@ class HomeNavigationTest {
             scenario.onActivity { activity ->
                 val menu = bottomNavOf(activity).menu
                 assertEquals("日程", menu.getItem(0).title.toString())
-                assertEquals("录入", menu.getItem(1).title.toString())
-                assertEquals("草稿箱", menu.getItem(2).title.toString())
-                assertEquals("工具", menu.getItem(3).title.toString())
-                assertEquals("设置", menu.getItem(4).title.toString())
+                assertEquals("AI 对话", menu.getItem(1).title.toString())
+                assertEquals("工具", menu.getItem(2).title.toString())
+                assertEquals("设置", menu.getItem(3).title.toString())
             }
         }
     }
@@ -88,10 +86,9 @@ class HomeNavigationTest {
             scenario.onActivity { activity ->
                 val menu = bottomNavOf(activity).menu
                 assertEquals("Schedule", menu.getItem(0).title.toString())
-                assertEquals("Input", menu.getItem(1).title.toString())
-                assertEquals("Drafts", menu.getItem(2).title.toString())
-                assertEquals("Tools", menu.getItem(3).title.toString())
-                assertEquals("Settings", menu.getItem(4).title.toString())
+                assertEquals("AI Chat", menu.getItem(1).title.toString())
+                assertEquals("Tools", menu.getItem(2).title.toString())
+                assertEquals("Settings", menu.getItem(3).title.toString())
             }
         }
     }
@@ -121,8 +118,7 @@ class HomeNavigationTest {
                 assertTrue(currentFragment(activity) is ScheduleFragment)
 
                 val expected: List<Pair<Int, Class<out Fragment>>> = listOf(
-                    R.id.input to InputFragment::class.java,
-                    R.id.drafts to DraftInboxFragment::class.java,
+                    R.id.chat to ConversationFragment::class.java,
                     R.id.tools to ToolsFragment::class.java,
                     R.id.settings to SettingsFragment::class.java,
                     R.id.schedule to ScheduleFragment::class.java
@@ -143,6 +139,19 @@ class HomeNavigationTest {
                     assertEquals(1, fragmentActivityOf(activity).supportFragmentManager.fragments.size)
                 }
                 assertEquals(0, fragmentActivityOf(activity).supportFragmentManager.backStackEntryCount)
+            }
+        }
+    }
+
+    @Test
+    fun settingsExposePermissionManagementEntry() {
+        launchHome().use { scenario ->
+            scenario.onActivity { activity ->
+                bottomNavOf(activity).selectedItemId = R.id.settings
+                fragmentActivityOf(activity).supportFragmentManager.executePendingTransactions()
+                activity.findViewById<android.view.View>(R.id.permissionCenterButton).performClick()
+                val intent = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
+                assertEquals(com.example.qqaihelper.ui.PermissionCenterActivity::class.java.name, intent.component?.className)
             }
         }
     }

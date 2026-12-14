@@ -5,18 +5,16 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
-import android.widget.TextView
-import com.example.qqaihelper.ai.ModelSettingsViewModel
 import com.example.qqaihelper.AiOptionsActivity
 import com.example.qqaihelper.LogViewerActivity
-import com.example.qqaihelper.MainActivity
+import com.example.qqaihelper.ModelEndpointActivity
 import com.example.qqaihelper.R
-import com.example.qqaihelper.ui.RulesActivity
-import com.example.qqaihelper.SettingsActivity
+import com.example.qqaihelper.ai.ModelSettingsViewModel
 
-/** Settings hub for current security, profile, model-provider and legacy configuration screens. */
+/** Settings hub with first-party entry points; retired legacy home screens are not linked here. */
 class SettingsFragment : Fragment() {
 
     override fun onCreateView(
@@ -26,7 +24,9 @@ class SettingsFragment : Fragment() {
     ): View = inflater.inflate(R.layout.fragment_settings, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
+        view.findViewById<View>(R.id.permissionCenterButton).setOnClickListener {
+            startActivity(Intent(requireContext(), PermissionCenterActivity::class.java))
+        }
         view.findViewById<View>(R.id.securitySettingsButton).setOnClickListener {
             startActivity(Intent(requireContext(), SecuritySettingsActivity::class.java))
         }
@@ -36,20 +36,18 @@ class SettingsFragment : Fragment() {
         view.findViewById<View>(R.id.captureRulesSettingsButton).setOnClickListener {
             startActivity(Intent(requireContext(), RulesActivity::class.java))
         }
-        view.findViewById<View>(R.id.legacyMainActivityButton).setOnClickListener {
-            startActivity(Intent(requireContext(), MainActivity::class.java))
+        view.findViewById<View>(R.id.modelEndpointSettingsButton).setOnClickListener {
+            startActivity(Intent(requireContext(), ModelEndpointActivity::class.java))
         }
-        view.findViewById<View>(R.id.legacySettingsButton).setOnClickListener {
-            startActivity(Intent(requireContext(), SettingsActivity::class.java))
-        }
-        view.findViewById<View>(R.id.modelProviderSettingsButton).setOnClickListener {
+        view.findViewById<View>(R.id.localModelSettingsButton).setOnClickListener {
             startActivity(Intent(requireContext(), AiOptionsActivity::class.java))
         }
-        renderModelProviderSummary(view)
-        view.findViewById<View>(R.id.legacyLogViewerButton).setOnClickListener {
+        view.findViewById<View>(R.id.logViewerButton).setOnClickListener {
             startActivity(Intent(requireContext(), LogViewerActivity::class.java))
         }
+        renderModelProviderSummary(view)
     }
+
     override fun onResume() {
         super.onResume()
         view?.let(::renderModelProviderSummary)

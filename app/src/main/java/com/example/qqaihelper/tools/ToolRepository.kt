@@ -409,7 +409,7 @@ class ToolRepository(
 
     internal fun thirdPartyLineageCount(toolId: Long): Int {
         val root = get(toolId) ?: return 0
-        if (root.builtin || root.status != STATUS_STALE) return 0
+        if (root.builtin) return 0
         return helper.readableDatabase.rawQuery(
             "WITH RECURSIVE lineage(id) AS (" +
                 "SELECT id FROM tool WHERE id=? UNION " +
@@ -421,7 +421,7 @@ class ToolRepository(
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
     }
 
-    /** Deletes the full predecessor-linked lineage around a stale third-party version. */
+    /** Deletes the full predecessor-linked lineage around a user-selected third-party version. */
     internal fun deleteThirdPartyLineage(toolId: Long, expectedVersionCount: Int? = null): Int {
         val db = helper.writableDatabase
         val directory = ensurePrivateToolsDirectory()
@@ -433,7 +433,7 @@ class ToolRepository(
             db.beginTransaction()
             try {
                 val root = get(toolId) ?: throw NoSuchElementException("Unknown tool: $toolId")
-                check(!root.builtin && root.status == STATUS_STALE) { "Only stale third-party tools can be deleted" }
+                check(!root.builtin) { "Built-in tools cannot be deleted" }
                 chain = db.rawQuery(
                     "WITH RECURSIVE lineage(id) AS (" +
                         "SELECT id FROM tool WHERE id=? UNION " +

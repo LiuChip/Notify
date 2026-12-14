@@ -140,24 +140,22 @@ class AgentLoopTest {
         assertEquals(64, h.state.state.value.round)
     }
 
-    @Test fun roundDeadlineIncludesDispatchAndRestartsForEachRound() = runBlocking {
+    @Test fun firstContentDeadlineDoesNotLimitToolExecutionAfterModelReply() = runBlocking {
         val clock = VirtualDeadlines()
         val h = Harness(dispatch = { awaitCancellation() })
-        val model = Model(listOf("planning", CALL)) { clock.elapseBy(30_000) }
-        var failure: AgentLoopFailure? = null
+        val model = Model(listOf(CALL)) { clock.elapseBy(30_000) }
         val job = launch(clock, start = CoroutineStart.UNDISPATCHED) {
-            failure = expectFailure { h.loop(model).propose("organize") }
+            h.loop(model).propose("organize")
         }
-        assertEquals(60_000L, clock.now)
-        assertEquals(listOf(60_000L, 60_000L), model.budgets)
-        clock.elapseBy(29_999)
-        assertTrue(job.isActive)
+        assertEquals(30_000L, clock.now)
+        assertEquals(listOf(120_000L), model.budgets)
+        clock.elapseBy(120_000)
+        assertTrue("the first-content deadline must not wrap tool execution", job.isActive)
         assertTrue(h.discarded.isEmpty())
-        clock.elapseBy(1)
-        job.join()
-        assertNotNull(failure)
+        job.cancelAndJoin()
+        assertTrue(job.isCancelled)
         assertEquals(listOf(TID), h.discarded)
-        assertEquals(RunStatus.FAILED, h.state.state.value.status)
+        assertEquals(RunStatus.ROLLED_BACK, h.state.state.value.status)
     }
 
     @Test fun cancellationDiscardsStagingAndPropagates() = runBlocking {

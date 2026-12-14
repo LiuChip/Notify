@@ -48,6 +48,9 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".DraftInboxActivity"
+            android:exported="false" />
+        <activity
             android:name=".MainActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize">
@@ -66,6 +69,15 @@
         <activity
             android:name=".AiOptionsActivity"
             android:exported="false" />
+        <activity
+            android:name=".ModelEndpointActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".ui.ManualInputActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.PermissionCenterActivity" android:exported="false" />
         <activity android:name=".ui.SecuritySettingsActivity" android:exported="false" />
         <activity android:name=".ui.ProfileActivity" android:exported="false" />
         <activity android:name=".ui.RulesActivity" android:exported="false" />

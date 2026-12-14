@@ -63,6 +63,39 @@ class ToolsFragmentTest {
     }
 
     @Test
+    fun usersCanDeleteThirdPartyToolsWithoutEnablingAgentExecution() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val graph = HomeActivity.graphFor(context)
+        val tool = graph.toolRepository.create("Manual delete", listOf("txt"), "test", "print('x')", builtin = false)
+        val source = File(tool.scriptPath)
+        assertTrue(source.isFile)
+
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            scenario.openToolsTab()
+            scenario.awaitToolsText("Delete tool")
+            scenario.onActivity { activity ->
+                val matches = ArrayList<View>()
+                activity.toolsView().findViewsWithText(matches, "Delete tool", View.FIND_VIEWS_WITH_TEXT)
+                matches.single().performClick()
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            var dialog: AlertDialog? = null
+            do {
+                shadowOf(Looper.getMainLooper()).idle()
+                dialog = ShadowDialog.getLatestDialog() as? AlertDialog
+                if (dialog?.isShowing == true) break
+                Thread.sleep(10)
+            } while (System.nanoTime() < deadline)
+            assertTrue("Delete confirmation should appear", dialog?.isShowing == true)
+            scenario.onActivity { dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+            scenario.awaitToolsText("Manual delete", present = false)
+        }
+        assertEquals(null, graph.toolRepository.get(tool.id))
+        assertFalse(source.exists())
+        assertFalse(graph.thirdPartyToolPolicy.isEnabled())
+    }
+
+    @Test
     fun emptyCatalogShowsAnEmptyState() {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             scenario.openToolsTab()
@@ -117,7 +150,7 @@ class ToolsFragmentTest {
             scenario.awaitToolsText(tool.name)
             scenario.onActivity { activity ->
                 val catalog = activity.findViewById<View>(R.id.toolsCatalogRows)
-                assertEquals(listOf(tool.name, ".docx, .odt", tool.description), visibleText(catalog))
+                assertEquals(listOf(tool.name, ".docx, .odt", tool.description, "Delete tool"), visibleText(catalog))
                 val title = ArrayList<View>()
                 catalog.findViewsWithText(title, tool.name, View.FIND_VIEWS_WITH_TEXT)
                 assertFalse("Tool metadata itself is inert", title.single().isClickable)
@@ -319,7 +352,7 @@ class ToolsFragmentTest {
             val candidate = repository.createReplacement(original.id, original.extensions, original.description, "# replacement")
             scenario.openToolsTab()
 
-            var dialog = scenario.openCatalogDialog("Delete tool")
+            var dialog = scenario.openCatalogDialog("Delete tool", "Delete chain")
             val prompt = visibleText(dialog.window!!.decorView)
             assertTrue(prompt.any { it.contains("2 linked versions") })
             assertTrue(prompt.any { it.contains("cannot be undone") })
@@ -327,7 +360,7 @@ class ToolsFragmentTest {
             assertTrue(repository.get(original.id) != null)
             assertTrue(repository.get(candidate.id) != null)
 
-            dialog = scenario.openCatalogDialog("Delete tool")
+            dialog = scenario.openCatalogDialog("Delete tool", "Delete chain")
             scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
             scenario.awaitToolsText(original.name, present = false)
             assertEquals(null, repository.get(original.id))
@@ -434,12 +467,26 @@ class ToolsFragmentTest {
 
     private fun ActivityScenario<HomeActivity>.openReview(): AlertDialog = openCatalogDialog("Review replacement")
 
-    private fun ActivityScenario<HomeActivity>.openCatalogDialog(action: String): AlertDialog {
+    private fun ActivityScenario<HomeActivity>.openCatalogDialog(action: String, toolName: String? = null): AlertDialog {
         awaitToolsText(action)
         onActivity { activity ->
-            val matches = ArrayList<View>()
-            activity.toolsView().findViewsWithText(matches, action, View.FIND_VIEWS_WITH_TEXT)
-            matches.single().performClick()
+            val root = activity.toolsView()
+            val actionView = if (toolName == null) {
+                val matches = ArrayList<View>()
+                root.findViewsWithText(matches, action, View.FIND_VIEWS_WITH_TEXT)
+                matches.single()
+            } else {
+                val titleMatches = ArrayList<View>()
+                root.findViewsWithText(titleMatches, toolName, View.FIND_VIEWS_WITH_TEXT)
+                var row: View? = titleMatches.first()
+                while (row?.parent != null && row.parent !== activity.findViewById<View>(R.id.toolsCatalogRows)) {
+                    row = row.parent as? View
+                }
+                val matches = ArrayList<View>()
+                row?.findViewsWithText(matches, action, View.FIND_VIEWS_WITH_TEXT)
+                matches.single()
+            }
+            actionView.performClick()
         }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         do {

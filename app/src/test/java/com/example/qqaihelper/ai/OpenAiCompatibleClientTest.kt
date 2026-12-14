@@ -35,13 +35,14 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 任务 9：OpenAI 兼容 LlmClient 传输层（无真网，MockWebServer 4.12.0 与 OkHttp 4.12.0 对齐）。
  *
  * 行为契约：
  * - POST 到配置的 chat/completions 端点，载荷 model + messages[system,user] + temperature，
- *   Authorization: Bearer <key>，超时作用于整个调用（callTimeout）；
+ *   Authorization: Bearer <key>；首输出超时不限制首输出后的流式生成；
  * - 成功返回 choices[0].message.content；
  * - HTTP 401/500、超时、网络失败、空 choices、非 JSON 响应全部抛受控 LlmException（不崩溃），
  *   且异常消息不泄露密钥（REVIEW：密钥日志不打印 key）。
@@ -151,6 +152,7 @@ class OpenAiCompatibleClientTest {
         assertEquals("user", userMessage.getString("role"))
         assertEquals(USER, userMessage.getString("content"))
         assertEquals(0.3, body.getDouble("temperature"), 1e-9)
+        assertTrue("streaming must be requested to detect the first generated content", body.getBoolean("stream"))
     }
 
     @Test
@@ -321,11 +323,149 @@ class OpenAiCompatibleClientTest {
     }
 
     @Test
-    fun timeoutSurfacesLlmExceptionBeforeDelayedServerResponds() {
-        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse =
-                MockResponse().setBody("late").setBodyDelay(1500, TimeUnit.MILLISECONDS)
+    fun thinkingTokenDisablesFirstOutputDeadlineDuringIdleGapBeforeAnswer() = runBlocking {
+        val listener = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val thinkingEvent = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Let me think\"}}]}\n\n"
+        val answerEvents = "data: {\"choices\":[{\"delta\":{\"content\":\"Answer\"}}]}\n\ndata: [DONE]\n\n"
+        val fullBody = (thinkingEvent + answerEvents).toByteArray(Charsets.UTF_8)
+        val serverFailure = arrayOfNulls<Throwable>(1)
+        val serverThread = Thread {
+            try {
+                listener.accept().use { socket ->
+                    socket.soTimeout = 5_000
+                    val input = socket.getInputStream()
+                    fun readHttpLine(): String {
+                        val bytes = java.io.ByteArrayOutputStream()
+                        while (true) {
+                            val byte = input.read()
+                            if (byte < 0 || byte == '\n'.code) break
+                            if (byte != '\r'.code) bytes.write(byte)
+                        }
+                        return bytes.toString(Charsets.US_ASCII.name())
+                    }
+                    var requestBodyLength = 0
+                    while (true) {
+                        val line = readHttpLine()
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                            requestBodyLength = line.substringAfter(':').trim().toInt()
+                        }
+                    }
+                    var remaining = requestBodyLength
+                    val requestBuffer = ByteArray(4096)
+                    while (remaining > 0) {
+                        val read = input.read(requestBuffer, 0, minOf(remaining, requestBuffer.size))
+                        if (read < 0) error("Client closed before its request body was complete")
+                        remaining -= read
+                    }
+
+                    val output = socket.getOutputStream()
+                    output.write(
+                        ("HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: text/event-stream\r\n" +
+                            "Content-Length: ${fullBody.size}\r\n" +
+                            "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                    )
+                    output.flush()
+                    output.write(thinkingEvent.toByteArray(Charsets.UTF_8))
+                    output.flush()
+                    // Simulate a model that emits its first reasoning token, then thinks silently
+                    // for much longer than the first-output timeout before returning answer tokens.
+                    Thread.sleep(1_500)
+                    output.write(answerEvents.toByteArray(Charsets.UTF_8))
+                    output.flush()
+                }
+            } catch (failure: Throwable) {
+                serverFailure[0] = failure
+            }
+        }.apply { start() }
+
+        val sawThinking = AtomicBoolean(false)
+        val startedAt = System.nanoTime()
+        try {
+            val content = OpenAiCompatibleClient(
+                "http://127.0.0.1:${listener.localPort}/v1/chat/completions", API_KEY, MODEL
+            ).completeConversation(
+                SYSTEM,
+                listOf(LlmMessage("user", USER)),
+                timeoutMs = 300,
+                onThinking = { sawThinking.set(true) },
+            )
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+            assertEquals("Answer", content)
+            assertTrue("the first reasoning token should be surfaced", sawThinking.get())
+            assertTrue("an idle gap after the first token must not time out; elapsed=${elapsedMs}ms", elapsedMs > 300)
+        } finally {
+            listener.close()
+            serverThread.join(2_000)
         }
+        assertEquals(null, serverFailure[0])
+    }
+
+    @Test
+    fun firstResponseByteDisablesTheBudgetForLegacyNonStreamingResponses() {
+        val listener = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val responseBody = """{"choices":[{"message":{"content":"A delayed full answer"}}]}"""
+        val serverThread = Thread {
+            listener.accept().use { socket ->
+                val input = socket.getInputStream()
+                fun readHttpLine(): String {
+                    val bytes = java.io.ByteArrayOutputStream()
+                    while (true) {
+                        val byte = input.read()
+                        if (byte < 0 || byte == '\n'.code) break
+                        if (byte != '\r'.code) bytes.write(byte)
+                    }
+                    return bytes.toString(Charsets.US_ASCII.name())
+                }
+                var contentLength = 0
+                while (true) {
+                    val line = readHttpLine()
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                        contentLength = line.substringAfter(':').trim().toInt()
+                    }
+                }
+                repeat(contentLength) { if (input.read() < 0) error("incomplete test request") }
+                val output = socket.getOutputStream()
+                output.write(
+                    ("HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: application/json\r\n" +
+                        "Content-Length: ${responseBody.toByteArray().size}\r\n" +
+                        "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                )
+                output.flush()
+                output.write(responseBody.substring(0, 1).toByteArray())
+                output.flush()
+                Thread.sleep(1_500)
+                output.write(responseBody.substring(1).toByteArray())
+                output.flush()
+            }
+        }.apply { start() }
+
+        val startedAt = System.nanoTime()
+        try {
+            val result = runBlocking {
+                OpenAiCompatibleClient("http://127.0.0.1:${listener.localPort}/v1/chat/completions", API_KEY, MODEL)
+                    .complete(SYSTEM, USER, timeoutMs = 300)
+            }
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+            assertEquals("A delayed full answer", result)
+            assertTrue("body completion should exceed the first-byte budget", elapsedMs > 300)
+        } finally {
+            listener.close()
+            serverThread.join(2_000)
+        }
+    }
+
+    @Test
+    fun timeoutAppliesOnlyUntilTheFirstGeneratedStreamToken() {
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"late\"}}]}\n\n")
+                .setBodyDelay(1500, TimeUnit.MILLISECONDS)
+        )
 
         val startedAt = System.nanoTime()
         try {
@@ -336,7 +476,7 @@ class OpenAiCompatibleClientTest {
         }
         val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
         assertTrue(
-            "callTimeout 应在服务端 1500ms 延迟前提前失败，实际耗时 ${elapsedMs}ms",
+            "首个流式 token 等待超时应在服务端 1500ms 延迟前失败，实际耗时 ${elapsedMs}ms",
             elapsedMs < 1400
         )
     }

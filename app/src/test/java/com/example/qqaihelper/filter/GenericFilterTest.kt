@@ -24,7 +24,7 @@ class GenericFilterTest {
 
     @Test fun partialReplyDropsOnlyTheExplicitlyRejectedMessage() = runBlocking {
         val filter = GenericFilter(client { _, user, timeout ->
-            assertEquals(5_000L, timeout)
+            assertEquals(120_000L, timeout)
             val body = JSONObject(user)
             assertEquals("Keep appointments", body.getString("rule"))
             val entries = body.getJSONArray("messages")
@@ -34,8 +34,8 @@ class GenericFilterTest {
         assertEquals(listOf(false, true, true), filter.filter(rule, messages).map { it.keep })
     }
 
-    @Test fun stalledClientKeepsTheWholeBatch() = runBlocking {
-        val filter = GenericFilter(client { _, _, _ -> awaitCancellation() })
+    @Test fun firstContentTimeoutKeepsTheWholeBatch() = runBlocking {
+        val filter = GenericFilter(client { _, _, _ -> throw LlmException("first content timeout") })
         assertEquals(listOf(true, true, true), filter.filter(rule, messages).map { it.keep })
     }
 
