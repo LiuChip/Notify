@@ -39,7 +39,9 @@ class PythonOrganizerWriterTest {
     @Test fun refusesInvalidRepliesAndCleansUp() {
         val requests = folder.newFolder("requests")
         for (result in listOf(
+            PythonResult.Unavailable,
             PythonResult.TimedOut,
+            PythonResult.OutputLimitExceeded,
             PythonResult.Completed(1, "{\"item_ids\":[]}", "private diagnostic"),
             PythonResult.Completed(0, "{\"item_ids\":[1.0]}", ""),
             PythonResult.Completed(0, "{\"item_ids\":[1,1]}", ""),
@@ -48,9 +50,16 @@ class PythonOrganizerWriterTest {
             val writer = PythonOrganizerWriter(File(folder.root, "organize_undo.py"), requests, object : PythonRunner {
                 override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult = result
             })
-            assertThrows(AgentLoopFailure::class.java) {
+            val failure = assertThrows(AgentLoopFailure::class.java) {
                 runBlocking { writer.execute(File(folder.root, "schedule.db"), JSONObject()) }
             }
+            val expected = when (result) {
+                PythonResult.Unavailable -> " (unavailable)"
+                PythonResult.TimedOut -> " (timeout)"
+                PythonResult.OutputLimitExceeded -> " (output limit)"
+                is PythonResult.Completed -> if (result.exitCode == 0) "" else " (exit 1)"
+            }
+            assertEquals("Python organizer writer failed$expected", failure.message)
             assertEquals(0, requests.listFiles()!!.size)
         }
     }

@@ -24,9 +24,9 @@ internal class PythonBeginTransaction(
             TIMEOUT_MS
         )
         currentCoroutineContext().ensureActive()
-        if (result !is PythonResult.Completed || result.exitCode != 0) reject()
+        val stdout = result.organizerOutput("begin-transaction")
         val reply = try {
-            val parser = JSONTokener(result.stdout)
+            val parser = JSONTokener(stdout)
             val value = parser.nextValue() as? org.json.JSONObject ?: reject()
             if (generateSequence { if (parser.more()) parser.next() else null }.any { it !in " \t\r\n" }) reject()
             value
@@ -44,9 +44,9 @@ internal class PythonBeginTransaction(
             TIMEOUT_MS
         )
         currentCoroutineContext().ensureActive()
-        if (result !is PythonResult.Completed || result.exitCode != 0) rejectRollback()
+        val stdout = result.organizerOutput("rollback-transaction")
         val reply = try {
-            val parser = JSONTokener(result.stdout)
+            val parser = JSONTokener(stdout)
             val value = parser.nextValue() as? org.json.JSONObject ?: rejectRollback()
             if (generateSequence { if (parser.more()) parser.next() else null }.any { it !in " \t\r\n" }) rejectRollback()
             value

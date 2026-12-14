@@ -41,9 +41,9 @@ internal suspend fun readOrganizerRows(
     fun reject(): Nothing = throw AgentLoopFailure("Python organizer $key query failed")
     val result = runner.run(listOf("python3", script.absolutePath, database.absolutePath) + arguments, 5_000L)
     currentCoroutineContext().ensureActive()
-    if (result !is PythonResult.Completed || result.exitCode != 0) reject()
+    val stdout = result.organizerOutput("organizer $key query")
     try {
-        val parser = JSONTokener(result.stdout)
+        val parser = JSONTokener(stdout)
         val reply = parser.nextValue() as? JSONObject ?: reject()
         while (parser.more()) if (parser.next() !in " \t\r\n") reject()
         if (reply.length() != 2 || reply.opt("ok") != true) reject()

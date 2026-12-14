@@ -29,8 +29,8 @@ internal class PythonOrganizerWriter(
                 5_000L
             )
             currentCoroutineContext().ensureActive()
-            if (result !is PythonResult.Completed || result.exitCode != 0) reject()
-            return decode(result.stdout)
+            val stdout = result.organizerOutput("organizer writer")
+            return decode(stdout)
         } catch (_: IOException) {
             reject()
         } finally {

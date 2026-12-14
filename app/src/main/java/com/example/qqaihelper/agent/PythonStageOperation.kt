@@ -16,9 +16,9 @@ internal class PythonStageOperation(private val script: File, private val runner
             5_000L
         )
         currentCoroutineContext().ensureActive()
-        if (result !is PythonResult.Completed || result.exitCode != 0) reject()
+        val stdout = result.organizerOutput("stage-operation")
         val reply = try {
-            val parser = JSONTokener(result.stdout)
+            val parser = JSONTokener(stdout)
             val value = parser.nextValue() as? JSONObject ?: reject()
             while (parser.more()) if (parser.next() !in " \t\r\n") reject()
             value

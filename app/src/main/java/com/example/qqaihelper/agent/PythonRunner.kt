@@ -11,3 +11,14 @@ sealed interface PythonResult {
     data object TimedOut : PythonResult
     data object OutputLimitExceeded : PythonResult
 }
+
+/** Fixed operation labels only. Child output and paths can contain private data. */
+internal fun PythonResult.organizerOutput(operation: String): String {
+    val reason = when (this) {
+        PythonResult.Unavailable -> "unavailable"
+        PythonResult.TimedOut -> "timeout"
+        PythonResult.OutputLimitExceeded -> "output limit"
+        is PythonResult.Completed -> if (exitCode == 0) return stdout else "exit $exitCode"
+    }
+    throw AgentLoopFailure("Python $operation failed ($reason)")
+}
