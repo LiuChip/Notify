@@ -58,6 +58,12 @@ ui.CaptureRulesSettingsIntegrationTest
 
 暂停时已卸载四个隔离包。恢复后普通 shell 两次安装自动化包均返回 `INSTALL_FAILED_USER_RESTRICTED: Invalid apk`，两个 APK 的 v2 签名验证通过。复查只剩原应用。新版本仍需安装、重建私有测试素材、重复模型测试及在同版 APK 上完成全部 291 项。
 
+### API 35 ARM64 只读模拟器补测（2026-12-14）
+
+手机解锁后，流式和文件方式普通安装均仍返回 `INSTALL_FAILED_USER_RESTRICTED: Invalid apk`。手机端接收的两包 SHA-256 均与主机一致。未更改手机安装策略。相同安装包在 API 35 模拟器安装成功，自动化应用 SHA-256 为 `6287593cbb98c229004fb5e013a13230635ca5ef081b3ef5da214901f53487c7`，测试包为 `e6643f1b53798e1fc133e3f5250c288f2c55622b39464fa91dc5d2037dceae54`。
+
+同版 APK 枚举 291 项，按方法核对 276 项通过。常规 217、Python 43、离线音频 1、本地模型 3 项全部通过，其中真实模型组耗时 386.272 秒（含校验和解压）。界面 12 项通过，剩余 15 项中，整理页重建等待超时后由脚本停止，日程撤销后 10 秒内列表未移除条目（数据库已标删除，闹钟已撤销），另有 13 项未获完整结果。因 Mac 可用空间下降关闭只读模拟器，不保存快照。此轮不合并至 API 37 真机统计。
+
 ## 第二轮主机复验
 
 应用 JVM 83 套 523 项及本地模型模块 1 套 2 项通过，失败、错误、跳过均为 0。`HomeNavigationTest` 新增 5 个 Robolectric API 26 用例，覆盖启动、五栏、切换、重建与主题。Python 145 项和 132 个子测试通过。lint、Debug、未签名 Release、AndroidTest APK 构建成功。主机使用 JDK 17 和本地依赖缓存运行以下命令。
