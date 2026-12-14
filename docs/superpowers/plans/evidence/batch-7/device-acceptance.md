@@ -124,3 +124,7 @@ git diff --check
 | **合计** | **291/291** |
 
 对分组日志进行唯一测试名交叉审计：291 个唯一测试，0 个重复，0 个失败；所有分组均以 `INSTRUMENTATION_CODE: -1` 正常结束。常规组中曾观察到 NoActive/后台冻结暂停，恢复后仍完整通过，未将暂停误记为产品失败。此前日程撤销后的空事件容器修复已包含在该版 APK 中，真机复测通过。
+
+### 原包当前构建冷启动补充
+
+在完整隔离验收后，以普通 shell 冷启动 `com.example.qqaihelper/.HomeActivity`，系统返回 `Status: ok`、`LaunchState: COLD`、`TotalTime: 843 ms`；3 秒后焦点仍在 `HomeActivity`，最近 2500 条 logcat 未发现该包的 `FATAL EXCEPTION` 或 `Process: com.example.qqaihelper` 崩溃记录。该次只验证启动，不清理或修改原包数据。
