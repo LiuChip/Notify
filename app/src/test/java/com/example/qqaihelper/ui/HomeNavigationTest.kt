@@ -17,17 +17,17 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * 任务 8：四栏 XML 导航壳与 DayNight（Robolectric）。
+ * 任务 8：五栏 XML 导航壳与 DayNight（Robolectric）。
  *
  * 行为契约（DESIGN.md:80-210）：
- * - HomeActivity 是纯导航壳：BottomNavigationView 恰好四项 schedule/input/tools/settings；
+ * - HomeActivity 是纯导航壳：BottomNavigationView 恰好五项 schedule/input/drafts/tools/settings；
  * - 点击切换 fragmentContainer 内的 Fragment（按 tag，不叠加重复）；
  * - 默认选中 schedule；重建（配置变更）后保留选中项；
  * - 主题 values 与 values-night 均以 Theme.Material3.DayNight.NoActionBar 为 parent：
  *   日间解析浅色 Material3 调色板、夜间解析深色调色板（colorPrimary 必须不同）。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [26, 35])
 class HomeNavigationTest {
 
     private fun launchHome(): ActivityScenario<HomeActivity> =
@@ -52,7 +52,7 @@ class HomeNavigationTest {
     }
 
     @Test
-    fun bottomNavHasExactlyFourTabsInDeclaredOrder() {
+    fun bottomNavHasExactlyFiveTabsInDeclaredOrder() {
         launchHome().use { scenario ->
             scenario.onActivity { activity ->
                 val menu = bottomNavOf(activity).menu
