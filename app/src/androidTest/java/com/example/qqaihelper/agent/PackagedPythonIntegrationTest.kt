@@ -102,6 +102,44 @@ class PackagedPythonIntegrationTest {
         }
     }
 
+    @Test fun apkRuntimePreservesPagesAcrossLongPdfChunks() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("packagedPython") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "long-pdf-").toFile()
+        val graph = AppGraph(context)
+        try {
+            val source = File(root, "schedule.pdf")
+            val paint = android.graphics.Paint().apply { textSize = 11f }
+            val document = android.graphics.pdf.PdfDocument()
+            try {
+                for (number in 1..60) {
+                    val page = document.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(612, 792, number).create())
+                    repeat(28) { row ->
+                        page.canvas.drawText("Meeting on day $number with the planning team", 20f, 25f + row * 20f, paint)
+                    }
+                    document.finishPage(page)
+                }
+                source.outputStream().use { document.writeTo(it) }
+            } finally {
+                document.close()
+            }
+            val previews = File(root, "previews")
+            graph.documentAdapter(DocumentFormat.PDF, previews).parse { source.inputStream() }.use { preview ->
+                assertTrue(preview.chunks.size > 1)
+                assertEquals((1..60).toList(), preview.chunks.flatMap { it.startPage..it.endPage })
+                val pages = preview.chunks.flatMap { it.pageTexts }
+                assertEquals(60, pages.size)
+                pages.forEachIndexed { index, text ->
+                    assertEquals(28, text.lines().count { it.trim() == "Meeting on day ${index + 1} with the planning team" })
+                }
+            }
+            assertTrue(checkNotNull(previews.list()).isEmpty())
+        } finally {
+            graph.close()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun apkRuntimePreviewsXlsx() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("packagedPython") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()

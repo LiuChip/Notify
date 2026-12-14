@@ -30,16 +30,17 @@ Gradle checks that the expected files exist and verifies the ZIP's SHA-256 befor
 
 ## Verify startup on Android
 
-With an ARM64 Android test device or emulator attached, run the opt-in startup check against the same verified payload:
+Use a disposable ARM64 test target for the opt-in startup check. The connected task manages installation and removal of the automation package. For shared phones, see the [isolated device procedure](../../docs/superpowers/plans/evidence/batch-7/device-acceptance.md).
 
 ```sh
 bash ./gradlew :app:connectedDebugAndroidTest \
+  -PacceptanceTarget=automation \
   -PtermuxPayloadDir="$OUT" \
   -Pandroid.testInstrumentationRunnerArguments.class=com.example.qqaihelper.agent.PackagedPythonIntegrationTest \
   -Pandroid.testInstrumentationRunnerArguments.packagedPython=true
 ```
 
-Check that the current suite reports eight passing tests and zero skips. It opens the digest and archive from the installed APK, starts the interpreter with the app's normal loader and runner, and checks script execution, SSL initialization, zlib, SQLite, organizer transaction rollback, and DOCX, PDF, and XLSX previews. Repeat the suite with the pinned Termux build intended for release and record its provenance separately.
+Check that the current suite reports nine passing tests and zero skips. It opens the digest and archive from the installed APK, starts the interpreter with the app's normal loader and runner, and checks script execution, SSL initialization, zlib, SQLite, organizer transaction rollback, and DOCX, PDF, and XLSX previews. A generated 60-page PDF checks chunk boundaries, page order, all 28 lines per page and workspace cleanup. Repeat the suite with the pinned Termux build intended for release and record its provenance separately.
 
 ## Reproducibility and safety
 

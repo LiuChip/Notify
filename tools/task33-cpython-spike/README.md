@@ -174,3 +174,15 @@ fi
 ```
 
 Verified at `5a79b3e`: build and lint succeeded; the APK passed the archive integrity check and contained none of the staged probe entries. This is a packaging isolation check, not a production runtime test.
+
+## Isolated device QA payload (2026-12-14)
+
+`build_qa_payload.py` takes the CPython 3.14.4 Android ARM64 release tarball from Python.org and a **new** output directory. It verifies SHA-256 `410fff96f47d818136f91f79c8f83202e1364aeaab2022d00fa70e53007ebde1` before reading the archive, keeps the CPython license beside the output, maps the APK extensions used by `TermuxPythonRunner`, and invokes the bootstrap verifier. The tested NDK was 27.2.12479018 with its LLVM `bin` directory on `PATH`. Use Python 3.9+.
+
+```sh
+python3 tools/task33-cpython-spike/build_qa_payload.py "$CPYTHON_TARBALL" .tooling/device-qa
+bash gradlew -PacceptanceTarget=automation -PtermuxPayloadDir=.tooling/device-qa \
+  :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+Use `-PacceptanceTarget=manual` with `:app:assembleDebug` for the separate interactive QA build. Keep this runtime local to debug verification. The Gradle payload property also affects Release when supplied, so omit it from ordinary builds. The QA archive reproduced SHA-256 `d56ed7a1334d9bfbee20d1cd63c4d1350eae08b3d05ea833c368d2ce2bdf8ed6` on the test host. The release Termux toolchain, provenance and distribution notices have separate gates in [BUILD.md](../termux/BUILD.md).
