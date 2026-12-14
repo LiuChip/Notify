@@ -1,8 +1,8 @@
 # Android 真机验收记录（2026-12-14）
 
-截至 `04c7d2f`，最新隔离 APK 在 Android 17（API 37、arm64-v8a）上通过全部 284 项自动化测试。正式发布和真实服务验收仍有缺口，见文末。
+第一轮截至 `04c7d2f`，隔离 APK 在 Android 17（API 37、arm64-v8a）上通过全部 284 项自动化测试。正式发布和真实服务验收仍有缺口，见文末。
 
-## 结果核对
+## 第一轮结果核对
 
 | 范围 | 结果 | 计数口径 |
 | --- | --- | --- |
@@ -14,7 +14,7 @@
 
 用 `-e log true` 枚举最终 APK 中的测试方法，按 `类名#方法名` 对照实际运行结果。两个分组没有交集，合计与清单完全一致。只计 `INSTRUMENTATION_STATUS_CODE: 0` 且运行以 `INSTRUMENTATION_CODE: -1` 正常结束的测试。枚举、旧 APK、失败后重试、被主动停止的轮次均不额外计数。早期界面连续启动曾在第 8 项等待，主动终止产生的 `Process crashed` 没有计作自发崩溃。未确定连续启动等待的具体原因。
 
-## 已验证的行为
+## 第一轮已验证的行为
 
 - 手工 QA 和自动化分包。更新手工包后首页连续 40 秒保持前台。另一次显式冷启动耗时 855 毫秒，10、20、30 秒采样均为同一进程、首页位于前台。历史原包有一条 2026-11-27 退出记录为异常崩溃，缺少堆栈，原因仍未确定。原包未更新、清理或卸载。
 - 日程与通知使用测试数据。`OrganizeProductionIntegrationTest` 验证了 40 条有效日程、预览、取消、提交和撤销，以及独立进程死亡后的草案回滚与已提交事务恢复。`NotificationBurstDeviceTest` 通过两个来源的 60 条输入验证了 6 批过滤和 SQLite 统计。模型回复由测试提供。`SqliteBackupTest` 覆盖本地备份往返、旧版本、异常和重复还原，提醒测试包含真实闹钟设置与撤销。
@@ -27,7 +27,7 @@
 1. 按 [QA 载荷说明](../../../../../tools/task33-cpython-spike/README.md#isolated-device-qa-payload-2026-12-14) 构建。使用固定摘要的 CPython 3.14.4 Android ARM64 包，重建产物与实测载荷的标准库 ZIP 及原生文件逐字节一致，`verify_bootstrap.sh` 通过。使用 NDK 27.2.12479018 构建 QA 启动器。手机自带的 Python 模块未参与测试。
 2. 先核对 APK 包名和测试目标。手工交互使用 `.acceptance`（messageAIHelper QA），自动化只使用 `.automation`（messageAIHelper AUTOTEST）和 `.automation.test`。自动化会重建测试数据库，不能指向真实用户数据。该设备默认 ADB 身份为 UID 0，本轮通过 `/system/bin/su 2000` 降至普通 shell，使用 `pm install -r -t -S` 流式更新隔离包。没有调整全局调试模式或自动授予通知权限。
 3. 在自动化包的私有 `files/qa-fixtures` 准备 `jfk.wav`、`jfk.m4a` 和 `ggml-base.bin`。模型 SHA-256 为 `60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe`。在普通 shell 运行 `am instrument -w -r -e packagedPython true -e offlineSpeech true`，添加下述过滤参数，最后接 `com.example.qqaihelper.automation.test/androidx.test.runner.AndroidJUnitRunner`。
-4. 后台用 `-e notClass` 排除下列类或方法，逗号连接，每项加前缀 `com.example.qqaihelper.`。界面组逐项用 `-e class` 指定完整类名和方法，每次先启动 `com.example.qqaihelper.automation/com.example.qqaihelper.HomeActivity`。没有后台白名单时，可对非界面测试选用 `-e listener com.example.qqaihelper.ForegroundTestListener` 显示 Debug 进度页。本轮未使用该监听器。
+4. 后台用 `-e notClass` 排除下列类或方法，逗号连接，每项加前缀 `com.example.qqaihelper.`。界面组逐项用 `-e class` 指定完整类名和方法，每次先启动 `com.example.qqaihelper.automation/com.example.qqaihelper.HomeActivity`。没有后台白名单时，可对非界面测试选用 `-e listener com.example.qqaihelper.ForegroundTestListener` 显示 Debug 进度页。第一轮未使用该监听器。
 
 ```text
 agent.OrganizeProductionIntegrationTest#activityRecreationKeepsPendingReviewUntilExplicitConfirmation
@@ -41,10 +41,29 @@ ui.ProfileSettingsIntegrationTest
 ui.CaptureRulesSettingsIntegrationTest
 ```
 
-主机使用 JDK 17 和本地依赖缓存运行以下命令。
+## 第二轮扩展验收
+
+隔离 APK 枚举得到 291 项。新增的 7 项包括 2 项备份与提醒、1 项 HTTP 连接中断、1 项模糊时间证据和 3 项本地模型测试。第一轮 284 项的通过数不计入第二轮。
+
+- `BackupAndBootDeviceTest` 在私有 FileProvider URI 通过生产导出、导入入口连续还原两次，验证原提醒恢复和新增提醒移除。直接调用 `BootReceiver`，验证只重建未完成任务的提醒。没有重启整机或调用系统文件选择器。
+- `TextInputIntegrationTest` 通过本机回环连接中断 HTTP 响应，检查原文可编辑、允许重试、没有日程或草稿写入。没有切换手机网络。
+- `LocalModelDeviceTest` 仅在 `.automation` 包且显式传入 `-e localModel true` 时运行。使用 `models.json` 中 `qwen2.5-1.5b-mnn` 对应的 `files/qa-fixtures/qa-qwen15.zip`，SHA-256 为 `0a1d3074acf5b6437d046b5f03cd57aeac6cad4cb16f09a0068a57ab62a2960a`。运行前确认不存在同名已安装插件。每组校验和解压一次，每项分别清理推理实例、恢复偏好并重置隔离数据库。新生成的源码只供审阅，不自动批准或执行。重学的前序脚本是固定的 `print('fixture')`。
+- 首次非界面运行在第 114 项被手动中止。此前 105 项返回成功、8 项失败。前台复测仍有 6 项 Python 整理失败，另有 1 项本地分析超时、1 项重学输出格式不合规。用户同时在批量安装其他应用，具体影响未单独测量。没有降低解析或审批要求，也没有延长模型总调用时限。
+
+### 第二轮实测与恢复工作记录
+
+按每个方法最近一次正常结束的正式测试结果统计，累计 289/291 通过。常规后台 217/217、Python 与整理 43/43、界面 27/27、离线音频 1/1、本地模型 1/3。结果来自多次构建和分组复测。生成和重学 `.course` 的正式复测仍有格式错误。
+
+诊断运行中，插件路径含系统别名，原绝对路径检查跳过了推理配置。改用规范化插件目录作比较，临时配置采用 greedy 并关闭重复对话模板，3 个真实本地模型方法在 42.095 秒内通过。已移除诊断代码，进一步限制为仅匹配固定版本和出厂配置 SHA-256。回归测试先复现修改线程数仍被覆盖，再验证自定义配置、版本、原文件和异常清理。
+
+暂停时已卸载四个隔离包。恢复后普通 shell 两次安装自动化包均返回 `INSTALL_FAILED_USER_RESTRICTED: Invalid apk`，两个 APK 的 v2 签名验证通过。复查只剩原应用。新版本仍需安装、重建私有测试素材、重复模型测试及在同版 APK 上完成全部 291 项。
+
+## 第二轮主机复验
+
+应用 JVM 83 套 523 项及本地模型模块 1 套 2 项通过，失败、错误、跳过均为 0。`HomeNavigationTest` 新增 5 个 Robolectric API 26 用例，覆盖启动、五栏、切换、重建与主题。Python 145 项和 132 个子测试通过。lint、Debug、未签名 Release、AndroidTest APK 构建成功。主机使用 JDK 17 和本地依赖缓存运行以下命令。
 
 ```sh
-bash gradlew --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease :app:assembleDebugAndroidTest
+bash gradlew --offline :localllm:testDebugUnitTest :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease :app:assembleDebugAndroidTest
 pytest -q app/src/test/python tools/termux/test_packaging.py tools/test_check_no_bundled_ocr.py
 git diff --check
 ```
@@ -53,8 +72,8 @@ git diff --check
 
 | 产物 | SHA-256 |
 | --- | --- |
-| Debug | `5e130fd66107a89391050888ac6796c4954a1bd201ccafd35451b432c8316c3c` |
-| 未签名 Release | `4cdb83aa7a8bcb8ab7b440d9c8935c17d01e0263c836e9e0f1467329554110e0` |
+| Debug | `f1d4aae7afe76ff747da3fdddf787f1dde7d6bbede5872b7f6174ad8b72c5d3c` |
+| 未签名 Release | `5a332a7eaede4d5fca9001c9e106429d357197c0e2d0c72df60b5367c6994fc8` |
 
 ## 尚未完成的验收
 
