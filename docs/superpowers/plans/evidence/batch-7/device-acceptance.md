@@ -98,3 +98,29 @@ git diff --check
 - 使用保持唤醒、关闭锁屏干扰的 API 35 ARM64 只读模拟器定向复测界面组。撤销测试稳定复现“数据库已软删除、闹钟已撤销，但列表保留空事件容器”的 UI 问题；已在 `ScheduleViewModel` 中过滤无有效条目的事件容器，并以 `ScheduleViewModelTest.emptyEventContainersAreNotRendered` 回归覆盖。该单测及完整 JVM（app 与 localllm）均通过。
 - 同轮其余受焦点影响的界面项在保持唤醒后通过；整理页测试仍受 Android 权限控制器抢焦点影响，出现模型请求已完成但确认窗口未获焦点的失败，尚不能作为稳定产品失败或通过。模拟器已关闭，未保存快照。
 - 本轮 Python 全量门禁为 147 项、140 个子测试通过。工作树无未提交改动；本轮新增三个本地提交，分别记录正式 bootstrap 清单逐文件校验、空事件容器修复和本次验收补充。主机可用空间约 13 GiB；`.tooling` 约 17 GiB，暂不删除其中 SDK、缓存或测试素材。
+
+### 2026-12-14 root 安装后的同版真机完整验收
+
+经用户确认后，使用 root ADB 安装当前项目的隔离自动化包；测试执行仍降权为普通 shell UID 2000。安装前用 `aapt2 dump badging` 强制核对包名，实际目标为 `com.example.qqaihelper.automation` 和 `com.example.qqaihelper.automation.test`，没有再使用默认包名安装命令。
+
+本轮使用同一版修复后 APK，包摘要如下：
+
+| 产物 | 包名 | SHA-256 |
+| --- | --- | --- |
+| Debug automation | `com.example.qqaihelper.automation` | `1b581fc41f5bc146a330d314665214365d9a47c7fcb6290aaf0bf05460e93ab2` |
+| Debug AndroidTest | `com.example.qqaihelper.automation.test` | `ce32cb9fe84c402832030d7beb2f17ef63f7f23f7b87aa5e1b2da4cded863b` |
+
+测试素材写入自动化包私有 `files/qa-fixtures`，没有写入公共存储。四个素材均按固定 SHA-256 校验：QA Qwen ZIP `0a1d3074acf5b6437d046b5f03cd57aeac6cad4cb16f09a0068a57ab62a2960a`、Whisper base `60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe`、JFK M4A `b9d3c13c549310d86afddcec59310e227bcf9de460d3d473e8c3350761c6f054`、JFK WAV `59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e`。
+
+同一版 APK 的真机分组结果：
+
+| 组别 | 通过 |
+| --- | ---: |
+| 常规后台组 | 217/217 |
+| Python、文档、工具组 | 43/43 |
+| 离线音频 | 1/1 |
+| 本地模型 | 3/3 |
+| 界面逐项组 | 27/27 |
+| **合计** | **291/291** |
+
+对分组日志进行唯一测试名交叉审计：291 个唯一测试，0 个重复，0 个失败；所有分组均以 `INSTRUMENTATION_CODE: -1` 正常结束。常规组中曾观察到 NoActive/后台冻结暂停，恢复后仍完整通过，未将暂停误记为产品失败。此前日程撤销后的空事件容器修复已包含在该版 APK 中，真机复测通过。
