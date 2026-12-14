@@ -17,6 +17,9 @@
 
 参照 Mangi-11/Eta 的 `docs/AGENT_RUNTIME.md`（以 2026-12-15 查看时的公开版本为准）：Eta 将一轮执行建模为 provider response、assistant history、完整 tool batch、本地执行、连续 tool results 和下一轮/最终答复；工具 schema 与权限在运行时处理，新增 transcript 也会持久化。Eta README 说明聊天和系统助手入口共用 Agent Loop。
 
+
+另检查了用户指定的 `sensenova-6.8-flash-lite` 官方 API 指南：该指南明确指出，完成委托式任务需要 Agent Runtime 和工具；单独直接调用 API 不会自动获得应用控制能力。指南举例展示了普通 Chat Completions 与流式文本/思考输出，但没有说明 `tools/tool_calls` 字段支持。因此，不能仅因为端点兼容 Chat Completions 就假定该模型/provider 支持原生 Tool Calling；实现前必须通过 endpoint capability test 验证，或者由本地 Agent Runtime 明确采用受限的受控工具协议。本次未使用 API Key，也未发起模型请求。
+
 本项目代码检查结果：
 
 1. **Provider 工具协议缺失**：`LlmMessage` 只有 `role/content`；`LlmClient.completeConversation` 只返回最终字符串；`OpenAiCompatibleClient` 请求只包含 `messages`，未发送 `tools`，SSE 解码也没有聚合 `tool_calls`。
