@@ -2,6 +2,7 @@ package com.example.qqaihelper.ai
 
 import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.Event
+import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ProfileFact
 import org.json.JSONArray
@@ -33,29 +34,27 @@ object AnalysisPrompt {
     const val PROFILE_SECTION = "【用户画像】"
     const val INPUT_SECTION = "【本次输入】"
 
-    const val SYSTEM: String = """你是日程整理助手。按以下顺序工作：
+    private const val INSTRUCTIONS = """你是日程整理助手。先通读【当前有效日程】，再分析【本次输入】的正文，不凭想象补全。
+按以下规则选择 action：
+· create：新安排。简短的“时间词 + 动作 + 对象”是待办任务，type 为 task。即使没有具体日期也要记录。
+· update：已有安排的补充，target_event_id 填对应的整数事件 ID。
+· ignore：仅限与日程无关的闲聊、广告等。
+若时间与已有日程重叠，在 reason 中指出。
+"""
 
-【第一步】先通读下面的【当前有效日程】列表，理解用户已有哪些安排。
-【第二步】再阅读【本次输入】，判断它和已有日程的关系。
-【第三步】输出决策：
-  · create  新建事件（本次输入是全新安排）
-  · update  补充已有事件（本次输入是某个已有日程的细节补充，必须给 event_id）
-  · ignore  与日程无关（闲聊、广告、通知类无时间信息）
+    private const val OUTPUT = """
+只输出一个 JSON 对象，不要 Markdown 或额外文字。action、confidence、reason 必填。confidence 为 0 到 1 的数值，按实际把握判断，不确定时低于 0.7 留待人工确认。reason 简述依据。
+type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词，时间模糊时 due_text 为 null，不编造日期。无值的字段填 null，不加其他键。
+示例输入：稍后整理书架
+示例输出：
+{"action":"create","confidence":0.9,"reason":"新待办","target_event_id":null,"title":"整理书架","type":"task","content":null,"due_text":null,"due_raw":"稍后"}"""
 
-铁律：
-· 任何判断都必须建立在【当前有效日程】基础上——不许凭想象补全。
-· 若本次输入提到的时间与已有日程重叠，必须在 reason 里指出。
-· 若 update 但找不到对应 event_id，降级为 create，并在 reason 里说明。
+    const val SYSTEM = INSTRUCTIONS +
+        "若 update 但找不到对应的事件 ID，降级为 create，并在 reason 里说明。" + OUTPUT
 
-只输出一个 JSON object（不要 Markdown 围栏、不要任何多余文字），键只允许：
-{"action":"create|update|ignore","target_event_id":整数或null,"confidence":0到1的小数,"reason":"判断依据","title":字符串或null,"due_text":字符串或null,"type":"schedule|task|memo"或null,"content":字符串或null,"due_raw":字符串或null}
-未知键一律不得出现。"""
-
-    internal val NOTIFICATION_SYSTEM = SYSTEM.replace(
-        "· 若 update 但找不到对应 event_id，降级为 create，并在 reason 里说明。",
-        """· 对照有效条目的标题、正文和所属事件容器：新安排用 create，同一安排的新细节用 update 并引用已列出的容器 ID。
-           |· 含义相同且没有新增细节的重复通知用 ignore；归属不明确时降低置信度（低于 0.7）留待人工确认。""".trimMargin()
-    )
+    internal const val NOTIFICATION_SYSTEM = INSTRUCTIONS +
+        "对照有效条目的标题、正文和所属事件容器，同一安排的新细节用 update 并引用已列出的容器 ID。" +
+        "含义相同且没有新增细节的重复通知用 ignore，归属不明确时降低置信度留待人工确认。" + OUTPUT
 
     /** 组装用户提示词；[effective] 允许为空集（显式 `[]`）。 */
     fun user(
@@ -96,6 +95,9 @@ object AnalysisPrompt {
         append('\n')
         if (request.sourceApp != null) append("来源应用：").append(request.sourceApp).append('\n')
         if (request.sourceSender != null) append("来源发送者：").append(request.sourceSender).append('\n')
+        if (request.source == InputSource.TEXT) {
+            append("这是用户主动录入的日程或待办。请提取要做的事作为标题，保留时间原词。若为新待办，使用 create 和 task。仅输出决策 JSON。\n")
+        }
         append("正文：\n")
         append(request.rawContent)
     }

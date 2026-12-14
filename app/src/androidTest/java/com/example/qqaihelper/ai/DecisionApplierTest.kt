@@ -474,6 +474,17 @@ class DecisionApplierTest {
     // ==================== 矩阵 8：无日期 create → now+180 天保 due_raw ====================
 
     @Test
+    fun conflictingUnparsedTimeFieldsKeepOriginalShortInput() {
+        val text = "稍后整理书架"
+        val result = applier.apply(textRequest(text),
+            decision(title = "整理书架", dueText = "稍后", dueRaw = "书架"), emptyList())
+        val item = requireNotNull(items.get(result.itemIds.single()))
+        assertTrue(item.dueInferred)
+        assertEquals(ScheduleTime.iso(NOW + 180 * DAY), item.due)
+        assertEquals(text, item.dueRaw)
+    }
+
+    @Test
     fun noDateCreateUsesNowPlus180Days() {
         val expected = ScheduleTime.iso(NOW + 180 * DAY)
 

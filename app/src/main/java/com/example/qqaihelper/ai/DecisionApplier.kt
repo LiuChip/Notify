@@ -353,10 +353,22 @@ class DecisionApplier(
                 epoch = epoch,
                 iso = ScheduleTime.iso(epoch),
                 inferred = true,
-                dueRaw = decision.dueRaw ?: decision.dueText ?: request.rawContent,
+                dueRaw = inferredTimeSource(decision, request),
                 past = false
             )
         }
+    }
+
+    private fun inferredTimeSource(decision: Decision, request: AnalysisRequest): String {
+        val raw = decision.dueRaw ?: return decision.dueText ?: request.rawContent
+        val text = decision.dueText ?: return raw
+        // Small models may swap the time and the object. For a short manual entry with
+        // two disjoint verbatim candidates, preserve the source instead of guessing.
+        val input = request.rawContent
+        if (request.source == InputSource.TEXT && input.length <= 120 && '\n' !in input &&
+            raw.isNotBlank() && text.isNotBlank() && raw in input && text in input &&
+            raw !in text && text !in raw) return input
+        return raw
     }
 
     private fun explicitEpoch(decision: Decision): Long? {
