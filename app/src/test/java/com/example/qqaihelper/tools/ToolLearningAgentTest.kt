@@ -45,6 +45,12 @@ class ToolLearningAgentTest {
             override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
                 calls++
                 prompt = user
+                assertTrue(system.contains("80 UTF-8 bytes") && system.contains("160 UTF-8 bytes"))
+                val example = org.json.JSONObject(system.lineSequence().last())
+                assertTrue(example.getString("source").contains('\n'))
+                assertTrue(example.getString("source").contains("sys.argv[1]"))
+                assertEquals("course", example.getJSONArray("extensions").getString(0))
+                assertEquals(setOf("name", "extensions", "description", "source"), example.keys().asSequence().toSet())
                 return """{"name":"Course reader","extensions":["course"],"description":"Read course schedules","source":"# generated; must remain data"}"""
             }
         }

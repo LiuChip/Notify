@@ -36,7 +36,9 @@ class ToolLearningAgent(
             .put("extension", normalized)
             .put("brief_description", summary)
             .toString()
-        val response = withTimeout(TIMEOUT_MS) { llm.complete(SYSTEM_PROMPT, request, TIMEOUT_MS) }
+        val response = withTimeout(TIMEOUT_MS) {
+            llm.complete(SYSTEM_PROMPT + proposalFormat(listOf(normalized)), request, TIMEOUT_MS)
+        }
         val candidate = decode(response, normalized)
 
         currentCoroutineContext().ensureActive()
@@ -131,12 +133,25 @@ class ToolLearningAgent(
         const val MAX_RESPONSE_LENGTH = 70 * 1024
         val EXTENSION_PATTERN = Regex("[a-z0-9][a-z0-9+_-]{0,31}")
         val REQUIRED_FIELDS = setOf("name", "extensions", "description", "source")
-        const val SYSTEM_PROMPT = """
-            Propose one general-purpose Python document-to-Markdown parser for the requested unknown extension.
-            The source will be displayed to a person and stored as pending; it will not be run or approved now.
-            Return only JSON with exactly name, extensions, description, and source. The extension must match exactly.
-            Read only the input file path supplied as argv[1], write one JSON result to stdout, and do not use shell commands,
-            network, subprocesses, or paths outside the input/output arguments. Do not claim the source was tested.
-        """
+        const val SYSTEM_PROMPT = "Propose a local document-to-Markdown parser for the requested extension. " +
+            "Do not claim it was tested. "
     }
+}
+
+internal fun proposalFormat(extensions: List<String>): String {
+    val formats = JSONArray(extensions)
+    val example = JSONObject()
+        .put("name", "Parser name")
+        .put("extensions", formats)
+        .put("description", "One line about the parser")
+        .put("source", "import json, sys\npath = sys.argv[1]\n# Implement the parser here")
+    return "Use a short name (3 to 80 UTF-8 bytes) and one short description (up to 160 UTF-8 bytes). " +
+        "Keep the implementation concise. Omit comments, examples and explanations. " +
+        "The input file extensions are $formats. The source must be a complete Python script encoded as " +
+        "one JSON string with escaped newlines and quotes. Read only sys.argv[1] as the input file. " +
+        "No network, shell, subprocesses, or unrelated files. Print one JSON object to stdout with ok, text and " +
+        "images on success, or ok and error on failure. This proposal requires human review before execution.\n" +
+        "Return only a JSON object. Keep extensions exactly as shown. Replace name, description and source " +
+        "with your proposal. No Markdown fences. Start with { and end with }.\n" +
+        example.toString()
 }

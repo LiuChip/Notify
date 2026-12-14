@@ -34,7 +34,13 @@ class RelearnToolAgentTest {
         val stale = staleTool()
         val sample = File(directory, "sample.txt").apply { writeText("local-only sample") }
         helper.writableDatabase.execSQL("UPDATE tool SET sample_path=? WHERE id=?", arrayOf(sample.path, stale.id))
-        val agent = agent { _, user, timeout ->
+        val agent = agent { system, user, timeout ->
+            assertTrue(system.contains("80 UTF-8 bytes") && system.contains("160 UTF-8 bytes"))
+            val example = JSONObject(system.lineSequence().last())
+            assertTrue(example.getString("source").contains('\n'))
+            assertTrue(example.getString("source").contains("sys.argv[1]"))
+            assertEquals(setOf("name", "extensions", "description", "source"), example.keys().asSequence().toSet())
+            assertEquals("txt", example.getJSONArray("extensions").getString(0))
             val request = JSONObject(user)
             assertEquals(90_000L, timeout)
             assertEquals("txt", request.getJSONArray("extensions").getString(0))

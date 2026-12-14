@@ -57,10 +57,12 @@ class RelearnToolAgent(
             .put("bytes", bytes)
             .put("sha256", digest.digest().joinToString("") { "%02x".format(it) })
         val request = JSONObject()
-            .put("extensions", JSONArray(old.extensions))
             .put("source_summary", summary)
             .put("failure_reason", reason.promptValue)
-        val response = withTimeout(TIMEOUT_MS) { llm.complete(SYSTEM, request.toString(), TIMEOUT_MS) }
+            .put("extensions", JSONArray(old.extensions))
+        val response = withTimeout(TIMEOUT_MS) {
+            llm.complete(SYSTEM + proposalFormat(old.extensions), request.toString(), TIMEOUT_MS)
+        }
         val candidate = try {
             decode(response, old.extensions)
         } catch (_: java.io.IOException) {
@@ -123,11 +125,8 @@ class RelearnToolAgent(
     private companion object {
         const val TIMEOUT_MS = 90_000L
         const val MAX_SOURCE_LENGTH = 64 * 1024
-        const val SYSTEM = "Propose Python source for benign local document-to-Markdown conversion only. " +
-            "Read only the supplied document and return conversion output; no network, subprocesses, or unrelated file access. " +
-            "Standard output must be JSON with ok, text and images on success, or ok and error on failure. " +
-            "Return one JSON object with name, extensions, a one-line description and source. " +
-            "Use exactly the requested extensions. Do not return paths, commands or tool calls. " +
-            "The source summary is a fingerprint, not source code. The resulting proposal requires human review."
+        const val SYSTEM = "Propose a replacement local document-to-Markdown parser for the requested extension. " +
+            "The fingerprint and failure reason are background only. Do not copy them to the answer. " +
+            "Do not claim it was tested. "
     }
 }
