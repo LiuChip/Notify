@@ -295,7 +295,7 @@ class ScheduleDbHelperTest {
             }
             ScheduleDbHelper(context, name).use { current ->
                 val upgraded = current.writableDatabase
-                assertEquals(4, upgraded.version)
+                assertEquals(ScheduleDbHelper.DATABASE_VERSION, upgraded.version)
                 upgraded.insertOrThrow("tool", null, ContentValues().apply {
                     put("name", "parser")
                     put("description", "replacement")

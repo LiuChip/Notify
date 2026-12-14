@@ -90,6 +90,7 @@ android {
 
     defaultConfig {
         applicationId = "com.example.qqaihelper"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 37
         versionCode = 9
@@ -116,6 +117,17 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Instrumentation owns its database and may finish activities between tests.
+            when (val target = providers.gradleProperty("acceptanceTarget").orNull) {
+                null -> Unit
+                "manual", "automation" -> {
+                    applicationIdSuffix = if (target == "manual") ".acceptance" else ".automation"
+                    manifestPlaceholders["appLabel"] = if (target == "manual") "messageAIHelper QA" else "messageAIHelper AUTOTEST"
+                }
+                else -> error("acceptanceTarget must be manual or automation")
+            }
+        }
         release {
             if (hasSigningConfig) {
                 signingConfig = signingConfigs.getByName("release")

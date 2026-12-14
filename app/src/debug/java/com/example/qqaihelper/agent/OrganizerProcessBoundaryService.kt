@@ -1,8 +1,8 @@
 package com.example.qqaihelper.agent
 
-import android.app.Activity
+import android.app.Service
 import android.content.Intent
-import android.os.Bundle
+import android.os.Binder
 import com.example.qqaihelper.ai.LlmClient
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.ui.OrganizeUndoVault
@@ -10,45 +10,34 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 
-/** Test-only activity in a named process for process-death recovery instrumentation. */
-class OrganizerProcessBoundaryActivity : Activity() {
-    @Volatile private var graph: AppGraph? = null
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+/** Test-only bound service in a named process for process-death recovery instrumentation. */
+class OrganizerProcessBoundaryService : Service() {
+    override fun onBind(intent: Intent): Binder {
         Thread {
             val operation = intent.getStringExtra(ACTION_EXTRA)
             val result = runCatching { perform(intent) }
             val token = intent.getStringExtra(TOKEN_EXTRA) ?: error("Missing fixture token")
             val pid = android.os.Process.myPid()
             if (operation == ACTION_APPLY && result.isSuccess) {
-                // The test kills this process after the commit and before Activity acknowledgement.
+                // The test kills this process after the commit and before the normal acknowledgement.
                 publish("$token.committed", JSONObject(result.getOrThrow()).put("pid", pid).toString())
             } else {
                 val payload = result.getOrElse { "ERROR:${it.javaClass.simpleName}:${it.message}" }
                 publish(token, JSONObject().put("pid", pid).put("result", payload).toString())
             }
-            if (operation == ACTION_STAGE || operation == ACTION_APPLY) {
-                try { Thread.sleep(Long.MAX_VALUE) } catch (_: InterruptedException) { }
-            }
-            runOnUiThread {
-                setResult(if (result.isSuccess) RESULT_OK else RESULT_CANCELED, Intent()
-                    .putExtra(RESULT_EXTRA, result.getOrElse { "${it.javaClass.simpleName}: ${it.message}" })
-                    .putExtra(PID_EXTRA, android.os.Process.myPid()))
-                finish()
-            }
         }.start()
+        return Binder()
     }
 
     private fun publish(name: String, payload: String) {
-        val temporary = File.createTempFile("organizer-signal-", ".tmp", cacheDir)
+        val temporary = File(cacheDir, "${name.removeSuffix(".committed")}.tmp")
         temporary.writeText(payload)
         check(temporary.renameTo(File(cacheDir, name))) { "Cannot publish fixture signal $name" }
     }
 
     private fun perform(intent: Intent): String {
         val appGraph = AppGraph(this)
-        graph = appGraph
+        activeGraph = appGraph
         return try {
             val vault = OrganizeUndoVault(File(noBackupFilesDir, VAULT_DIR))
             when (intent.getStringExtra(ACTION_EXTRA)) {
@@ -102,21 +91,20 @@ class OrganizerProcessBoundaryActivity : Activity() {
                 else -> error("Unknown process fixture action")
             }
         } finally {
-            if (intent.getStringExtra(ACTION_EXTRA) == ACTION_RECOVER) appGraph.close()
+            if (intent.getStringExtra(ACTION_EXTRA) == ACTION_RECOVER) {
+                appGraph.close()
+                activeGraph = null
+            }
         }
     }
 
-    override fun onDestroy() {
-        graph?.close()
-        super.onDestroy()
-    }
-
     companion object {
+        // Keep handles alive even after unbinding, until the fixture process is killed.
+        @Volatile private var activeGraph: AppGraph? = null
+
         const val ACTION_EXTRA = "fixture_action"
         const val ID_EXTRA = "transaction_id"
         const val TOKEN_EXTRA = "fixture_token"
-        const val PID_EXTRA = "fixture_pid"
-        const val RESULT_EXTRA = "fixture_result"
         const val ACTION_STAGE = "stage"
         const val ACTION_APPLY = "apply"
         const val ACTION_RECOVER = "recover"

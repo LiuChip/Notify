@@ -1,23 +1,14 @@
 package com.example.qqaihelper.ai
 
-import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
-import android.os.Build
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.core.app.ActivityScenario
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.action.ViewActions.click
-import androidx.test.espresso.assertion.ViewAssertions.matches
-import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
-import androidx.test.espresso.matcher.ViewMatchers.Visibility
-import androidx.test.espresso.matcher.ViewMatchers.withId
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.reminder.ReminderScheduler
@@ -474,25 +465,7 @@ class TextInputIntegrationTest {
 
     @Test
     fun productionCreateSchedulesRealAlarmAndScheduleButtonUndoesIt() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
-                "pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}"
-            ).close()
-            val permissionDeadline = System.currentTimeMillis() + 5_000L
-            while (System.currentTimeMillis() < permissionDeadline &&
-                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                Thread.sleep(20)
-            }
-            check(
-                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED
-            ) { "测试环境未授予 POST_NOTIFICATIONS，无法验证提醒发布前置条件" }
-        }
+        // Scheduling and undo exercise the alarm, without publishing a notification or changing permissions.
         val graph = HomeActivity.graphFor(context)
         val request = AnalysisRequest(InputSource.TEXT, "下周提交材料", null, null, null)
         val decision = Decision(
@@ -529,11 +502,7 @@ class TextInputIntegrationTest {
     private fun awaitScheduleUndo(itemId: Long) {
         val deadline = System.currentTimeMillis() + 10_000L
         while (System.currentTimeMillis() < deadline) {
-            val refreshed = graphContainsNoItem(itemId)
-            if (refreshed) {
-                onView(withId(R.id.scheduleEmpty)).check(matches(withEffectiveVisibility(Visibility.VISIBLE)))
-                return
-            }
+            if (graphContainsNoItem(itemId)) return
             Thread.sleep(20)
         }
         throw AssertionError(
@@ -554,7 +523,7 @@ class TextInputIntegrationTest {
             }.getOrNull()
             val list = activity?.findViewById<RecyclerView>(R.id.scheduleList)
             rendered = list?.adapter?.let { adapter ->
-                adapter.itemCount == 0 && activity.findViewById<android.view.View>(R.id.scheduleEmpty).visibility == android.view.View.VISIBLE
+                adapter.itemCount == 0 && activity.findViewById<android.view.View>(R.id.scheduleEmpty).isShown
             } == true
         }
         return rendered && HomeActivity.graphFor(context).items.get(itemId)?.deletedAt != null
