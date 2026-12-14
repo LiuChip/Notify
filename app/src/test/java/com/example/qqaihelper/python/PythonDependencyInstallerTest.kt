@@ -1,6 +1,6 @@
 package com.example.qqaihelper.python
 
-import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.security.MessageDigest
@@ -27,6 +27,17 @@ class PythonDependencyInstallerTest {
         assertEquals(installed, PythonDependencyInstaller(root).install(hash) { error("must reuse verified install") })
     }
 
+    @Test fun installsActualDocumentAssetIncludingEtXmlfileLicense() {
+        val archive = File("src/main/assets/python-dependencies.zip")
+        val installed = PythonDependencyInstaller(temporary.newFolder()).install(sha(archive.readBytes())) {
+            archive.inputStream()
+        }
+        assertTrue(installed.resolve("et_xmlfile-2.0.0.dist-info/LICENCE.python").length() > 0)
+        for (module in listOf("openpyxl", "et_xmlfile", "pypdf", "defusedxml")) {
+            assertTrue(installed.resolve("$module/__init__.py").isFile)
+        }
+    }
+
     @Test fun rejectsHashMismatchAndCleansStaging() {
         val root = temporary.newFolder("packages")
         val bytes = archive("mod.py" to byteArrayOf(1))
@@ -38,6 +49,7 @@ class PythonDependencyInstallerTest {
         val cases = listOf(
             archive("../escape.py" to byteArrayOf(1)),
             archive("mod.py" to byteArrayOf(0x7f, 0x45, 0x4c, 0x46)),
+            archive("mod/LICENCE.python" to byteArrayOf(1)),
             archive("native.so" to byteArrayOf(1)),
         )
         cases.forEachIndexed { index, bytes ->

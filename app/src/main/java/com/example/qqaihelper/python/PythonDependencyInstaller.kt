@@ -111,7 +111,7 @@ internal class PythonDependencyInstaller(private val root: File) {
         val lock = Any()
         val hashPattern = Regex("[0-9a-f]{64}")
         val DIST_INFO_FILES = setOf("INSTALLER", "METADATA", "RECORD", "REQUESTED", "WHEEL")
-        val DIST_INFO_LICENSE_FILES = setOf("LICENSE", "LICENCE", "COPYING", "NOTICE", "AUTHORS")
+        val DIST_INFO_LICENSE_FILES = setOf("LICENSE", "LICENCE", "LICENCE.python", "COPYING", "NOTICE", "AUTHORS")
         val ELF_MAGIC = byteArrayOf(0x7f, 0x45, 0x4c, 0x46)
         const val MAX_ARCHIVE_BYTES = 16L * 1024 * 1024
         const val MAX_EXTRACTED_BYTES = 48L * 1024 * 1024
