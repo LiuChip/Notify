@@ -71,7 +71,7 @@ class ConversationStore(context: Context) {
     fun latestSession(): ConversationSession? = sessions().firstOrNull()
 
     fun messages(sessionId: String): List<ConversationMessage> = helper.readableDatabase.rawQuery(
-        "SELECT id,session_id,role,content,events_json,complete,created_at,attachment_name,attachment_content FROM chat_message WHERE session_id=? ORDER BY id",
+        "SELECT id,session_id,role,content,events_json,complete,created_at,attachment_name,attachment_content,tool_history FROM chat_message WHERE session_id=? ORDER BY id",
         arrayOf(sessionId)
     ).use { cursor ->
         buildList {
@@ -86,6 +86,7 @@ class ConversationStore(context: Context) {
                     createdAt = cursor.getLong(6),
                     attachmentName = cursor.getString(7),
                     attachmentContent = cursor.getString(8),
+                    toolHistory = cursor.getString(9),
                 )
             )
         }
@@ -122,12 +123,13 @@ class ConversationStore(context: Context) {
         return id
     }
 
-    fun updateAssistant(id: Long, content: String, events: List<String>, complete: Boolean) {
+    fun updateAssistant(id: Long, content: String, events: List<String>, complete: Boolean, toolHistory: String = "[]") {
         helper.writableDatabase.update(
             "chat_message",
             ContentValues().apply {
                 put("content", content)
                 put("events_json", encodeEvents(events))
+                put("tool_history", toolHistory)
                 put("complete", if (complete) 1 else 0)
             },
             "id=? AND role=?",
@@ -209,6 +211,7 @@ data class ConversationMessage(
     val createdAt: Long,
     val attachmentName: String?,
     val attachmentContent: String?,
+    val toolHistory: String = "[]",
 )
 
 private class ConversationDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, VERSION) {
@@ -231,7 +234,8 @@ private class ConversationDatabase(context: Context) : SQLiteOpenHelper(context,
                 complete INTEGER NOT NULL CHECK(complete IN (0,1)),
                 created_at INTEGER NOT NULL,
                 attachment_name TEXT,
-                attachment_content TEXT
+                attachment_content TEXT,
+                tool_history TEXT NOT NULL DEFAULT '[]'
             )
         """.trimIndent())
         db.execSQL("CREATE INDEX chat_message_session_order ON chat_message(session_id,id)")
@@ -239,12 +243,12 @@ private class ConversationDatabase(context: Context) : SQLiteOpenHelper(context,
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
-            // Reserved for future schema changes; version 1 has no previous installations.
+            db.execSQL("ALTER TABLE chat_message ADD COLUMN tool_history TEXT NOT NULL DEFAULT '[]'")
         }
     }
 
     companion object {
         private const val DATABASE_NAME = "agent_conversations.db"
-        private const val VERSION = 1
+        private const val VERSION = 2
     }
 }

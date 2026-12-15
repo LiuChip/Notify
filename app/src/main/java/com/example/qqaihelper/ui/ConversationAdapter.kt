@@ -9,6 +9,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import com.example.qqaihelper.ai.ToolHistory
 import com.example.qqaihelper.data.ConversationMessage
 import com.example.qqaihelper.data.ConversationStore
 import com.google.android.material.card.MaterialCardView
@@ -109,7 +110,12 @@ class ConversationAdapter(
             processHeader.setTextColor(0xFF59616B.toInt())
             processDetails.orientation = LinearLayout.VERTICAL
             processDetails.setPadding(dp(14), 0, dp(14), dp(12))
-            processCard.addView(processHeader, FrameLayout.LayoutParams(
+            val processColumn = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(processHeader)
+                addView(processDetails)
+            }
+            processCard.addView(processColumn, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ))
@@ -188,15 +194,20 @@ class ConversationAdapter(
                 content.setTextIsSelectable(true)
                 bubble.setOnLongClickListener(null)
                 if (item.events.isNotEmpty()) {
-                    processHeader.text = (if (expanded) "⌄ " else "› ") + "模型过程 · ${item.events.size} 步"
+                    val statuses = ToolHistory.statuses(item.toolHistory)
+                    val outcome = when {
+                        !item.complete -> ""
+                        "created" in statuses -> " · 已写入日程"
+                        "draft" in statuses -> " · 待确认"
+                        "execution_failed" in statuses -> " · 请核对日程"
+                        statuses.isNotEmpty() -> " · 未新增日程"
+                        "本轮未调用工具，日程未变更" in item.events -> " · 未调用工具"
+                        else -> ""
+                    }
+                    processHeader.text = (if (expanded) "⌄ " else "› ") + "模型过程 · ${item.events.size} 步$outcome"
                     processHeader.isClickable = true
                     processHeader.setOnClickListener { onExpand(!expanded) }
                     processDetails.removeAllViews()
-                    processCard.removeAllViews()
-                    processCard.addView(processHeader, FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ))
                     if (expanded) {
                         item.events.forEachIndexed { index, event ->
                             processDetails.addView(TextView(context).apply {
@@ -208,10 +219,6 @@ class ConversationAdapter(
                         }
                     }
                     processDetails.visibility = if (expanded) View.VISIBLE else View.GONE
-                    if (expanded) processCard.addView(processDetails, FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ))
                     column.addView(processCard, LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT,

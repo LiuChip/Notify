@@ -71,6 +71,63 @@ class OpenAiCompatibleClientTest {
         server.shutdown()
     }
 
+    @Test fun fragmentedCallsAreAssembledByIndexAndReplayedWithMatchingResults() = runBlocking {
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody("""
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"create_","arguments":"{"}},{"index":1,"id":"b","function":{"name":"other","arguments":"{}"}}]}}]}
+
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"1","function":{"name":"schedule","arguments":"}"}}]},"finish_reason":"tool_calls"}]}
+
+            data: [DONE]
+
+        """.trimIndent()))
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL)
+        val tools = listOf(com.example.qqaihelper.agent.ToolDescription("create_schedule", """{"type":"object"}""", "新增"))
+        val history = listOf(LlmMessage("user", USER))
+        val first = client.completeAgent(SYSTEM, history, tools, 3000)
+        assertEquals(listOf(ToolCall("a1", "create_schedule", "{}"), ToolCall("b", "other", "{}")), first.toolCalls)
+        val sent = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("auto", sent.getString("tool_choice"))
+        val schema = sent.getJSONArray("tools").getJSONObject(0).getJSONObject("function")
+        assertEquals("object", schema.getJSONObject("parameters").getString("type"))
+        server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("done"))))
+        val results = first.toolCalls.map { LlmMessage("tool", "{}", toolCallId = it.id) }
+        assertEquals("done", client.completeAgent(SYSTEM, history + first + results, tools, 3000).content)
+        val messages = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages")
+        assertEquals("a1", messages.getJSONObject(2).getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+        assertEquals("tool", messages.getJSONObject(3).getString("role"))
+        assertEquals("a1", messages.getJSONObject(3).getString("tool_call_id"))
+        assertEquals("b", messages.getJSONObject(4).getString("tool_call_id"))
+    }
+
+    @Test fun firstToolDeltaStopsTheFirstOutputTimerWhileArgumentsAreStillStreaming() = runBlocking {
+        // MockWebServer throttles the request as well. Keep the first chunk bigger than
+        // the entire request so only the gap between the two response events is delayed.
+        val first = ":" + " ".repeat(2048) + "\n\n" +
+            """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"slow","function":{"name":"create_schedule","arguments":"{"}}]}}]}""" + "\n\n"
+        val rest = """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}""" + "\n\ndata: [DONE]\n\n"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(first + rest)
+            .throttleBody(first.length.toLong(), 900, TimeUnit.MILLISECONDS))
+        val tools = listOf(com.example.qqaihelper.agent.ToolDescription("create_schedule", "{}", "新增"))
+        val result = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL)
+            .completeAgent(SYSTEM, listOf(LlmMessage("user", USER)), tools, 450)
+        assertEquals(ToolCall("slow", "create_schedule", "{}"), result.toolCalls.single())
+    }
+
+    @Test fun nonStreamingToolOnlyReplyIsValidButTruncatedToolBatchIsNot() = runBlocking {
+        val call = """{"id":"call","type":"function","function":{"name":"create_schedule","arguments":"{}"}}"""
+        server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":null,"tool_calls":[$call]}}]}"""))
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL)
+        val history = listOf(LlmMessage("user", USER))
+        val tools = listOf(com.example.qqaihelper.agent.ToolDescription("create_schedule", "{}", "新增"))
+        assertEquals("call", client.completeAgent(SYSTEM, history, tools, 3000).toolCalls.single().id)
+        for (end in listOf("", """data: {"choices":[{"delta":{},"finish_reason":"length"}]}""" + "\n\ndata: [DONE]\n\n")) {
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody("""data: {"choices":[{"delta":{"tool_calls":[$call]}}]}""" + "\n\n" + end))
+            val error = runCatching { client.completeAgent(SYSTEM, history, tools, 3000) }.exceptionOrNull()
+            assertTrue(error is LlmException)
+        }
+    }
+
     @Test fun modelListingAndChatUseSiblingResourcesForVersionBaseUrls() = runBlocking {
         val base = server.url("/gateway/v1/?tenant=x").toString()
         server.enqueue(MockResponse().setBody("""{"data":[{"id":"test"}]}"""))

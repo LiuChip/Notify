@@ -19,6 +19,7 @@ import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.HomeActivity
+import com.example.qqaihelper.agent.ChatToolPolicy
 import com.example.qqaihelper.R
 import com.example.qqaihelper.tools.ToolHealthChecker
 import com.example.qqaihelper.tools.ToolRecovery
@@ -65,6 +66,11 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val appContext = requireContext().applicationContext
+        val chatPolicy = ChatToolPolicy(appContext)
+        view.findViewById<SwitchMaterial>(R.id.chatCreateSchedule).apply {
+            isChecked = chatPolicy.creationEnabled
+            setOnCheckedChangeListener { _, enabled -> chatPolicy.creationEnabled = enabled }
+        }
         val message = view.findViewById<TextView>(R.id.toolsCatalogMessage)
         val catalog = view.findViewById<LinearLayout>(R.id.toolsCatalogRows)
         val scope = viewLifecycleOwner.lifecycleScope

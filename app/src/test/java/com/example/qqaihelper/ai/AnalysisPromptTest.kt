@@ -2,8 +2,6 @@ package com.example.qqaihelper.ai
 
 import com.example.qqaihelper.data.Action
 import com.example.qqaihelper.data.ItemType
-import com.example.qqaihelper.data.AnalysisRequest
-import com.example.qqaihelper.data.InputSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,18 +38,6 @@ class AnalysisPromptTest {
         assertTrue(AnalysisPrompt.SYSTEM.contains("无法可靠换算时 due_text 必须为 null"))
     }
 
-
-    @Test fun conversationAnalysisExplicitlyRejectsExamplesAndDateRollover() {
-        val request = AnalysisRequest(InputSource.TEXT, "12月14日晚上5点开会", null, null, null)
-        val prompt = AnalysisPrompt.user(
-            request, emptyList(), emptyList(), null,
-            java.time.Instant.parse("2026-12-15T09:00:00Z").toEpochMilli(), conversation = true
-        )
-
-        assertTrue(prompt.contains("时区："))
-        assertTrue(prompt.contains("已过的日期顺延到明年"))
-        assertTrue(prompt.contains(request.rawContent))
-    }
 
     @Test fun notificationKeepsItsOwnDuplicateAndAmbiguityRules() {
         val prompt = AnalysisPrompt.NOTIFICATION_SYSTEM

@@ -46,6 +46,10 @@ class ConversationAdapterTest {
 
         // This is the same rebind RecyclerView performs after expanding the process timeline.
         holder.bind(assistant, expanded) { expanded = it }
+        val details = findText(holder.itemView, "已读取上下文")
+        val processColumn = processHeader.parent as LinearLayout
+        assertEquals(LinearLayout.VERTICAL, processColumn.orientation)
+        assertEquals(processColumn, details.parent.parent)
         // Streaming updates rebind the same holder, then list movement may reuse it for a user row.
         holder.bind(assistant.copy(content = "Partial answer", events = assistant.events + "回答开始"), expanded) { expanded = it }
         holder.bind(message(1, ConversationStore.ROLE_USER, "Question", emptyList()), false) { }

@@ -36,6 +36,25 @@ class ItemEditIntegrationTest {
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
     }
 
+    @Test fun confirmingAllDayChatDraftCreatesOneEventWithItsOriginalWindow() {
+        val start = ScheduleTime.iso(now - day)
+        val end = ScheduleTime.iso(now + 4 * day)
+        val draftId = graph.drafts.insertDraft(
+            "TEXT", "活动", """{"all_day_start":"$start","action":"create","confidence":0.4,"reason":"test","title":"活动","due_text":"$end","type":"schedule"}""",
+            "待确认", now
+        )
+        val editor = openDraft(draftId)
+        assertEquals(0, graph.events.listWithSummary().size)
+        editor.save()
+        await { editor.state.value.saved || editor.state.value.error != null }
+        val item = graph.items.search("活动").single()
+        val event = checkNotNull(graph.events.get(checkNotNull(item.eventId)))
+        assertEquals(start, event.startAt)
+        assertEquals(end, event.endAt)
+        assertEquals(end, item.due)
+        assertEquals("applied", draftStatus(draftId))
+    }
+
     @Test
     fun confirmingNotificationDraftOpensEditableFormAndAppliesItemOnlyOnSave() {
         val due = now + 3 * day

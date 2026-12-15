@@ -2,6 +2,7 @@ package com.example.qqaihelper.ui
 
 import android.database.sqlite.SQLiteConstraintException
 import android.os.Bundle
+import org.json.JSONObject
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -53,6 +54,7 @@ class ItemEditViewModel(
         val saved: Boolean = false,
         val reminderFailed: Boolean = false,
         val savedItemId: Long? = null,
+        val windowStart: Long? = null,
         val createsEventByDefault: Boolean = false
     )
 
@@ -214,7 +216,8 @@ class ItemEditViewModel(
             ),
             events = events,
             dueRaw = rawDue,
-            createsEventByDefault = notification
+            windowStart = entry.windowStart(),
+            createsEventByDefault = notification || entry.windowStart() != null
         )
     }
 
@@ -227,7 +230,8 @@ class ItemEditViewModel(
         var eventId = draft.eventId
         fun createItem(): Long {
             if (eventId == null && current.createsEventByDefault) {
-                eventId = graph.events.createManual(title, startAt = null, endAt = null, now = now)
+                val start = current.windowStart?.takeIf { it <= due }
+                eventId = graph.events.createManual(title, startAt = start, endAt = start?.let { due }, now = now)
             }
             return graph.items.create(
                 Item(
@@ -297,8 +301,15 @@ class ItemEditViewModel(
     }
 }
 
+// all_day_start is local draft metadata, not part of the model's Decision contract.
+private fun DraftEntry.windowStart(): Long? = runCatching {
+    ScheduleTime.epoch(JSONObject(proposedJson).getString("all_day_start"))
+}.getOrNull()
+
 internal fun DraftEntry.editableDecision() = try {
-    DecisionParser.parse(proposedJson).takeIf {
+    val decision = if (windowStart() == null) proposedJson else
+        JSONObject(proposedJson).apply { remove("all_day_start") }.toString()
+    DecisionParser.parse(decision).takeIf {
         it.action != Action.IGNORE && (!it.title.isNullOrBlank() || rawContent.isNotBlank())
     }
 } catch (_: DecisionParseException) {

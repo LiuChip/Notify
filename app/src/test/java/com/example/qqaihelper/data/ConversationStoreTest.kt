@@ -30,6 +30,19 @@ class ConversationStoreTest {
         context.deleteDatabase("agent_conversations.db")
     }
 
+    @Test fun upgradingVersionOnePreservesExistingConversationAndEnablesToolHistory() {
+        context.openOrCreateDatabase("agent_conversations.db", Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("CREATE TABLE chat_message(id INTEGER PRIMARY KEY,session_id TEXT,role TEXT,content TEXT,events_json TEXT,complete INTEGER,created_at INTEGER,attachment_name TEXT,attachment_content TEXT)")
+            db.execSQL("INSERT INTO chat_message VALUES (1,'old','assistant','原有内容','[]',1,123,null,null)")
+            db.version = 1
+        }
+        val original = store.messages("old").single()
+        assertEquals("原有内容", original.content)
+        assertEquals("[]", original.toolHistory)
+        store.updateAssistant(1, "更新", emptyList(), true, "[{}]")
+        assertEquals("[{}]", store.messages("old").single().toolHistory)
+    }
+
     @Test fun persistsMessagesProcessDetailsAndSelectedFileContentLocally() {
         val session = store.createSession(now = 1)
         val userId = store.addMessage(session.id, "user", "Summarize this", attachmentName = "notes.txt", attachmentContent = "private notes", now = 2)

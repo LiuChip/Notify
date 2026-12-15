@@ -427,4 +427,6 @@
     <string name="model_provider_cloud_unconfigured">当前提供方：云端模型（尚未完成配置）</string>
     <string name="image_use_approved_tool">使用已审核的图片工具</string>
     <string name="image_tool_none">没有可用的已审核图片工具</string>
+    <string name="chat_create_schedule">AI 对话新增日程</string>
+    <string name="chat_create_schedule_hint">允许模型调用内置工具，直接添加日程或待办。时间冲突或把握不足时转入草稿箱。</string>
 </resources>

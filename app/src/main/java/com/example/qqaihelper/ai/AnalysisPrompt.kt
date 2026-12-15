@@ -70,7 +70,6 @@ type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词�
         profile: List<ProfileFact>,
         containers: List<Event>?,
         currentMillis: Long? = null,
-        conversation: Boolean = false,
     ): String = buildString {
         append(EFFECTIVE_SECTION)
         append("共 ${effective.size} 条（全量，无筛选）\n")
@@ -104,10 +103,7 @@ type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词�
         append('\n')
         if (request.sourceApp != null) append("来源应用：").append(request.sourceApp).append('\n')
         if (request.sourceSender != null) append("来源发送者：").append(request.sourceSender).append('\n')
-        if (conversation) {
-            append("正文来自普通对话。只有用户在陈述一项自己的新安排或要求新增时才用 create。")
-            append("提问、举例、假设、否定、取消、修改和仅要求总结时一律 ignore。不要把已过的日期顺延到明年。\n")
-        } else if (request.source == InputSource.TEXT) {
+        if (request.source == InputSource.TEXT) {
             append("这是用户主动录入的日程或待办。请提取要做的事作为标题，保留时间原词。若为新待办，使用 create 和 task。仅输出决策 JSON。\n")
         }
         append("正文：\n")

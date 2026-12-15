@@ -98,6 +98,49 @@ class DecisionApplier(
         }.also(::syncReminders)
     }
 
+    /** Check duplicates and write under the same lock. Null means already present, never a new write. */
+    internal fun applyChatCreate(
+        request: AnalysisRequest,
+        decision: Decision,
+        windowStart: String?,
+        ensureActive: () -> Unit,
+    ): AnalysisResult? {
+        require(decision.action == Action.CREATE && decision.targetEventId == null)
+        val db = helper.writableDatabase
+        val result = db.inTransaction {
+            ensureActive()
+            val now = clock.now()
+            val resolution = resolveDue(decision, request, now)
+            require(!resolution.inferred)
+            if (resolution.past) return@inTransaction AnalysisResult(decision, emptyList(), null)
+            val effective = itemRepository.queryEffective(now)
+            if (effective.any { it.title == decision.title && it.type == decision.type && it.due == resolution.iso &&
+                    (windowStart == null || it.eventId?.let(eventRepository::get)?.startAt == windowStart) }) {
+                return@inTransaction null
+            }
+            val outcome = if (windowStart == null) {
+                applyInTransaction(request, decision, effective, null, db, now)
+            } else {
+                // An inclusive date window is not a one-hour appointment at 23:59:59.999.
+                val transaction = newTransaction(db, now)
+                if (decision.confidence < CONFIDENCE_THRESHOLD) {
+                    draftForHuman(request, decision, "；全天日期待确认", ACTION_LOW_CONFIDENCE, db,
+                        transaction, now, windowStart)
+                } else {
+                    val event = Event(0, itemTitle(request, decision), null, "active", windowStart,
+                        resolution.iso, null, ScheduleTime.iso(now), null)
+                    val id = insertItem(request, decision, resolution, eventRepository.create(event, now), now)
+                    audit(db, ACTION_CREATE, id, transaction, decision.reason, now)
+                    AnalysisResult(decision, listOf(id), null)
+                }
+            }
+            ensureActive()
+            outcome
+        }
+        result?.let(::syncReminders)
+        return result
+    }
+
     /** Applies already-parsed document decisions together, with no model calls under the write lock. */
     internal fun applyDocumentBatch(
         decisions: List<Pair<AnalysisRequest, Decision>>,
@@ -288,12 +331,13 @@ class DecisionApplier(
         auditAction: String,
         db: SQLiteDatabase,
         transactionId: String,
-        now: Long
+        now: Long,
+        windowStart: String? = null,
     ): AnalysisResult {
         val reason = "${decision.reason}$note"
         audit(db, auditAction, null, transactionId, reason, now)
         val draftId = draftWriter(
-            request.source.name, request.rawContent, decisionJson(decision), reason, now
+            request.source.name, request.rawContent, decisionJson(decision, windowStart), reason, now
         )
         return AnalysisResult(decision, emptyList(), draftId)
     }
@@ -451,7 +495,8 @@ class DecisionApplier(
     }
 
     /** 决策回放 JSON：存进草稿的 proposed_json，供人工确认界面原样重放。 */
-    private fun decisionJson(decision: Decision): String = JSONObject().apply {
+    private fun decisionJson(decision: Decision, windowStart: String?): String = JSONObject().apply {
+        windowStart?.let { put("all_day_start", it) }
         put("action", decision.action.name.lowercase())
         put("target_event_id", decision.targetEventId ?: NULL)
         put("confidence", decision.confidence)

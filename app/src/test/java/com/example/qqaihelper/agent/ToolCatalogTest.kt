@@ -73,6 +73,22 @@ class ToolCatalogTest {
         assertThrows(NoSuchElementException::class.java) { catalog.require("unknown") }
     }
 
+    @Test fun chatChecksItsOwnAllowlistBeforeAdvertisingAndAgainBeforeDispatch() = runBlocking {
+        val policy = ChatToolPolicy(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        val tool = StubTool("create_schedule")
+        val catalog = ToolCatalog.chat(listOf(tool), policy)
+        assertThrows(IllegalArgumentException::class.java) { ToolCatalog.chat(listOf(StubTool("commit_transaction"))) }
+        assertThrows(IllegalArgumentException::class.java) { ToolCatalog(listOf(tool), DefaultAgentPermission()) }
+        assertEquals(listOf(tool.name), catalog.modelToolsForPrompt().map { it.name })
+        policy.creationEnabled = false
+        try {
+            assertTrue(catalog.modelToolsForPrompt().isEmpty())
+            val failure = runCatching { catalog.dispatch(tool.name, JSONObject()) }.exceptionOrNull()
+            assertTrue(failure is AgentPermissionDenied)
+            assertEquals(0, tool.calls)
+        } finally { policy.creationEnabled = true }
+    }
+
     private class StubTool(override val name: String) : AgentTool {
         override val arguments = "{}"
         override val description = "Safe test tool"

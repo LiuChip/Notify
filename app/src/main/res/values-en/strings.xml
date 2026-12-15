@@ -427,4 +427,6 @@
     <string name="model_provider_cloud_unconfigured">Provider: cloud model (not configured)</string>
     <string name="image_use_approved_tool">Use an approved image tool</string>
     <string name="image_tool_none">No approved image tools are available</string>
+    <string name="chat_create_schedule">Create schedules in AI chat</string>
+    <string name="chat_create_schedule_hint">Let the model add events and tasks directly. Conflicting or uncertain entries go to drafts.</string>
 </resources>

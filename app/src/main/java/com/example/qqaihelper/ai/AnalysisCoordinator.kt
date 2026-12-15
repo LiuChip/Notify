@@ -51,10 +51,6 @@ class AnalysisCoordinator(
             AnalysisResult(analyzeDecision(request, onModelReply = ::recordExposure), emptyList(), null)
         }
 
-    // Unlike notification processing, chat must use the model selected for this turn.
-    internal suspend fun analyzeConversation(request: AnalysisRequest, client: LlmClient): Decision =
-        withContext(Dispatchers.IO) { analyzeDecision(request, client, ::recordExposure) }
-
     internal data class DocumentAttempt(
         val decisions: List<Pair<AnalysisRequest, Decision>>,
         val profileExposures: List<List<Long>>
@@ -72,15 +68,14 @@ class AnalysisCoordinator(
 
     private suspend fun analyzeDecision(
         request: AnalysisRequest,
-        chatClient: LlmClient? = null,
         onModelReply: (List<Long>) -> Unit
     ): Decision {
         val now = clock.now()
         val effective = itemRepository.queryEffective(now)
         val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
         AppLogger.d("Analyze[${request.source}] 注入日程 ${effective.size} 条 + 画像 ${profile.size} 条")
-        val user = AnalysisPrompt.user(request, effective, profile, null, now, conversation = chatClient != null)
-        val raw = (chatClient ?: llmClient).complete(AnalysisPrompt.SYSTEM, user, FIRST_CONTENT_TIMEOUT_MS)
+        val user = AnalysisPrompt.user(request, effective, profile, null, now)
+        val raw = llmClient.complete(AnalysisPrompt.SYSTEM, user, FIRST_CONTENT_TIMEOUT_MS)
         onModelReply(profile.map { it.id })
         return DecisionParser.parse(raw)
     }

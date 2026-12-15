@@ -27,4 +27,13 @@ class DeferredLlmClient(private val factory: () -> LlmClient) : LlmClient {
         onContent: (String) -> Unit,
         onThinking: () -> Unit,
     ): String = delegate.completeConversation(system, messages, timeoutMs, onContent, onThinking)
+
+    override suspend fun completeAgent(
+        system: String,
+        messages: List<LlmMessage>,
+        tools: List<com.example.qqaihelper.agent.ToolDescription>,
+        timeoutMs: Long,
+        onContent: (String) -> Unit,
+        onThinking: () -> Unit,
+    ): LlmMessage = delegate.completeAgent(system, messages, tools, timeoutMs, onContent, onThinking)
 }

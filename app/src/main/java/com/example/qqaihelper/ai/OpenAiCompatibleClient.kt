@@ -27,7 +27,7 @@ import org.json.JSONObject
  * OpenAI-compatible chat-completions transport for cloud providers and the local model server.
  *
  * [timeoutMs] is a first-content timeout only. Requests ask for SSE streaming; once the first
- * generated content or reasoning delta arrives, the deadline is cancelled and generation may continue
+ * generated content, tool-call or reasoning delta arrives, the deadline is cancelled and generation may continue
  * for as long as the provider streams. Thinking therefore consumes only the first-output budget; it
  * does not impose a separate cap on the answer or the complete request. Socket read and whole-call timeouts are disabled so slow
  * thinking and long answers are not cut off. Non-streaming compatible servers remain supported,
@@ -52,23 +52,44 @@ class OpenAiCompatibleClient(
         timeoutMs: Long,
         onContent: (String) -> Unit,
         onThinking: () -> Unit,
-    ): String {
+    ): String = completeAgent(system, messages, emptyList(), timeoutMs, onContent, onThinking).content
+
+    override suspend fun completeAgent(
+        system: String,
+        messages: List<LlmMessage>,
+        tools: List<com.example.qqaihelper.agent.ToolDescription>,
+        timeoutMs: Long,
+        onContent: (String) -> Unit,
+        onThinking: () -> Unit,
+    ): LlmMessage {
         if (endpoint.isBlank() || apiKey.isBlank() || model.isBlank()) {
             throw LlmException("LLM 配置不完整：端点/密钥/模型名任一为空", kind = LlmException.Kind.CONFIGURATION)
         }
         if (timeoutMs <= 0) throw LlmException("首个模型输出等待时间必须为正数毫秒")
-        if (messages.isEmpty() || messages.any { it.role !in ALLOWED_ROLES }) {
+        if (messages.isEmpty() || messages.any {
+                it.role !in ALLOWED_ROLES || (it.role == "tool") != !it.toolCallId.isNullOrBlank() ||
+                    (it.toolCalls.isNotEmpty() && it.role != "assistant")
+            }) {
             throw LlmException("LLM 对话消息无效")
         }
         val payloadMessages = JSONArray().put(JSONObject().put("role", ROLE_SYSTEM).put("content", system))
         messages.forEach { message ->
-            payloadMessages.put(JSONObject().put("role", message.role).put("content", message.content))
+            payloadMessages.put(message.toChatJson())
         }
         val payload = JSONObject()
             .put("model", model)
             .put("temperature", TEMPERATURE)
             .put("stream", true)
             .put("messages", payloadMessages)
+        if (tools.isNotEmpty()) {
+            val functions = JSONArray()
+            tools.forEach { tool ->
+                val schema = JSONObject().put("name", tool.name).put("description", tool.description)
+                    .put("parameters", JSONObject(tool.arguments))
+                functions.put(JSONObject().put("type", "function").put("function", schema))
+            }
+            payload.put("tools", functions).put("tool_choice", "auto")
+        }
         val request = try {
             Request.Builder()
                 .url(requireNotNull(OpenAiEndpoints.chat(endpoint)))
@@ -86,7 +107,9 @@ class OpenAiCompatibleClient(
             .callTimeout(0, TimeUnit.MILLISECONDS)
             .build()
 
-        return executeUntilFirstContent(request, client, timeoutMs, onContent, onThinking)
+        val reply = executeUntilFirstContent(request, client, timeoutMs, onContent, onThinking)
+        if (tools.isEmpty() && reply.toolCalls.isNotEmpty()) throw LlmException("模型返回了未请求的工具调用")
+        return reply
     }
 
     private suspend fun executeUntilFirstContent(
@@ -95,7 +118,7 @@ class OpenAiCompatibleClient(
         firstContentTimeoutMs: Long,
         onContent: (String) -> Unit,
         onThinking: () -> Unit,
-    ): String = withContext(Dispatchers.IO) {
+    ): LlmMessage = withContext(Dispatchers.IO) {
         suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request)
             val completed = AtomicBoolean(false)
@@ -103,7 +126,7 @@ class OpenAiCompatibleClient(
             val timedOut = AtomicBoolean(false)
             val timeoutReference = AtomicReference<ScheduledFuture<*>?>(null)
 
-            fun finish(result: Result<String>) {
+            fun finish(result: Result<LlmMessage>) {
                 if (!completed.compareAndSet(false, true)) return
                 timeoutReference.getAndSet(null)?.cancel(false)
                 if (continuation.isActive) continuation.resumeWith(result)
@@ -154,7 +177,6 @@ class OpenAiCompatibleClient(
                             } else {
                                 parseNonStreamingBody(body.source(), ::markFirstContent) { onContent(it) }
                             }
-                            if (content.isBlank()) throw LlmException("LLM 响应内容为空")
                             // A non-streaming response can contain no body bytes before parsing the content.
                             markFirstContent()
                             finish(Result.success(content))
@@ -181,7 +203,9 @@ class OpenAiCompatibleClient(
         onFirstContent: () -> Unit,
         onContent: (String) -> Unit,
         onThinking: () -> Unit,
-    ): String {
+    ): LlmMessage {
+        val tools = ToolCallBuffer()
+        var completed = false
         val output = StringBuilder()
         val eventData = StringBuilder()
         var thinkingReported = false
@@ -190,7 +214,10 @@ class OpenAiCompatibleClient(
             if (eventData.isEmpty()) return false
             val data = eventData.toString().trimEnd('\n')
             eventData.clear()
-            if (data == DONE_EVENT) return true
+            if (data == DONE_EVENT) {
+                completed = true
+                return true
+            }
             val root = try {
                 JSONObject(data)
             } catch (error: JSONException) {
@@ -199,7 +226,10 @@ class OpenAiCompatibleClient(
             val choices = root.optJSONArray(KEY_CHOICES) ?: return false
             for (index in 0 until choices.length()) {
                 val choice = choices.optJSONObject(index) ?: continue
-                val delta = choice.optJSONObject(KEY_DELTA) ?: choice.optJSONObject(KEY_MESSAGE) ?: continue
+                if (choice.optInt("index", index) != 0) continue
+                val delta = choice.optJSONObject(KEY_DELTA) ?: choice.optJSONObject(KEY_MESSAGE)
+                if (tools.append(choice, delta)) onFirstContent()
+                if (delta == null) continue
                 val text = contentText(delta.opt(KEY_CONTENT))
                 val reasoning = sequenceOf("reasoning_content", "reasoning", "analysis")
                     .mapNotNull { delta.opt(it) }
@@ -226,21 +256,21 @@ class OpenAiCompatibleClient(
             }
         }
         if (eventData.isNotEmpty()) consumeEvent()
-        return output.toString()
+        return tools.finish(output.toString(), completed)
     }
 
     private fun parseNonStreamingBody(
         source: okio.BufferedSource,
         onFirstResponseByte: () -> Unit,
         onContent: (String) -> Unit,
-    ): String {
+    ): LlmMessage {
         val response = Buffer()
         while (true) {
             val read = source.read(response, RESPONSE_CHUNK_BYTES)
             if (read == -1L) break
             if (read > 0) onFirstResponseByte()
         }
-        return parseContent(response.readUtf8()).also(onContent)
+        return parseContent(response.readUtf8()).also { if (it.content.isNotEmpty()) onContent(it.content) }
     }
 
     private fun contentText(value: Any?): String = when (value) {
@@ -254,7 +284,7 @@ class OpenAiCompatibleClient(
         else -> ""
     }
 
-    private fun parseContent(bodyText: String): String {
+    private fun parseContent(bodyText: String): LlmMessage {
         val root = try {
             JSONObject(bodyText)
         } catch (error: JSONException) {
@@ -266,15 +296,16 @@ class OpenAiCompatibleClient(
         val message = choices.optJSONObject(0)?.optJSONObject(KEY_MESSAGE)
             ?: throw LlmException("LLM 响应缺少 $KEY_CHOICES[0].$KEY_MESSAGE")
         val content = contentText(message.opt(KEY_CONTENT))
-        if (content.isEmpty()) throw LlmException("LLM 响应 $KEY_CONTENT 为空")
-        return content
+        val tools = ToolCallBuffer()
+        tools.append(choices.getJSONObject(0), message)
+        return tools.finish(content, completed = true)
     }
 
     companion object {
         const val TEMPERATURE = 0.3
         private const val ROLE_SYSTEM = "system"
         private const val ROLE_USER = "user"
-        private val ALLOWED_ROLES = setOf("user", "assistant")
+        private val ALLOWED_ROLES = setOf("user", "assistant", "tool")
         private const val KEY_CHOICES = "choices"
         private const val KEY_MESSAGE = "message"
         private const val KEY_DELTA = "delta"

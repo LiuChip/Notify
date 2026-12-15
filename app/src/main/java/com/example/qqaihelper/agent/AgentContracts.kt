@@ -2,7 +2,7 @@ package com.example.qqaihelper.agent
 
 import org.json.JSONObject
 
-enum class RunPhase { PROPOSE, APPLY, ROLLBACK }
+enum class RunPhase { PROPOSE, APPLY, ROLLBACK, CHAT }
 
 data class ToolDescription(val name: String, val arguments: String, val description: String)
 

@@ -84,7 +84,11 @@ class ScheduleChatUiAcceptanceTest {
         val localStart = localDate.atTime(17, 0).atZone(zone).toInstant()
         val due = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
             .withZone(ZoneId.of("UTC")).format(localStart)
-        server.enqueue(stream("""{"action":"create","confidence":0.99,"reason":"用户安排会议","target_event_id":null,"title":"UI 验收会议","type":"schedule","content":null,"due_text":"$due","due_raw":"12月16日晚上5点"}"""))
+        val args = org.json.JSONObject.quote("""{"title":"UI 验收会议","start_date":"2099-12-16","start_time":"17:00"}""")
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-ui","type":"function","function":{"name":"create_schedule","arguments":$args}}]},"finish_reason":"tool_calls"}]}""" +
+                "\n\ndata: [DONE]\n\n"))
+        server.enqueue(stream("已添加到日程：UI 验收会议"))
 
         ActivityScenario.launch(HomeActivity::class.java).use {
             onView(withId(R.id.chat)).perform(click())
@@ -100,7 +104,15 @@ class ScheduleChatUiAcceptanceTest {
             val request = server.takeRequest(5, TimeUnit.SECONDS)
             assertNotNull(request)
             assertEquals("/v1/chat/completions", request!!.path)
-            assertTrue(request.body.readUtf8().contains("test-model"))
+            val payload = org.json.JSONObject(request.body.readUtf8())
+            assertEquals("auto", payload.getString("tool_choice"))
+            assertEquals("create_schedule", payload.getJSONArray("tools").getJSONObject(0).getJSONObject("function").getString("name"))
+            val followUp = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            val messages = org.json.JSONObject(followUp.body.readUtf8()).getJSONArray("messages")
+            val result = messages.getJSONObject(messages.length() - 1)
+            assertEquals("tool", result.getString("role"))
+            assertEquals("call-ui", result.getString("tool_call_id"))
+            assertEquals("created", org.json.JSONObject(result.getString("content")).getString("status"))
             assertEquals(null, server.takeRequest(500, TimeUnit.MILLISECONDS))
 
             onView(withId(R.id.schedule)).perform(click())

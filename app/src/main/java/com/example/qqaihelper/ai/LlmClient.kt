@@ -13,7 +13,12 @@ class LlmException(
     enum class Kind { CONFIGURATION, NETWORK, TIMEOUT, RESPONSE }
 }
 
-data class LlmMessage(val role: String, val content: String)
+data class LlmMessage(
+    val role: String,
+    val content: String,
+    val toolCalls: List<ToolCall> = emptyList(),
+    val toolCallId: String? = null,
+)
 
 /** Single-turn and multi-turn model transport shared by cloud and local providers. */
 interface LlmClient {
@@ -33,5 +38,18 @@ interface LlmClient {
     ): String {
         val flattened = messages.joinToString("\n\n") { "${it.role}: ${it.content}" }
         return complete(system, flattened, timeoutMs).also(onContent)
+    }
+
+    /** A text-only client must never pretend it dispatched a function. */
+    suspend fun completeAgent(
+        system: String,
+        messages: List<LlmMessage>,
+        tools: List<com.example.qqaihelper.agent.ToolDescription>,
+        timeoutMs: Long,
+        onContent: (String) -> Unit = {},
+        onThinking: () -> Unit = {},
+    ): LlmMessage {
+        if (tools.isNotEmpty()) throw LlmException("当前客户端不支持工具调用")
+        return LlmMessage("assistant", completeConversation(system, messages, timeoutMs, onContent, onThinking))
     }
 }
