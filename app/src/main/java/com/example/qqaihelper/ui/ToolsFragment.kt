@@ -84,6 +84,9 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                     groups.forEachIndexed { i, group -> chatPolicy.setEnabled(group, checked[i]) }
                 }.show()
         }
+        view.findViewById<View>(R.id.pythonPackages).setOnClickListener {
+            PipPackagesDialog().show(childFragmentManager, "pip-packages")
+        }
         val message = view.findViewById<TextView>(R.id.toolsCatalogMessage)
         val catalog = view.findViewById<LinearLayout>(R.id.toolsCatalogRows)
         val scope = viewLifecycleOwner.lifecycleScope

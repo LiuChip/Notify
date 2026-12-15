@@ -15,10 +15,20 @@
 | 变更 | `update_schedule`、`delete_schedule` | 先查 ID，再显示本地预览并逐次确认。事务内重查条目和所属事件，期间被编辑则拒绝；删除是软删除，提交后同步提醒。单条全天事件同步起止日；不直接修改重复规则。 |
 | 工作区 | `list_files`、`read_file`、`write_file` | 不接受手机路径。每个会话独立存放文件副本，32 个文件、16 MiB 总量、单个导入 8 MiB；文字读写最多 8 KiB。写入需确认。用户可手动导出，删除会话时回收该工作区。 |
 | 工具包 | `list_tools`、`get_tool_info`、`create_tool`、`update_tool`、`import_tool`、`run_tool` | 文档转换脚本契约。新建生成 manifest + Python 的 ZIP，走既有导入校验；已授权工作区且有空间时另存 ZIP 供导出。更新须先手动停用前一版本。新建、导入、更新均只进入待审核，模型不能自批。运行与导入需要工作区权限。 |
-| Python | `run_python`、`install_dependency` | 固定入口由 APK 内 CPython 执行，解释受限 Python 计算子集：赋值、循环、条件、推导式、数学函数、JSON 读取和打印。用 `input_file` 传工作区文字作为 `data`。离线安装器校验随包依赖，支持导入验证 pypdf、openpyxl、et_xmlfile、defusedxml，不开放网络 pip。 |
-| 终端 | `execute_shell` | 只读命令 `ls`、`cat`、`wc`、`head`、`tail`、`date`、`echo` 和 `python3 --version`，按功能另查工作区或 Python 权限。固定参数启动 Android Toybox 或内置 CPython，不把模型字符串交给 shell 解析。不是完整交互式 Termux，没有 Bash、pkg、管道、重定向或 root。 |
+| Python | `run_python`、`install_dependency` | 固定入口由 APK 内 CPython 执行，解释受限 Python 计算子集：赋值、循环、条件、推导式、数学函数、JSON 读取和打印。用 `input_file` 传工作区文字作为 `data`。`install_dependency` 为审核后的第三方工具执行 pip 安装，不能放开 `run_python`。内置 pypdf、openpyxl、et_xmlfile、defusedxml 仍可离线验证。 |
+| 终端 | `execute_shell` | 只读命令 `ls`、`cat`、`wc`、`head`、`tail`、`date`、`echo` 和 `python3 --version`，按功能另查工作区或 Python 权限。另支持 `pip install`、`pip3 install`、`python3 -m pip install`，须同时打开终端与 Python 权限，走相同的专用安装器。固定参数启动 Android Toybox 或内置 CPython，不把模型字符串交给 shell 解析。不是完整交互式 Termux，没有 Bash、pkg、管道、重定向或 root。 |
 
 **安全边界**：查询与读取的结果会发给当前模型。程序运行、工具包提交、文件写入及日程修改/删除需本地确认，超时 120 秒视为拒绝。受限计算不直接 `eval` / `exec` 模型源码；仅运行固定入口，限制数据、运算量、时间和输出。**经人工审核的第三方文档脚本不同**：沿用现有执行器，以应用自身权限运行，不是系统级沙箱。只批准可信源码。模型不能读取任意路径或指定解释器路径。工作区限制不是对已批准第三方脚本的操作系统隔离。
+
+### 运行时 pip 安装
+
+1. 手动方式：“工具 → Python 依赖管理”，输入 `humanize==4.12.3` 或 `pip install humanize==4.12.3`，点“安装”并二次确认。这里能查看额外安装的库及其版本，也可确认后清空全部额外依赖，不删除工具或内置文档库。
+2. AI 方式：“工具 → AI 对话工具权限”打开“Python 计算与 pip 安装”。创建和运行工具另开“创建、导入和运行工具包”“本对话文件工作区”及安全设置中的第三方导入。示例：“用 humanize 创建一个读取 .numqa 文件中整数并添加千分位逗号的工具，生成 demo.numqa，内容 1234567。”模型可先调用 `install_dependency({"package":"humanize==4.12.3"})`，确认安装后再用 `create_tool` 提交源码，用户审核并启用后 `run_tool` 才能导入新库。安装不需要开启终端权限。拒绝后同一轮不能改走终端重试。
+3. 使用 **PyPI 发行名**，不是一定与之相同的导入名。例如 `python-dateutil==2.9.0.post0` 提供 `dateutil`。每次最多 8 个空格分隔的包，可用 `==`、`!=`、`>=`、`<=`、`>`、`<`、`~=` 和逗号组合（如 `humanize>=4,<5`）。不支持 extras、任意选项、外部链接、VCS、本地文件、源码构建或需要原生扩展的包。即便提供纯 Python wheel，也可能依赖 Android 不具备的系统功能。安装成功表示已安装及核对元数据，不代表已执行第三方代码。
+
+**执行细节**：新构建的 ARM64 payload 含上游 CPython `ensurepip` 随附的 pip 26.0.1 wheel（含许可），构建时和运行前核验 SHA-256，只有专用子进程加载它。`pip download` 仅走 PyPI 官方 HTTPS 索引与文件站，解析传递依赖；检查 wheel 内容、路径、冲突和大小，再以 `pip install --no-index --no-deps --target` 安装已解析的完整集合。保留标准 TLS 校验，不使用持久 pip 缓存，不创建命令行入口，不运行 `.pth`。每次子进程最多 90 秒、网络流量预算 32 MiB，环境限 32 个额外发行包、6000 个文件、48 MiB 展开数据，需至少 192 MiB 可用空间。
+
+**共享与回滚**：应用私有目录保存版本和 wheel 的 SHA-256，已满足的请求不联网。新增或变更时重新下载并核对其余锁定包，冲突时可显式一起指定要变更的包。串行化安装、清空与第三方脚本运行，使用暂存目录和原子重命名；发布前复核授权，失败或取消不覆盖旧环境，进程意外退出后下次访问恢复。依赖不随会话或 ZIP 迁移。所有获准第三方工具共享这一环境，版本变化可能影响既有工具。内置文档、日程、计算器和安装器的搜索路径不包含它。**这不是 UID 隔离**，仅安装信任的包并审核脚本源码。
 
 ### 执行与验收
 
@@ -27,9 +37,11 @@
 - 在 Android 35 ARM64 **隔离模拟器**上，用 ADB 点击、滑动、无障碍输入和真实模型验证：计算 `1² + … + 100²` 返回 `338350`；写入 `sample.fruit` 后终端读取两行；模型创建大写转换器，手动审核后执行得到 `APPLE`、`ORANGE`；从工作区重新导入 ZIP 进入待审核。删除对话后对应工作区消失。
 - 同一轮验收还检查了“12 月 14 日本科生教评开启，12 月 31 日结束。”只产生一条持续活动。确认修改后结束日变为 12 月 30 日；拒绝删除、强制停止并重启后列表仍有一条；再次请求并确认删除后列表为空。验收还发现长脚本会挤掉审批复选框，现已修正并复核。
 
+- pip 专项：Android 35 ARM64 模拟器上通过 ADB 与无障碍输入，真实模型提出安装 `humanize==4.12.3`，确认后创建转换器及测试文件；查看源码到底部、批准并调用，返回 `1,234,567`。拒绝另一次安装后未更改已装版本。另验证手动安装、重启持久化、取消安装保留旧包及清空依赖。用 `pip install python-dateutil==2.9.0.post0` 自动带入 `six==1.17.0`，断网后安装新包失败，原有两项保留。
+
 ### 构建含解释器的验收包
 
-本轮使用仓库已有的 ARM64 CPython 3.14.4 QA 打包流程，不是完整 Termux 发行版。将 NDK 中 `aarch64-linux-android26-clang` 和 `llvm-readelf` 所在目录加入 PATH，提供脚本固定摘要的上游 Android ARM64 归档。以下第一条命令仅在创建新的 payload 目录时使用。**不传 `termuxPayloadDir` 的普通构建不包含 CPython**，不能用作运行时验收。
+本轮使用仓库已有的 ARM64 CPython 3.14.4 QA 打包流程，不是完整 Termux 发行版。将 NDK 中 `aarch64-linux-android26-clang` 和 `llvm-readelf` 所在目录加入 PATH，提供脚本固定摘要的上游 Android ARM64 归档。旧 payload 不含 pip，需用以下第一条命令创建新的 payload 目录。**不传 `termuxPayloadDir` 的普通构建不包含 CPython**，不能用作运行时验收。
 
 ```sh
 python3 tools/task33-cpython-spike/build_qa_payload.py "$CPYTHON_ARCHIVE" "$PAYLOAD"
@@ -37,9 +49,10 @@ bash tools/termux/verify_bootstrap.sh "$PAYLOAD"
 bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest -PacceptanceTarget=automation -PtermuxPayloadDir="$PAYLOAD"
 bash gradlew :app:lintDebug :app:assembleRelease -PtermuxPayloadDir="$PAYLOAD"
 python3 -B -m unittest discover -s app/src/test/python -p test_chat_python.py
+python3 -B -m unittest discover -s app/src/test/python -p test_install_wheels.py
 ```
 
-设备测试仅在专用模拟器的 `.automation` 包运行，参数 `-e packagedPython true`；相关测试类为 `ChatRuntimeAcceptanceTest`、`PackagedPythonIntegrationTest`、`ScheduleChatUiAcceptanceTest`。测试会改动测试库，勿用于用户数据。
+设备测试仅在专用模拟器的 `.automation` 包运行，参数 `-e packagedPython true`；另加 `-e livePip true` 且未安装动态包时，才会联网执行 `ChatRuntimeAcceptanceTest` 的真实 pip 验收；相关测试类为 `ChatRuntimeAcceptanceTest`、`PackagedPythonIntegrationTest`、`ScheduleChatUiAcceptanceTest`。测试会改动测试库，勿用于用户数据。
 
 ---
 

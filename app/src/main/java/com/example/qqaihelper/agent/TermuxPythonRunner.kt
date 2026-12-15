@@ -28,9 +28,9 @@ class TermuxPythonRunner private constructor(
 
     internal constructor(executable: File, home: File, standardLibrary: File, scripts: Collection<File>,
                          largeReadScripts: Collection<File>, processStartGuard: ((() -> Process) -> Process)?,
-                         additionalSitePackages: File?) : this(
+                         additionalSitePackages: File?, reviewedPackages: File? = null) : this(
         Runtime(executable, home, standardLibrary, scripts.map { it.absolutePath }.toSet(),
-            largeReadScripts.map { it.absolutePath }.toSet(), additionalSitePackages), processStartGuard,
+            largeReadScripts.map { it.absolutePath }.toSet(), additionalSitePackages, reviewedPackages), processStartGuard,
     )
 
     override suspend fun run(argv: List<String>, timeoutMs: Long): PythonResult {
@@ -63,6 +63,7 @@ class TermuxPythonRunner private constructor(
                         add(library)
                         add(File(packageRoot, "site-packages"))
                         configured.additionalSitePackages?.let(::add)
+                        configured.reviewedPackages?.takeIf { it.isDirectory }?.let(::add)
                     }.joinToString(File.pathSeparator) { it.absolutePath })
                     put("PYTHONUTF8", "1")
                     put("LD_LIBRARY_PATH", configured.executable.parentFile!!.absolutePath)
@@ -76,7 +77,7 @@ class TermuxPythonRunner private constructor(
 
     private data class Runtime(val executable: File, val home: File, val standardLibrary: File,
                                val scriptPaths: Set<String>, val largeReadPaths: Set<String>,
-                               val additionalSitePackages: File?)
+                               val additionalSitePackages: File?, val reviewedPackages: File?)
 
     private companion object {
         const val LARGE_READ_LIMIT = 1024 * 1024
@@ -96,6 +97,21 @@ class TermuxPythonRunner private constructor(
                 'math': 'libpython_ext_math.so',
                 'pyexpat': 'libpython_ext_pyexpat.so',
                 '_bisect': 'libpython_ext__bisect.so',
+                '_bz2': 'libpython_ext__bz2.so',
+                '_hashlib': 'libpython_ext__hashlib.so',
+                '_hmac': 'libpython_ext__hmac.so',
+                '_json': 'libpython_ext__json.so',
+                '_heapq': 'libpython_ext__heapq.so',
+                '_lzma': 'libpython_ext__lzma.so',
+                '_pickle': 'libpython_ext__pickle.so',
+                '_queue': 'libpython_ext__queue.so',
+                'fcntl': 'libpython_ext_fcntl.so',
+                'mmap': 'libpython_ext_mmap.so',
+                '_elementtree': 'libpython_ext__elementtree.so',
+                '_statistics': 'libpython_ext__statistics.so',
+                '_zoneinfo': 'libpython_ext__zoneinfo.so',
+                'cmath': 'libpython_ext_cmath.so',
+                '_asyncio': 'libpython_ext__asyncio.so',
                 '_csv': 'libpython_ext__csv.so',
                 '_decimal': 'libpython_ext__decimal.so',
                 'array': 'libpython_ext_array.so',

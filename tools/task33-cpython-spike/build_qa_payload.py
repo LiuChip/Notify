@@ -41,6 +41,10 @@ def build(archive, output):
         for module, filename in extensions:
             name = f'{STDLIB}lib-dynload/{module}.cpython-314-aarch64-linux-android.so'
             (native / filename).write_bytes(read(name))
+        # Retain the entire bundled wheel, including pip and vendored third-party licenses.
+        pip = read(STDLIB + 'ensurepip/_bundled/pip-26.0.1-py3-none-any.whl')
+        if hashlib.sha256(pip).hexdigest() != 'bdb1b08f4274833d62c1aa29e20907365a2ceb950410df15fc9521bad440122b':
+            raise ValueError('Unexpected ensurepip wheel')
         library = io.BytesIO()
         with zipfile.ZipFile(library, 'w') as target:
             for name in sorted(files, key=Path):
@@ -57,9 +61,11 @@ def build(archive, output):
     bootstrap = output / 'bootstrap-arm64-v8a.zip'
     payload = library.getvalue()
     with zipfile.ZipFile(bootstrap, 'w') as target:
-        entry = 'lib/python3/python314.zip'
-        target.writestr(zipfile.ZipInfo(entry), payload, zipfile.ZIP_DEFLATED)
-        target.writestr(zipfile.ZipInfo('MANIFEST.sha256'), f'{hashlib.sha256(payload).hexdigest()}  {entry}\n')
+        manifest = []
+        for entry, content in [('lib/python3/python314.zip', payload), ('lib/python3/pip.whl', pip)]:
+            target.writestr(zipfile.ZipInfo(entry), content, zipfile.ZIP_DEFLATED)
+            manifest.append(f'{hashlib.sha256(content).hexdigest()}  {entry}\n')
+        target.writestr(zipfile.ZipInfo('MANIFEST.sha256'), ''.join(manifest))
     digest = hashlib.sha256(bootstrap.read_bytes()).hexdigest()
     bootstrap.with_suffix('.zip.sha256').write_text(f'{digest}  {bootstrap.name}\n')
     subprocess.run(['bash', str(ROOT / 'tools/termux/verify_bootstrap.sh'), str(output.resolve())], check=True)

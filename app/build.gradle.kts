@@ -188,7 +188,7 @@ abstract class VerifyDocumentAssetsTask : DefaultTask() {
 
     @TaskAction
     fun verify() {
-        val mainConverters = listOf("pdf_to_markdown.py", "excel_to_markdown.py", "chat_python.py")
+        val mainConverters = listOf("pdf_to_markdown.py", "excel_to_markdown.py", "chat_python.py", "install_wheels.py")
         val debugConverters = listOf("docx_to_markdown.py")
         val documentAssets = listOf("python-dependencies.zip")
         val noticeAssets = listOf(

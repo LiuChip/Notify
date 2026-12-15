@@ -1,5 +1,6 @@
 package com.example.qqaihelper.agent
 
+import com.example.qqaihelper.R
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,16 +22,14 @@ internal fun ChatCapabilities.runtimeTools() = listOf(
         }
         python("run_python", request).report("Python 计算")
     },
-    function("install_dependency", "安装并导入验证 APK 随附的离线文档依赖，不联网。不扩展 run_python 的导入权限。",
-        field("package", "仅 pypdf、openpyxl、et_xmlfile、defusedxml")) { args ->
-        val name = args.getString("package").lowercase().replace('-', '_')
-        require(name in setOf("pypdf", "openpyxl", "et_xmlfile", "defusedxml"))
-        if (!approve("install_dependency", "安装并验证离线依赖？", name)) return@function declined()
-        python("install_dependency", JSONObject().put("dependency", name)).report("离线依赖 $name 验证")
+    function("install_dependency", "为审核后的第三方工具包执行 pip install，从 PyPI 安装纯 Python wheel 及传递依赖，需用户确认。不会开放 run_python 导入权限。",
+        field("package", "PyPI 包名和可选版本，如 humanize、python-dateutil==2.9.0.post0、requests>=2.31,<3。多包用空格，不要命令、选项或链接。")) { args ->
+        install(PipRequest.parse(args.getString("package")))
     },
-    function("execute_shell", "应用内部只读终端，单条命令：date、echo 文本、python3 --version、ls、cat/wc/head/tail 文件名。工作区命令需文件权限。无管道、重定向、联网、root 或任意命令。",
+    function("execute_shell", "应用内部终端，单条命令：date、echo 文本、python3 --version、ls、cat/wc/head/tail 文件名。工作区命令需文件权限。pip install 包名需 Python 权限并逐次确认。无管道、重定向、root 或任意命令。",
         field("command")) { args ->
         val command = args.getString("command").trim()
+        PipRequest.fromCommand(command)?.let { return@function install(it, viaTerminal = true) }
         require(command.length in 1..256 && command.none { it.isISOControl() || it in "|;&<>`$\\" })
         val verb = command.substringBefore(' ')
         val argument = command.substringAfter(' ', "").trim()
@@ -66,6 +65,25 @@ internal fun ChatCapabilities.runtimeTools() = listOf(
         result.report("终端 $verb")
     },
 )
+
+private suspend fun ChatCapabilities.install(request: PipRequest, viaTerminal: Boolean = false): JSONObject {
+    fun checkAccess() {
+        policy.require("install_dependency", RunPhase.CHAT)
+        if (viaTerminal) policy.require("execute_shell", RunPhase.CHAT)
+    }
+    checkAccess()
+    val bundled = request.names.singleOrNull()?.replace('-', '_')
+    if (bundled != null && bundled in setOf("pypdf", "openpyxl", "et_xmlfile", "defusedxml") &&
+        request.specs.single().lowercase().replace('-', '_') == bundled) {
+        if (!approve("install_dependency", "验证内置离线依赖？", bundled)) return declined()
+        checkAccess()
+        return python("install_dependency", JSONObject().put("dependency", bundled)).report("离线依赖 $bundled 验证")
+    }
+    val context = graph.appContextValue
+    if (!approve("install_dependency", context.getString(R.string.pip_confirm),
+            context.getString(R.string.pip_warning, request.command))) return declined()
+    return graph.pipPackages.install(request, ::checkAccess)
+}
 
 private val terminal = BoundedProcess()
 

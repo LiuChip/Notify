@@ -9,7 +9,7 @@ import java.util.zip.ZipOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
-private const val CONTRACT = "Python 3 脚本：sys.argv[1] 是输入文件路径，[2] 是输出目录；stdout 只能打印 JSON {\"ok\":true,\"text\":\"解析内容\",\"images\":[]}。不得联网或访问其他路径。"
+private const val CONTRACT = "Python 3 脚本：sys.argv[1] 是输入文件路径，[2] 是输出目录；stdout 只能打印 JSON {\"ok\":true,\"text\":\"解析内容\",\"images\":[]}。不得联网或访问其他路径。第三方库先用 install_dependency 安装，并在说明中注明依赖。"
 
 internal fun ChatCapabilities.packageTools(): List<AgentTool> {
     val repository = graph.toolRepository

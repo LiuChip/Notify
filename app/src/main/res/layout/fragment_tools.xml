@@ -54,6 +54,14 @@
                 android:text="@string/chat_permissions_hint"
                 android:textAppearance="?attr/textAppearanceBodySmall" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/pythonPackages"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:text="@string/pip_title" />
+
             <TextView
                 android:id="@+id/toolsCatalogMessage"
                 android:layout_width="match_parent"

@@ -9,7 +9,7 @@ import java.io.InputStream
 
 /** Opens only the native interpreter and data distributed together in the APK. */
 internal class PackagedPythonRuntime(
-    private val nativeDirectory: File,
+    private val nativeDirectory: File?,
     private val dataDirectory: File,
     private val openAsset: (String) -> InputStream,
 ) {
@@ -17,9 +17,10 @@ internal class PackagedPythonRuntime(
     fun open(
         scripts: Collection<File>,
         largeReadScripts: Collection<File> = emptyList(),
+        reviewedPackages: File? = null,
         processStartGuard: ((() -> Process) -> Process)? = null,
     ): TermuxPythonRunner? {
-        val executable = File(nativeDirectory, "libpython3.so")
+        val executable = File(nativeDirectory ?: return null, "libpython3.so")
         val checksum = try {
             openAsset("$ARCHIVE.sha256")
         } catch (cause: FileNotFoundException) {
@@ -45,7 +46,7 @@ internal class PackagedPythonRuntime(
         if (!library.isFile) throw IOException("Missing packaged Python standard library")
         val dependencies = PythonDependencyInstaller(File(dataDirectory, "document-python-packages"))
             .install(documentDependenciesSha256) { openAsset(DOCUMENT_DEPENDENCIES_ARCHIVE) }
-        return TermuxPythonRunner(executable, home, library, scripts, largeReadScripts, processStartGuard, dependencies)
+        return TermuxPythonRunner(executable, home, library, scripts, largeReadScripts, processStartGuard, dependencies, reviewedPackages)
     }
 
     private companion object {

@@ -92,6 +92,58 @@ class ChatCapabilitiesTest {
         assertEquals(ToolRepository.STATUS_PENDING, graph.toolRepository.get(id)?.status)
     }
 
+    @Test fun pipOnlyAcceptsRequirementsAndCannotRetryAfterDeclineViaTerminal() = runBlocking {
+        for (spec in listOf("-r foo", "../local", "x@y", "https://example.org/x", "hello.whl",
+            "x;date", "x[extra]", "a --index-url x", "x\nfoo", "pip", "six==1a/2", "abc ABC")) {
+            assertEquals(spec, "invalid_arguments", call("install_dependency", "package" to spec).getString("status"))
+        }
+        assertTrue(prompts.isEmpty())
+        allow = false
+        val spec = "humanize>=4.0,<5 python_dateutil==2.9.0.post0"
+        assertEquals("declined", call("install_dependency", "package" to spec).getString("status"))
+        assertTrue(prompts.single().contains("pip install $spec"))
+        assertTrue(prompts.single().contains("PyPI"))
+        allow = true
+        assertEquals("declined", call("execute_shell", "command" to "pip install six").getString("status"))
+        assertEquals(1, prompts.size)
+    }
+
+    @Test fun pipInstallationRequiresPythonPermissionEvenViaTerminal() = runBlocking {
+        policy.setEnabled(ChatCapability.PYTHON, false)
+        assertFalse(catalog.modelToolsForPrompt().any { it.name == "install_dependency" })
+        suspend fun install() = call("execute_shell", "command" to "python3 -m pip install humanize")
+        assertTrue(runCatching { install() }.exceptionOrNull() is AgentPermissionDenied)
+        assertTrue(prompts.isEmpty())
+        policy.setEnabled(ChatCapability.PYTHON, true)
+        beforeApproval = { policy.setEnabled(ChatCapability.PYTHON, false) }
+        assertTrue(runCatching { install() }.exceptionOrNull() is AgentPermissionDenied)
+        assertEquals(1, prompts.size)
+    }
+
+    @Test fun missingPythonRuntimeNeverReportsAnInstall() = runBlocking {
+        val pip = PipPackages(context, PackagedPythonRuntime(null, context.filesDir, context.assets::open))
+        assertEquals("unavailable", pip.install(PipRequest.parse("humanize")).getString("status"))
+        assertTrue(pip.installed().isEmpty())
+    }
+
+    @Test fun pipRecoversInterruptedPublicationAndRemovesOnlyItsOwnStagingArea() = runBlocking {
+        val root = File(context.noBackupFilesDir, "tool-pip-v1")
+        val previous = File(root, "previous")
+        assertTrue(File(previous, "packages").mkdirs())
+        File(previous, "lock.json").writeText("""{"six":{"version":"1.17.0"}}""")
+        val work = File(root, "work").apply { mkdir() }
+        val external = File(context.cacheDir, "untouched").apply { mkdir() }
+        val data = File(external, "keep").apply { writeText("user") }
+        java.nio.file.Files.createSymbolicLink(File(work, "temp").toPath(), external.toPath())
+        val packages = graph.pipPackages
+        assertEquals(mapOf("six" to "1.17.0"), packages.installed())
+        assertFalse(previous.exists())
+        assertFalse(work.exists())
+        assertEquals("user", data.readText())
+        packages.clear()
+        assertTrue(packages.installed().isEmpty())
+    }
+
     @Test fun changingOnlyEndDateKeepsStartAndParentInSync() = runBlocking {
         val result = CreateScheduleTool(graph.decisionApplier, graph.clock, "教评").execute(
             JSONObject("""{"title":"教评","start_date":"2099-12-14","end_date":"2099-12-31"}"""))

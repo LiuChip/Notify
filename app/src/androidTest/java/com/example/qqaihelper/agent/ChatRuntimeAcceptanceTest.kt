@@ -66,7 +66,74 @@ class ChatRuntimeAcceptanceTest {
             val checked = call("install_dependency", "package" to name)
             assertEquals(checked.toString(), name, checked.optString("stdout").trim())
         }
-        assertEquals("invalid_arguments", call("install_dependency", "package" to "unknown").getString("status"))
+        assertEquals("invalid_arguments", call("install_dependency", "package" to "--user unknown").getString("status"))
+    }
+
+    @Test fun livePipInstallsTransitiveWheelsForReviewedToolsOnly() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("livePip") == "true")
+        val pip = graph.pipPackages
+        assumeTrue(pip.installed().isEmpty())
+        try {
+            val requirements = "humanize==4.12.3 python-dateutil==2.9.0.post0"
+            val first = call("install_dependency", "package" to requirements)
+            assertEquals(first.toString(), "ok", first.getString("status"))
+            assertTrue(first.getBoolean("changed"))
+            val versions = pip.installed()
+            assertEquals("4.12.3", versions["humanize"])
+            assertEquals("2.9.0.post0", versions["python-dateutil"])
+            assertNotNull(versions["six"])
+            val again = call("execute_shell", "command" to "pip install humanize>=4,<5")
+            assertEquals(again.toString(), false, again.getBoolean("changed"))
+            assertEquals(versions, AppGraph(context).let { other ->
+                try { other.pipPackages.installed() } finally { other.close() }
+            })
+            val missing = call("install_dependency", "package" to "humanize==99999.0")
+            assertEquals(missing.toString(), "install_failed", missing.getString("status"))
+            assertEquals(versions, pip.installed())
+            val conflict = call("install_dependency", "package" to "requests==2.32.5 idna==2.4")
+            assertEquals(conflict.toString(), "install_failed", conflict.getString("status"))
+            assertEquals(versions, pip.installed())
+            val builtin = call("install_dependency", "package" to "openpyxl==1.0")
+            assertEquals(builtin.toString(), "install_failed", builtin.getString("status"))
+            var checks = 0
+            val revoked = runCatching {
+                pip.install(PipRequest.parse("humanize==4.11.0")) {
+                    if (++checks == 3) throw AgentPermissionDenied("install_dependency", RunPhase.CHAT)
+                }
+            }
+            assertTrue(revoked.exceptionOrNull() is AgentPermissionDenied)
+            assertEquals(versions, pip.installed())
+            val update = call("execute_shell", "command" to "pip install humanize==4.11.0")
+            assertEquals(update.toString(), "ok", update.getString("status"))
+            assertEquals(versions + ("humanize" to "4.11.0"), pip.installed())
+
+            val source = """
+                import sys, json, humanize
+                from dateutil.parser import isoparse
+                with open(sys.argv[1], encoding='utf-8') as f:
+                    year = isoparse(f.read()).year
+                    print(json.dumps({'ok':True, 'text':humanize.intcomma(year), 'images':[]}))
+            """.trimIndent()
+            val created = call("create_tool", "name" to "Pip year QA", "extension" to "yearqa",
+                "description" to "Humanize an ISO year", "source" to source)
+            val id = created.getLong("tool_id")
+            installed.add(id)
+            space.save("input.yearqa", "2026-12-15".byteInputStream())
+            suspend fun convert() = call("run_tool", "tool_id" to id, "name" to "input.yearqa")
+            assertEquals("unavailable", convert().getString("status"))
+            val review = graph.toolApprovalRepository.review(id)
+            graph.toolApprovalRepository.approve(review, "QA reviewer")
+            val converted = convert()
+            assertEquals(converted.toString(), "2,026", converted.optString("text"))
+            val test = java.io.File.createTempFile("isolation", ".py", context.cacheDir)
+            try {
+                test.writeText("import importlib.util\nassert importlib.util.find_spec('humanize') is None")
+                val runner = graph.packagedPythonRuntime.open(listOf(test))!!
+                val result = runner.run(listOf("python3", test.path), 5000L) as PythonResult.Completed
+                assertEquals(result.stderr, 0, result.exitCode)
+            } finally { test.delete() }
+        } finally { pip.clear() }
+        assertTrue(pip.installed().isEmpty())
     }
 
     @Test fun terminalHasFixedArgumentsAndHonorsRefusal() = runBlocking {

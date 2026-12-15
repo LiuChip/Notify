@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import com.example.qqaihelper.AppLogger
 import com.example.qqaihelper.agent.ChangeTransactionStore
 import com.example.qqaihelper.agent.PackagedPythonRuntime
+import com.example.qqaihelper.agent.PipPackages
 import com.example.qqaihelper.agent.PythonCreateEventTool
 import com.example.qqaihelper.agent.PythonEventReader
 import com.example.qqaihelper.agent.PythonItemReader
@@ -110,21 +111,25 @@ class AppGraph(
 
     internal val packagedPythonRuntime by lazy {
         PackagedPythonRuntime(
-            File(appContext.applicationInfo.nativeLibraryDir),
+            appContext.applicationInfo.nativeLibraryDir?.let(::File),
             File(appContext.noBackupFilesDir, "python-runtime"),
             appContext.assets::open
         )
     }
+
+    internal val pipPackages by lazy { PipPackages(appContext, packagedPythonRuntime) }
 
     /** Test-only observation seam: production always uses the selected packaged script. */
     internal var documentRuntimeOpenerForTests: ((File) -> PythonRunner?)? = null
 
     private fun openDocumentRuntime(
         script: File,
+        builtin: Boolean,
         processStartGuard: ((() -> Process) -> Process)? = null,
     ): PythonRunner? {
         val testOpener = documentRuntimeOpenerForTests
         return if (testOpener != null) testOpener(script)
+        else if (!builtin) pipPackages.openReviewed(script, checkNotNull(processStartGuard))
         else packagedPythonRuntime.open(listOf(script), processStartGuard = processStartGuard)
     }
 
@@ -166,7 +171,7 @@ class AppGraph(
             val checked = { chatGuard(); start() }
             processStartGuard?.invoke(checked) ?: checked()
         }
-        val runner = openDocumentRuntime(script, guardedStart)
+        val runner = openDocumentRuntime(script, tool.builtin, guardedStart)
             ?: throw DocxPreviewException(DocxPreviewException.Reason.RUNTIME_UNAVAILABLE)
         DocxDocumentAdapter(
             previewRoot = previewRoot,

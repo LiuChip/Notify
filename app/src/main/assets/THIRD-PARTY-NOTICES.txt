@@ -37,3 +37,6 @@ archive (pypdf, openpyxl, et_xmlfile, and defusedxml).
 Builds with the ARM64 CPython 3.14.4 QA payload include the interpreter
 license in licenses/LICENSE-CPython.txt. Its bundled OpenSSL libraries
 use the Apache License 2.0 (licenses/Apache-2.0.txt); SQLite is public domain.
+The pip-enabled QA bootstrap preserves the original pip 26.0.1 wheel and
+all included vendored licenses in lib/python3/pip.whl, under
+pip-26.0.1.dist-info/licenses/ (including pip's MIT license).

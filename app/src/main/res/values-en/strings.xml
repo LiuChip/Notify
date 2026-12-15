@@ -436,7 +436,21 @@
         <item>Edit and delete schedules</item>
         <item>Conversation workspace</item>
         <item>Create, import and run tools</item>
-        <item>Python calculations and offline packages</item>
-        <item>Read-only terminal commands</item>
+        <item>Python calculations and pip installs</item>
+        <item>Terminal commands (pip requires Python access)</item>
     </string-array>
+    <string name="pip_title">Python dependencies</string>
+    <string name="pip_confirm">Install dependencies for tools?</string>
+    <string name="pip_warning">%1$s\n\nDownload pure Python packages and their dependencies from PyPI, including existing locked versions. All approved third-party tools share this environment. Their code runs with app privileges. Changing versions can affect other tools. Only install trusted packages.</string>
+    <string name="pip_hint">Package name, e.g. humanize==4.12.3</string>
+    <string name="pip_info">For approved third-party tools only. Use space-separated PyPI names with pure Python wheels. Built-in document libraries are unaffected.</string>
+    <string name="pip_install">Install</string>
+    <string name="pip_done">Installation complete. Installed versions:</string>
+    <string name="pip_satisfied">Already satisfied. No changes needed.</string>
+    <string name="pip_empty">No additional packages installed</string>
+    <string name="pip_clear">Clear packages</string>
+    <string name="pip_reset_warning">Remove all pip packages? Tools that import these libraries may stop working. This will not remove the tools.</string>
+    <string name="pip_invalid">Enter valid PyPI package names and optional versions, without links or flags.</string>
+    <string name="pip_busy">Installing. Keep this window open…</string>
+    <string name="pip_error">Cannot access the Python environment.</string>
 </resources>
