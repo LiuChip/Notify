@@ -10,6 +10,7 @@ import com.example.qqaihelper.ai.DecisionApplier
 import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.Item
+import com.example.qqaihelper.input.MAX_IMAGE_ROWS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -53,19 +54,27 @@ class InputViewModel(
     @MainThread
     internal fun analyzeConfirmedPdf(chunks: List<String>, documentUri: String) {
         val requests = chunks.map { AnalysisRequest(InputSource.DOCUMENT, it, null, null, documentUri) }
-        if (requests.isEmpty()) return
-        launchAnalysis {
-            val attempt = coordinator.analyzeDocumentChunks(requests)
-            val results = withContext(Dispatchers.IO) {
-                applier.applyDocumentBatch(attempt.decisions) { ensureActive() }.also {
-                    attempt.profileExposures.forEach(coordinator::recordExposure)
-                }
+        if (requests.isNotEmpty()) analyzeBatch(requests)
+    }
+
+    /** Explicitly opted-in, edited image rows use the same all-or-nothing write as PDF chunks. */
+    @MainThread
+    internal fun tryAnalyzeImageRows(rows: List<String>): Boolean {
+        if (rows.size !in 2..MAX_IMAGE_ROWS || rows.any { it.isBlank() }) return false
+        return analyzeBatch(rows.map { AnalysisRequest(InputSource.TEXT, it, null, null, null) })
+    }
+
+    private fun analyzeBatch(requests: List<AnalysisRequest>): Boolean = launchAnalysis {
+        val attempt = coordinator.analyzeDocumentChunks(requests)
+        val results = withContext(Dispatchers.IO) {
+            applier.applyDocumentBatch(attempt.decisions) { ensureActive() }.also {
+                attempt.profileExposures.forEach(coordinator::recordExposure)
             }
-            val itemIds = results.flatMap { it.itemIds }
-            val draftIds = results.mapNotNull { it.draftId }
-            if (itemIds.isEmpty() && draftIds.isEmpty()) AnalysisState.Ignored
-            else AnalysisState.DocumentResult(itemIds, draftIds)
         }
+        val itemIds = results.flatMap { it.itemIds }
+        val draftIds = results.mapNotNull { it.draftId }
+        if (itemIds.isEmpty() && draftIds.isEmpty()) AnalysisState.Ignored
+        else AnalysisState.DocumentResult(itemIds, draftIds)
     }
 
     @MainThread

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Looper
 import android.view.ContextThemeWrapper
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -79,6 +80,35 @@ class GalleryImageInputTest {
         assertTrue(folder.root.listFiles()!!.isEmpty())
     }
 
+    @Test fun reviewCanOptIntoEditedRowsWhileNormalSubmissionStaysSingle() = exercise { fixture ->
+        fixture.select()
+        fixture.click(checkNotNull(fixture.input.dialog), AlertDialog.BUTTON_POSITIVE)
+        val review = checkNotNull(fixture.input.dialog)
+        val edit = checkNotNull(review.findViewById<EditText>(android.R.id.edit))
+        edit.setText("first\nsecond")
+        val checkbox = checkNotNull(review.findViewById<CheckBox>(android.R.id.checkbox))
+        assertFalse(checkbox.isChecked)
+        fixture.click(review, AlertDialog.BUTTON_POSITIVE)
+        assertEquals(listOf("first\nsecond"), fixture.admitted)
+        assertTrue(fixture.batches.isEmpty())
+
+        fixture.select()
+        fixture.click(checkNotNull(fixture.input.dialog), AlertDialog.BUTTON_POSITIVE)
+        val batchReview = checkNotNull(fixture.input.dialog)
+        val rows = checkNotNull(batchReview.findViewById<EditText>(android.R.id.edit))
+        val byLine = checkNotNull(batchReview.findViewById<CheckBox>(android.R.id.checkbox))
+        rows.setText("exam\n".repeat(21))
+        assertFalse(byLine.isEnabled)
+        rows.setText(" exam A\n\n exam B ")
+        assertTrue(byLine.isEnabled)
+        byLine.performClick()
+        rows.setText(" corrected A\n\n exam B ")
+        assertTrue(fixture.batches.isEmpty())
+        fixture.click(batchReview, AlertDialog.BUTTON_POSITIVE)
+        fixture.click(batchReview, AlertDialog.BUTTON_POSITIVE)
+        assertEquals(listOf(listOf("corrected A", "exam B")), fixture.batches)
+    }
+
     private fun exercise(block: (Fixture) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         try {
@@ -96,6 +126,7 @@ class GalleryImageInputTest {
         var busy = false
         val providerBytes = byteArrayOf(1, 2, 3)
         val admitted = mutableListOf<String>()
+        val batches = mutableListOf<List<String>>()
         val input = GalleryImageInput(
             context = ContextThemeWrapper(ApplicationProvider.getApplicationContext<Context>(), com.example.qqaihelper.R.style.Theme_QQAIHelper),
             scope = scope,
@@ -115,6 +146,7 @@ class GalleryImageInputTest {
                     "recognized"
                 }
             },
+            submitRows = { batches.add(it) },
             submitText = { if (busy) false else { admitted += it; true } },
             showFailure = { error("unexpected failure resource: $it") },
             openSettings = { error("unexpected settings request") },

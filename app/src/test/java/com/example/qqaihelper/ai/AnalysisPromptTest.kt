@@ -1,6 +1,8 @@
 package com.example.qqaihelper.ai
 
 import com.example.qqaihelper.data.Action
+import com.example.qqaihelper.data.AnalysisRequest
+import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.ItemType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +40,15 @@ class AnalysisPromptTest {
         assertTrue(AnalysisPrompt.SYSTEM.contains("无法可靠换算时 due_text 必须为 null"))
     }
 
+
+    @Test fun reviewedExamRangeRetainsTheEndTimeAndRoom() {
+        val line = "算法考试 2030-01-03 14:00-16:00 A301"
+        val prompt = AnalysisPrompt.user(AnalysisRequest(InputSource.TEXT, line, null, null, null), emptyList(), emptyList())
+        assertTrue(prompt.contains("开始时间"))
+        assertTrue(prompt.contains("结束时间"))
+        assertTrue(prompt.contains("地点"))
+        assertTrue(prompt.endsWith(line))
+    }
 
     @Test fun notificationKeepsItsOwnDuplicateAndAmbiguityRules() {
         val prompt = AnalysisPrompt.NOTIFICATION_SYSTEM

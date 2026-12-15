@@ -78,7 +78,7 @@ class OpenAiImageRecognizerTest {
         assertEquals("Bearer $API_KEY", recorded.getHeader("Authorization"))
         assertTrue(recorded.getHeader("Content-Type")!!.startsWith("application/json"))
         val body = JSONObject(recorded.body.readUtf8())
-        assertEquals(setOf("model", "messages"), body.keys().asSequence().toSet())
+        assertEquals(setOf("model", "messages", "stream"), body.keys().asSequence().toSet())
         assertEquals(MODEL, body.getString("model"))
         val messages = body.getJSONArray("messages")
         assertEquals(1, messages.length())
@@ -90,11 +90,9 @@ class OpenAiImageRecognizerTest {
         val instruction = parts.getJSONObject(0)
         assertEquals(setOf("type", "text"), instruction.keys().asSequence().toSet())
         assertEquals("text", instruction.getString("type"))
-        assertEquals(
-            "Extract only the visible date, time, place, title and relevant source text from this image. " +
-                "Preserve uncertainty and do not invent missing details. Return plain text.",
-            instruction.getString("text"),
-        )
+        assertTrue(body.getBoolean("stream"))
+        assertTrue(instruction.getString("text").contains("每行"))
+        assertTrue(instruction.getString("text").contains("起止时间"))
         val image = parts.getJSONObject(1)
         assertEquals(setOf("type", "image_url"), image.keys().asSequence().toSet())
         assertEquals("image_url", image.getString("type"))
@@ -102,6 +100,64 @@ class OpenAiImageRecognizerTest {
         assertEquals(setOf("url"), imageUrl.keys().asSequence().toSet())
         assertEquals("data:image/png;base64,$PNG", imageUrl.getString("url"))
         assertEquals(1, server.requestCount)
+    }
+
+    @Test fun resolvesVersionBaseAndPreservesCustomImageRoutesAndQueries() = runBlocking {
+        for ((saved, expected) in listOf(
+            "/v1" to PATH, "/gateway/v1/?tenant=test" to "/gateway$PATH?tenant=test",
+            "$PATH/" to PATH, "/custom/vision?mode=read" to "/custom/vision?mode=read",
+        )) {
+            server.enqueue(MockResponse().setBody(success()))
+            val target = ImageEndpoint(server.url(saved).toString(), API_KEY, MODEL)
+            OpenAiImageRecognizer(target, tls.client).recognize(png())
+            assertEquals(expected, server.takeRequest().path)
+        }
+    }
+
+    @Test fun acceptsOnlyVisibleTextPartsAndNeverReasoningOrTruncatedRows() = runBlocking {
+        server.enqueue(MockResponse().setBody(success("""[{"type":"reasoning","text":"private"},{"type":"text","text":"A"},{"type":"text","text":"B"}]""")))
+        assertEquals("AB", OpenAiImageRecognizer(endpoint(), tls.client).recognize(png()))
+        server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}"""))
+        assertEquals(ImageRecognitionException.Reason.INVALID_RESPONSE, failure().reason)
+    }
+
+    @Test fun thinkingCancelsFirstOutputDeadlineAndOnlyCompleteVisibleRowsReachReview() = runBlocking {
+        // MockWebServer throttles request bytes too; leave room for the entire upload.
+        val first = ":" + " ".repeat(4096) + "\n\n" + "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private\"}}]}\n\n"
+        val second = "data: {\"choices\":[{\"delta\":{\"content\":\"two rows\"}}]}\n\ndata: [DONE]\n\n"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(first + second)
+            .throttleBody(first.length.toLong(), 1200, TimeUnit.MILLISECONDS))
+        val client = tls.client.newBuilder().readTimeout(300, TimeUnit.MILLISECONDS).build()
+        assertEquals("two rows", OpenAiImageRecognizer(endpoint(), client, 900).recognize(png()))
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(second.substringBefore("data: [DONE]")))
+        assertEquals(ImageRecognitionException.Reason.INVALID_RESPONSE, failure().reason)
+    }
+
+    @Test fun validStopWithoutDoneIsAcceptedButErrorAfterPartialOutputIsNot() = runBlocking {
+        val content = """data: {"choices":[{"delta":{"content":"schedule"}}]}""" + "\n\n"
+        val stop = """data: {"choices":[{"delta":{},"finish_reason":"stop"}]}""" + "\n\n"
+        val error = """data: {"error":{"message":"private diagnostic"}}""" + "\n\ndata: [DONE]\n\n"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(content + stop))
+        assertEquals("schedule", OpenAiImageRecognizer(endpoint(), tls.client).recognize(png()))
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(content + error))
+        assertEquals(ImageRecognitionException.Reason.INVALID_RESPONSE, failure().reason)
+    }
+
+    @Test fun streamedEnvelopeOverheadDoesNotTruncateAValidTable() = runBlocking {
+        val row = "课程 2030-01-03 14:00-16:00 A301"
+        val event = "data: {\"id\":\"${"x".repeat(420)}\",\"choices\":[{\"delta\":{\"content\":\"$row\\n\"}}]}\n\n"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+            .setBody(event.repeat(550) + "data: [DONE]\n\n"))
+        assertEquals("$row\n".repeat(550), OpenAiImageRecognizer(endpoint(), tls.client).recognize(png()))
+    }
+
+    @Test fun oversizedStreamEventIsRejectedBeforeParsing() {
+        // Chunk framing belongs to HTTP/1.1; MockWebServer otherwise sends the chunk
+        // sizes as literal event data over HTTP/2.
+        val client = tls.client.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).build()
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+            .setChunkedBody("data: " + "x".repeat(256 * 1024) + "\n\n", 4096))
+        assertEquals(ImageRecognitionException.Reason.RESPONSE_TOO_LARGE, failure(OpenAiImageRecognizer(endpoint(), client)).reason)
     }
 
     @Test
@@ -175,10 +231,10 @@ class OpenAiImageRecognizerTest {
     }
 
     @Test
-    fun timesOutWhenResponseHeadersArriveButTheBodyStalls() = runBlocking {
+    fun timesOutWhenResponseHeadersArriveButNoBodyByteArrives() = runBlocking {
         val client = tls.client.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).build()
-        server.enqueue(MockResponse().setBody(success()).throttleBody(1, 1, TimeUnit.SECONDS))
-        val recognizer = OpenAiImageRecognizer(endpoint(), client, callTimeoutMillis = 2_000)
+        server.enqueue(MockResponse().setBody(success()).setBodyDelay(3, TimeUnit.SECONDS))
+        val recognizer = OpenAiImageRecognizer(endpoint(), client, firstOutputTimeoutMillis = 2_000)
         val error = failure(recognizer)
         assertEquals(ImageRecognitionException.Reason.TIMEOUT, error.reason)
         assertSanitized(error, API_KEY)

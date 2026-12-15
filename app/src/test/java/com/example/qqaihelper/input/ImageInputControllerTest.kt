@@ -3,6 +3,7 @@ package com.example.qqaihelper.input
 import com.example.qqaihelper.ai.ImageEndpoint
 import com.example.qqaihelper.ai.ImagePayload
 import com.example.qqaihelper.ai.ImageRecognizer
+import com.example.qqaihelper.ai.ImageRecognitionException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.CoroutineContext
@@ -177,6 +178,27 @@ class ImageInputControllerTest {
             assertEquals(ImageInputState.Idle, controller.state.value)
         }
         dispatcher.drain()
+    }
+
+    @Test fun safeFailuresDistinguishVisionCapabilityFromAuthenticationAndLimits() {
+        val endpoint = ImageEndpoint("https://example.test/v1", "private", "model")
+        val dispatcher = QueuedDispatcher()
+        val reason = ImageRecognitionException.Reason.HTTP_ERROR
+        for ((status, expected) in listOf(
+            401 to ImageInputFailure.AUTH, 404 to ImageInputFailure.ENDPOINT,
+            422 to ImageInputFailure.UNSUPPORTED, 429 to ImageInputFailure.BUSY,
+        )) {
+            ImageInputController(
+                recognizerFor = { ImageRecognizer { throw ImageRecognitionException(reason, status) } },
+                submitReviewedText = { error("failed recognition cannot enter analysis") },
+                dispatcher = dispatcher,
+            ).use { controller ->
+                controller.select(endpoint) { ImagePayload("image/png", byteArrayOf(1)) }
+                controller.allowUpload(checkNotNull(controller.state.value.ticket))
+                dispatcher.drain()
+                assertEquals(expected, (controller.state.value as ImageInputState.Failed).reason)
+            }
+        }
     }
 
     @Test fun recognitionFailureExposesOnlySafeReasonAndDoesNotAdvanceToAnalysis() {

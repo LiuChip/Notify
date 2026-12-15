@@ -13,7 +13,8 @@
     <string name="pdf_preview_next">下一页</string>
     <string name="pdf_preview_confirm">确认并分析</string>
     <string name="pdf_preview_empty">至少保留一页文字后再确认</string>
-    <string name="pdf_analysis_result">PDF 分析完成：创建 %1$d 条，待确认 %2$d 条</string>
+    <string name="input_analyzing">正在分析，请稍候…</string>
+    <string name="batch_analysis_result">分析完成：创建 %1$d 条，待确认 %2$d 条</string>
     <string name="docx_pick">选择文档</string>
     <string name="docx_runtime_unavailable">当前版本没有可用的文档转换运行时</string>
     <string name="docx_open_failed">无法打开或预览此文档</string>
@@ -402,8 +403,8 @@
 
     <string name="ai_image_model_title">图片录入模型</string>
     <string name="ai_image_model_explicit">单独配置图片模型</string>
-    <string name="ai_image_model_inherit_hint">默认继承当前已保存的云端文本模型设置；本地文本模式下，需为图片录入单独配置 HTTPS 模型。</string>
-    <string name="ai_image_model_endpoint">HTTPS 接口完整地址</string>
+    <string name="ai_image_model_inherit_hint">默认使用已保存的云端模型。若该模型不支持图片或正在使用本地文本模型，请单独配置支持图片的 HTTPS 模型。</string>
+    <string name="ai_image_model_endpoint">HTTPS 基础地址或完整接口地址</string>
     <string name="ai_image_model_key">API 密钥</string>
     <string name="ai_image_model_key_saved">同一站点可留空以保留已存密钥</string>
     <string name="ai_image_model_name">模型名称</string>

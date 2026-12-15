@@ -115,6 +115,7 @@ User data stays on-device by default. Content is sent only when you choose cloud
 
 - 录音和 WAV/M4A 文件都遵循“转写 → 可编辑预览 → 用户确认 → 分析”；麦克风权限仅在用户点录音时申请。
 - 本地 Whisper 模型需由用户导入，并通过固定 SHA-256 校验后保存在 App 私有目录。云端转写会在上传前显示服务主机并要求确认；本地录音文件为临时数据，流程结束或页面离开时清理。
+- 考试表等截图：在「AI 对话 → ＋ → 语音、图片或文档录入 → 从相册选择图片」选择截图。使用支持图片输入的 HTTPS 模型（基础地址和完整接口均可），也可在 AI 设置里单独配置图片模型。核对并编辑转写结果后，若每行是一条完整安排，可勾选「按行分别分析」（2–20 行，每行一次分析请求）。未勾选时仍按一段文字处理。
 - 图片会显示将接收图片的服务目的地；图片识别请求不携带日程和画像。PDF/XLSX 用预置解析器，预览确认后才提交分析。生成式第三方工具必须先进入 pending 并由用户审核。
 
 ### 🔌 Webhook 开放端口
@@ -401,6 +402,7 @@ Cloud and local providers share one analysis coordinator. Every analysis receive
 
 - Recording and WAV/M4A files use a fixed “transcribe → editable preview → explicit confirmation → analyze” pipeline. Microphone permission is requested only after the user taps Record.
 - The user imports a Whisper base model, which is SHA-256 verified before private app storage. Cloud transcription displays its destination and requires consent before upload. Temporary recordings are removed when processing ends or the input page is left.
+- For timetables, choose an image from the manual input screen in AI Chat. Use a vision-capable HTTPS model (base URL or full route); a separate image model can be configured in AI settings. Review and edit the text before submission. If each line is a complete event, opt into separate analysis (2–20 lines, one request per line). Otherwise the text is analyzed as a single entry.
 - Image recognition displays its destination and does not send schedule/profile context. PDF/XLSX use bundled deterministic parsers and an editable preview. Generated third-party tools remain pending until manually reviewed.
 
 ### 🔌 Webhook HTTP Server

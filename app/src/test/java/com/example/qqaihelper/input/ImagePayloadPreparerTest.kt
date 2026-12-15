@@ -27,6 +27,15 @@ import org.robolectric.annotation.GraphicsMode
 class ImagePayloadPreparerTest {
     private val preparer = ImagePayloadPreparer()
 
+    @Test fun upscalesSmallDenseScreenshotWithoutCroppingOrChangingAspectRatio() {
+        val screenshot = Bitmap.createBitmap(923, 169, Bitmap.Config.ARGB_8888)
+        val bytes = ByteArrayOutputStream().also { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val payload = preparer.prepare(bytes.toByteArray().inputStream())
+        val result = BitmapFactory.decodeByteArray(payload.bytes, 0, payload.bytes.size)
+        assertEquals(1846, result.width)
+        assertEquals(338, result.height)
+    }
+
     @Test
     @Config(sdk = [26, 27])
     @GraphicsMode(GraphicsMode.Mode.LEGACY)

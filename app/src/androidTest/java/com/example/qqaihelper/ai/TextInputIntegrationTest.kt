@@ -411,6 +411,20 @@ class TextInputIntegrationTest {
         }
     }
 
+    private fun awaitChatReady(scenario: ActivityScenario<HomeActivity>) {
+        // An idle UI queue does not mean the IO coroutine has opened the conversation DB.
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            var ready = false
+            scenario.onActivity { activity ->
+                ready = activity.findViewById<MaterialButton>(R.id.chatSendButton)?.isEnabled == true
+            }
+            if (ready) return
+            Thread.sleep(20)
+        }
+        throw AssertionError("Chat did not finish loading the conversation")
+    }
+
     @Test
     fun failedCloudTurnRemainsInConversationForEditing() {
         org.junit.Assume.assumeTrue(context.packageName == "com.example.qqaihelper.automation")
@@ -434,7 +448,7 @@ class TextInputIntegrationTest {
                             activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
                                 .selectedItemId = R.id.chat
                         }
-                        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                        awaitChatReady(scenario)
                         scenario.onActivity { activity ->
                             activity.findViewById<TextInputEditText>(R.id.chatComposer).setText(text)
                             assertTrue(activity.findViewById<MaterialButton>(R.id.chatSendButton).performClick())
@@ -485,7 +499,7 @@ class TextInputIntegrationTest {
                 activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
                     .selectedItemId = R.id.chat
             }
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            awaitChatReady(scenario)
             scenario.onActivity { activity ->
                 val list = activity.findViewById<RecyclerView>(R.id.chatMessageList)
                 assertEquals(0, list.adapter?.itemCount)

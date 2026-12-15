@@ -3,6 +3,8 @@ package com.example.qqaihelper.input
 import com.example.qqaihelper.ai.ImageEndpoint
 import com.example.qqaihelper.ai.ImagePayload
 import com.example.qqaihelper.ai.ImageRecognizer
+import com.example.qqaihelper.ai.ImageRecognitionException
+import com.example.qqaihelper.ai.ImageRecognitionException.Reason
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -23,7 +25,30 @@ internal class ImageTicket private constructor() {
     }
 }
 
-internal enum class ImageInputFailure { PREPARATION_FAILED, RECOGNITION_FAILED, EMPTY_RESULT }
+internal enum class ImageInputFailure {
+    PREPARATION_FAILED, RECOGNITION_FAILED, EMPTY_RESULT, AUTH, ENDPOINT, UNSUPPORTED, BUSY, TIMEOUT, NETWORK
+}
+
+private fun ImageRecognitionException.safeFailure(): ImageInputFailure = when (reason) {
+    Reason.INVALID_IMAGE -> ImageInputFailure.PREPARATION_FAILED
+    Reason.INVALID_CONFIGURATION -> ImageInputFailure.ENDPOINT
+    Reason.INVALID_RESPONSE -> ImageInputFailure.EMPTY_RESULT
+    Reason.TIMEOUT -> ImageInputFailure.TIMEOUT
+    Reason.TRANSPORT_ERROR -> ImageInputFailure.NETWORK
+    Reason.RESPONSE_TOO_LARGE -> ImageInputFailure.RECOGNITION_FAILED
+    Reason.HTTP_ERROR -> when (statusCode) {
+        401, 403 -> ImageInputFailure.AUTH
+        404, 405 -> ImageInputFailure.ENDPOINT
+        400, 415, 422 -> ImageInputFailure.UNSUPPORTED
+        429, 503 -> ImageInputFailure.BUSY
+        408, 504 -> ImageInputFailure.TIMEOUT
+        else -> ImageInputFailure.RECOGNITION_FAILED
+    }
+}
+
+internal const val MAX_IMAGE_ROWS = 20
+internal fun reviewedRows(text: CharSequence): List<String> = text.lineSequence()
+    .map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_IMAGE_ROWS + 1).toList()
 
 internal sealed interface ImageInputState {
     val ticket: ImageTicket? get() = null
@@ -46,6 +71,7 @@ internal class ImageInputController(
     private val recognizerFor: (ImageEndpoint) -> ImageRecognizer,
     private val submitReviewedText: (String) -> Boolean,
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val submitReviewedRows: ((List<String>) -> Boolean)? = null,
 ) : Closeable {
     private class Selection(
         val ticket: ImageTicket,
@@ -97,6 +123,9 @@ internal class ImageInputController(
             } catch (cancelled: CancellationException) {
                 complete(running, ImageInputState.Idle)
                 throw cancelled
+            } catch (error: ImageRecognitionException) {
+                ensureActive()
+                complete(running, ImageInputState.Failed(ticket, error.safeFailure()))
             } catch (_: Exception) {
                 ensureActive()
                 complete(running, ImageInputState.Failed(ticket, failure))
@@ -108,7 +137,7 @@ internal class ImageInputController(
         if (worker === job && state.value === running) job.start()
     }
 
-    fun confirmPreview(ticket: ImageTicket, editedText: String): Boolean {
+    fun confirmPreview(ticket: ImageTicket, editedText: String, byLine: Boolean = false): Boolean {
         if (closed || editedText.isBlank()) return false
         val preview = state.value as? ImageInputState.Preview ?: return false
         if (preview.ticket !== ticket || claimedPreview === ticket) return false
@@ -116,7 +145,10 @@ internal class ImageInputController(
         claimedPreview = ticket
         var accepted = true // An exception is not proof of rejection; fail closed against duplicates.
         try {
-            accepted = submitReviewedText(editedText)
+            accepted = if (byLine) {
+                val rows = reviewedRows(editedText)
+                rows.size in 2..MAX_IMAGE_ROWS && submitReviewedRows?.invoke(rows) == true
+            } else submitReviewedText(editedText)
             return accepted
         } finally {
             if (state.value === preview) {

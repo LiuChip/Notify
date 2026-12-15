@@ -104,7 +104,8 @@ type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词�
         if (request.sourceApp != null) append("来源应用：").append(request.sourceApp).append('\n')
         if (request.sourceSender != null) append("来源发送者：").append(request.sourceSender).append('\n')
         if (request.source == InputSource.TEXT) {
-            append("这是用户主动录入的日程或待办。请提取要做的事作为标题，保留时间原词。若为新待办，使用 create 和 task。仅输出决策 JSON。\n")
+            append("这是用户主动录入的日程或待办。请提取要做的事作为标题，保留时间原词。若为新待办，使用 create 和 task。")
+            append("考试等固定时段用 schedule，due_text 对应开始时间，content 保留结束时间和地点。仅输出决策 JSON。\n")
         }
         append("正文：\n")
         append(request.rawContent)

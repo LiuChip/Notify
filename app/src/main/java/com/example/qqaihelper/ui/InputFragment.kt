@@ -152,6 +152,12 @@ class InputFragment : Fragment() {
         val input = view.findViewById<TextInputEditText>(R.id.inputEditText)
         val button = view.findViewById<MaterialButton>(R.id.analyzeButton)
         val result = view.findViewById<TextView>(R.id.analysisResult)
+        // The result lives below the picker buttons, often outside the initial viewport.
+        result.doAfterTextChanged { text ->
+            if (!text.isNullOrBlank()) result.post {
+                result.requestRectangleOnScreen(android.graphics.Rect(0, 0, result.width, result.height))
+            }
+        }
 
         val appContext = requireContext().applicationContext
         val imageSettings = ImageModelSettings(appContext)
@@ -167,6 +173,7 @@ class InputFragment : Fragment() {
             },
             recognizerFor = { OpenAiImageRecognizer(it) },
             submitText = viewModel::tryAnalyzeText,
+            submitRows = viewModel::tryAnalyzeImageRows,
             showFailure = { result.setText(it) },
             openSettings = { startActivity(Intent(requireContext(), AiOptionsActivity::class.java)) },
         )
@@ -256,10 +263,11 @@ class InputFragment : Fragment() {
         viewModel.state.observe(viewLifecycleOwner) { state ->
             updateControls(view)
             result.text = when (state) {
+                is AnalysisState.Loading -> getString(R.string.input_analyzing)
                 is AnalysisState.Success -> "已创建 ${state.itemIds.size} 条"
                 is AnalysisState.Draft -> "已转入草稿"
                 is AnalysisState.DocumentResult -> getString(
-                    R.string.pdf_analysis_result, state.itemIds.size, state.draftIds.size
+                    R.string.batch_analysis_result, state.itemIds.size, state.draftIds.size
                 )
                 is AnalysisState.Ignored -> "已忽略（仅记录审计）"
                 is AnalysisState.Error -> state.message
@@ -698,7 +706,7 @@ class InputFragment : Fragment() {
 
     private fun updateControls(root: View) {
         val loading = isLoading()
-        val cameraAvailable = cameraInput?.pendingName == null
+        val cameraAvailable = !loading && cameraInput?.pendingName == null
         root.findViewById<MaterialButton>(R.id.pickImageButton).isEnabled = cameraAvailable
         root.findViewById<MaterialButton>(R.id.takeImageButton).isEnabled = cameraAvailable
         root.findViewById<MaterialButton>(R.id.pickImageToolButton).isEnabled = !loading &&

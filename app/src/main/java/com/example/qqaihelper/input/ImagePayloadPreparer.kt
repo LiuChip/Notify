@@ -5,6 +5,7 @@ import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.core.graphics.scale
 import com.example.qqaihelper.input.ImagePayloadPreparationException.Reason
 import java.io.IOException
 import java.io.InputStream
@@ -29,7 +30,13 @@ internal class ImagePayloadPreparer {
         val (decoded, format) = readAndDecode(input)
         return try {
             checkDimensions(decoded.width, decoded.height)
-            encode(decoded, format)
+            // Small panoramic screenshots often have 8–12 px glyphs. Preserve the entire row
+            // (including distant time/room columns) and bound the scaled image to 2048 × 512.
+            if (format == Format.PNG && decoded.width in 480..1024 && decoded.height in 64..256 &&
+                decoded.width >= 3 * decoded.height) {
+                val scaled = decoded.scale(decoded.width * 2, decoded.height * 2)
+                try { encode(scaled, format) } finally { scaled.recycle() }
+            } else encode(decoded, format)
         } finally {
             decoded.recycle()
         }

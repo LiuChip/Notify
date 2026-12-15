@@ -132,6 +132,49 @@ class ImageInputIntegrationTest {
         assertEquals(1, recognizerCalls)
     }
 
+    @Test fun reviewedTableAnalyzesEachLineOnceAndCommitsAllRowsTogether() {
+        val rows = (1..11).map { "Exam $it" }
+        val seen = mutableListOf<String>()
+        val vm = rowModel { text ->
+            seen.add(text)
+            rowDecision(seen.size)
+        }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            assertFalse(vm.tryAnalyzeImageRows(listOf("one", " ")))
+            assertFalse(vm.tryAnalyzeImageRows(List(21) { "row" }))
+            assertTrue(vm.tryAnalyzeImageRows(rows))
+            assertFalse(vm.tryAnalyzeImageRows(rows))
+        }
+        val result = awaitState(vm) as AnalysisState.DocumentResult
+        assertEquals(rows, seen)
+        assertEquals(11, result.itemIds.size)
+        assertEquals(11L, countRows("item"))
+    }
+
+    @Test fun laterInvalidRowLeavesNoPartialImageImport() {
+        val vm = rowModel { if (it == "first") rowDecision(1) else "invalid" }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            assertTrue(vm.tryAnalyzeImageRows(listOf("first", "second")))
+        }
+        assertTrue(awaitState(vm) is AnalysisState.Error)
+        assertEquals(0L, countRows("item"))
+    }
+
+    private fun rowDecision(n: Int): String {
+        val date = "2027-05-" + n.toString().padStart(2, '0')
+        return """{"action":"create","confidence":0.95,"reason":"exam","title":"Exam $n","due_text":"${date}T10:00:00.000Z","type":"schedule"}"""
+    }
+
+    private fun rowModel(answer: (String) -> String): InputViewModel {
+        val clock = FixedClock(NOW)
+        val client = object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long) =
+                answer(user.substringAfterLast("正文：\n"))
+        }
+        return InputViewModel(AnalysisCoordinator(items, profiles, client, clock),
+            DecisionApplier(items, events, drafts, helper, clock)) { items.queryEffective(NOW) }
+    }
+
     private fun countRows(table: String): Long = db.rawQuery("SELECT COUNT(*) FROM $table", null).use {
         it.moveToFirst()
         it.getLong(0)

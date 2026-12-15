@@ -12,4 +12,14 @@
     <string name="image_open_settings">Open AI settings</string>
     <string name="image_take_camera">Take a photo</string>
     <string name="image_camera_failed">Unable to take a photo.</string>
+    <string name="image_recognizing">Recognizing image. You can review the text before analysis…</string>
+    <string name="image_timeout">Timed out waiting for the image model. Check the connection or try again later.</string>
+    <string name="image_network_error">Cannot reach the image service. Check the network and HTTPS address.</string>
+    <string name="image_auth_error">Access denied. Check the API key and model permissions.</string>
+    <string name="image_endpoint_error">Image endpoint or model not found. Check the URL and model name.</string>
+    <string name="image_unsupported">Image request rejected. Check the image format and select a vision model in AI settings.</string>
+    <string name="image_server_busy">Image service busy or rate limited. Try again later.</string>
+    <string name="image_incomplete">No complete text was returned. Check that the model supports images or try a clearer picture.</string>
+    <string name="image_by_line">Analyze each line separately (requests: %1$d)</string>
+    <string name="image_row_limit">Too many lines for separate analysis. Maximum: %1$d.</string>
 </resources>

@@ -13,7 +13,8 @@
     <string name="pdf_preview_next">Next page</string>
     <string name="pdf_preview_confirm">Confirm and analyze</string>
     <string name="pdf_preview_empty">Keep text on at least one page before confirming</string>
-    <string name="pdf_analysis_result">PDF analysis complete: %1$d created, %2$d need review</string>
+    <string name="input_analyzing">Analyzing…</string>
+    <string name="batch_analysis_result">Analysis complete: %1$d created, %2$d need review</string>
     <string name="docx_pick">Choose document</string>
     <string name="docx_runtime_unavailable">Document conversion is unavailable in this build</string>
     <string name="docx_open_failed">Could not open or preview this document</string>
@@ -402,8 +403,8 @@
 
     <string name="ai_image_model_title">Image entry model</string>
     <string name="ai_image_model_explicit">Use a separate image model</string>
-    <string name="ai_image_model_inherit_hint">Uses the saved cloud text model by default. Local text mode requires a separate HTTPS image model.</string>
-    <string name="ai_image_model_endpoint">Full HTTPS endpoint URL</string>
+    <string name="ai_image_model_inherit_hint">Uses the saved cloud model by default. For local or text-only models, configure a separate HTTPS vision model.</string>
+    <string name="ai_image_model_endpoint">HTTPS base URL or full endpoint</string>
     <string name="ai_image_model_key">API key</string>
     <string name="ai_image_model_key_saved">Leave blank to keep the key for the same site</string>
     <string name="ai_image_model_name">Model name</string>
