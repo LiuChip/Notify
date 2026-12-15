@@ -38,6 +38,7 @@ if (termuxPayload != null) {
     val checksum = termuxPayload.resolve(requiredFiles[1])
     val stageTermuxAssets = tasks.register<Sync>("stageTermuxAssets") {
         from(termuxPayload) { include(requiredFiles.take(2)) }
+        from(termuxPayload) { include("LICENSE-CPython.txt"); into("licenses") }
         into(termuxAssets)
         doFirst {
             require(archive.length() <= 128L * 1024 * 1024) { "Bootstrap archive exceeds size limit" }
@@ -187,7 +188,7 @@ abstract class VerifyDocumentAssetsTask : DefaultTask() {
 
     @TaskAction
     fun verify() {
-        val mainConverters = listOf("pdf_to_markdown.py", "excel_to_markdown.py")
+        val mainConverters = listOf("pdf_to_markdown.py", "excel_to_markdown.py", "chat_python.py")
         val debugConverters = listOf("docx_to_markdown.py")
         val documentAssets = listOf("python-dependencies.zip")
         val noticeAssets = listOf(

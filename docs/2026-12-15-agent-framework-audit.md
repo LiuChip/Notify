@@ -1,16 +1,45 @@
 # 2026-12-15 AI 对话 Agent 框架核查
 
-## 当前实现：原生工具调用已接入（下文保留改造前核查）
+## 当前实现：AI 对话原生工具调用
 
-AI 对话现在经过 `ChatAgentLoop`，复用 `AgentTool`、`ToolCatalog` 和权限检查。已删除 `ConversationScheduleAssistant` 和对话专用的关键词分流。普通回复、JSON 正文或模型声称“已尝试”均不会触发执行。
+`ConversationViewModel` 用 `ChatAgentLoop` 串起 `AgentTool`、`ToolCatalog.chat`、`ChatToolPolicy` 和本地执行器。没有关键词意图分流。只派发模型的结构化 `assistant.tool_calls`，普通文字、正文里的 JSON 或模型声称“已执行”都不写入。模型服务必须支持原生工具调用。
 
-1. 启用“工具 → AI 对话新增日程”时，发送 `tools` 和 `tool_choice: auto`。模型决定是否返回 `assistant.tool_calls`。SSE 按调用索引聚合；非流式响应同样支持仅调用无正文。首个调用片段也停止首输出计时。
-2. `CHAT` 目录只注册 `create_schedule`。每次派发复核权限、严格校验参数；不开放日程整理事务、更新、删除、任意脚本或第三方工具。每次发送最多请求模型 5 次、执行 8 个调用；重复 ID 终止，等价参数复用结果。
-3. `DecisionApplier` 在数据库事务内复查有效项并去重，按时间和置信度写入或转草稿。全天区间保存本地首日零点至末日最后一毫秒，截止前持续可见；列表展示日期范围，日期搜索按相交区间匹配。日程页原有撤销可用。
-4. 回传完整 assistant 调用和逐项 `role: tool` 结果，关联原 `tool_call_id`，再请求最终回答。聊天库 v2 保留旧消息，新增按助手消息保存的调用批次。后续回答中断时显示实际回执；撤回聊天不等于撤销日程。
-5. 在 Android 35 隔离模拟器上用真实模型复核：教评通知产生一次调用，下一请求的结果 ID 匹配且状态为 `created`，列表仅一条 12 月 14 日至 31 日的活动。随后新增次日 17:00 项目会；仅要求翻译的会议例句没有调用。强制停止并重启后共两条。
+### 使用入口与权限
 
-限制：需要模型服务支持原生工具调用。禁用工具时可普通聊天；若服务不支持或返回纯文本，没有本地意图识别兜底。日期理解仍由模型负责。本轮没有把日程页的预览/确认流程改为直接执行。
+“工具 → AI 对话新增日程”保留原设置。其余六组能力默认关闭，在“工具 → AI 对话工具权限”分别开启。第三方工具还要由用户在安全设置开启第三方导入；工作区入口在“AI 对话 → ＋ → 对话工作区”。开启全部权限后，CHAT 目录共有 16 个工具：
+
+| 能力 | 原生函数 | 执行规则 |
+| --- | --- | --- |
+| 新增 | `create_schedule` | 明确安排直接写入；冲突或不确定时转草稿。已过开始日但未结束的活动保留原来的起止日期。 |
+| 查询 | `query_schedule` | 关键词和日期区间，包含历史与已完成；最多返回 20 条的 ID、标题、类型、时间和完成状态。 |
+| 变更 | `update_schedule`、`delete_schedule` | 先查 ID，再显示本地预览并逐次确认。事务内重查条目和所属事件，期间被编辑则拒绝；删除是软删除，提交后同步提醒。单条全天事件同步起止日；不直接修改重复规则。 |
+| 工作区 | `list_files`、`read_file`、`write_file` | 不接受手机路径。每个会话独立存放文件副本，32 个文件、16 MiB 总量、单个导入 8 MiB；文字读写最多 8 KiB。写入需确认。用户可手动导出，删除会话时回收该工作区。 |
+| 工具包 | `list_tools`、`get_tool_info`、`create_tool`、`update_tool`、`import_tool`、`run_tool` | 文档转换脚本契约。新建生成 manifest + Python 的 ZIP，走既有导入校验；已授权工作区且有空间时另存 ZIP 供导出。更新须先手动停用前一版本。新建、导入、更新均只进入待审核，模型不能自批。运行与导入需要工作区权限。 |
+| Python | `run_python`、`install_dependency` | 固定入口由 APK 内 CPython 执行，解释受限 Python 计算子集：赋值、循环、条件、推导式、数学函数、JSON 读取和打印。用 `input_file` 传工作区文字作为 `data`。离线安装器校验随包依赖，支持导入验证 pypdf、openpyxl、et_xmlfile、defusedxml，不开放网络 pip。 |
+| 终端 | `execute_shell` | 只读命令 `ls`、`cat`、`wc`、`head`、`tail`、`date`、`echo` 和 `python3 --version`，按功能另查工作区或 Python 权限。固定参数启动 Android Toybox 或内置 CPython，不把模型字符串交给 shell 解析。不是完整交互式 Termux，没有 Bash、pkg、管道、重定向或 root。 |
+
+**安全边界**：查询与读取的结果会发给当前模型。程序运行、工具包提交、文件写入及日程修改/删除需本地确认，超时 120 秒视为拒绝。受限计算不直接 `eval` / `exec` 模型源码；仅运行固定入口，限制数据、运算量、时间和输出。**经人工审核的第三方文档脚本不同**：沿用现有执行器，以应用自身权限运行，不是系统级沙箱。只批准可信源码。模型不能读取任意路径或指定解释器路径。工作区限制不是对已批准第三方脚本的操作系统隔离。
+
+### 执行与验收
+
+- 每次请求根据开关生成 schema，派发、用户确认后及启动受控子进程时重新检查。CHAT 不提供整理流程的提交和回滚接口。每次发送最多请求 5 次、执行 8 个调用；重复调用 ID 终止。只复用本轮相同的新增日程结果，写后再次读取会重新执行。
+- SSE 分段与非流式调用都支持。首个输出（包括思考或调用片段）结束首输出计时。本轮按原 `tool_call_id` 回传逐项 `role: tool` 结果。每次取得回执即保存，后续回答中断仍能看到实际结果。纯新增日程保留原生批次回放；其他工具的原始参数和输出不写入工具历史，只保留状态及简短回执。用户消息、附件和最终回答本身仍保存在聊天记录中。撤回对话不等于撤销操作。
+- 在 Android 35 ARM64 **隔离模拟器**上，用 ADB 点击、滑动、无障碍输入和真实模型验证：计算 `1² + … + 100²` 返回 `338350`；写入 `sample.fruit` 后终端读取两行；模型创建大写转换器，手动审核后执行得到 `APPLE`、`ORANGE`；从工作区重新导入 ZIP 进入待审核。删除对话后对应工作区消失。
+- 同一轮验收还检查了“12 月 14 日本科生教评开启，12 月 31 日结束。”只产生一条持续活动。确认修改后结束日变为 12 月 30 日；拒绝删除、强制停止并重启后列表仍有一条；再次请求并确认删除后列表为空。验收还发现长脚本会挤掉审批复选框，现已修正并复核。
+
+### 构建含解释器的验收包
+
+本轮使用仓库已有的 ARM64 CPython 3.14.4 QA 打包流程，不是完整 Termux 发行版。将 NDK 中 `aarch64-linux-android26-clang` 和 `llvm-readelf` 所在目录加入 PATH，提供脚本固定摘要的上游 Android ARM64 归档。以下第一条命令仅在创建新的 payload 目录时使用。**不传 `termuxPayloadDir` 的普通构建不包含 CPython**，不能用作运行时验收。
+
+```sh
+python3 tools/task33-cpython-spike/build_qa_payload.py "$CPYTHON_ARCHIVE" "$PAYLOAD"
+bash tools/termux/verify_bootstrap.sh "$PAYLOAD"
+bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest -PacceptanceTarget=automation -PtermuxPayloadDir="$PAYLOAD"
+bash gradlew :app:lintDebug :app:assembleRelease -PtermuxPayloadDir="$PAYLOAD"
+python3 -B -m unittest discover -s app/src/test/python -p test_chat_python.py
+```
+
+设备测试仅在专用模拟器的 `.automation` 包运行，参数 `-e packagedPython true`；相关测试类为 `ChatRuntimeAcceptanceTest`、`PackagedPythonIntegrationTest`、`ScheduleChatUiAcceptanceTest`。测试会改动测试库，勿用于用户数据。
 
 ---
 

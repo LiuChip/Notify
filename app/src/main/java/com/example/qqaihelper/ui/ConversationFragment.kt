@@ -16,12 +16,19 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.qqaihelper.agent.ChatCapability
+import com.example.qqaihelper.agent.ChatToolPolicy
 import com.example.qqaihelper.HomeActivity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.collectLatest
 import com.example.qqaihelper.ModelEndpointActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.data.ConversationStore
@@ -45,6 +52,7 @@ class ConversationFragment : Fragment() {
                     ConversationStore(requireContext()),
                     applier = graph.decisionApplier,
                     clock = graph.clock,
+                    graph = graph,
                 ) as T
             }
         })[ConversationViewModel::class.java]
@@ -59,14 +67,57 @@ class ConversationFragment : Fragment() {
     private var sendButton: com.google.android.material.button.MaterialButton? = null
     private var emptyState: View? = null
 
+    private var pickingSession: String? = null
+    private var exportFile: Pair<String, String>? = null
+    private val workspacePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val id = pickingSession
+        pickingSession = null
+        if (uri != null && id != null) transferFile(uri, id, null)
+    }
+    private val exportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val file = exportFile
+        exportFile = null
+        if (uri != null && file != null) transferFile(uri, file.first, file.second)
+    }
+
     private val textFilePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) readTextAttachment(uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pickingSession = savedInstanceState?.getString("workspace_import")
+        val exportSession = savedInstanceState?.getString("workspace_export")
+        val name = savedInstanceState?.getString("workspace_name")
+        if (exportSession != null && name != null) exportFile = exportSession to name
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("workspace_import", pickingSession)
+        outState.putString("workspace_export", exportFile?.first)
+        outState.putString("workspace_name", exportFile?.second)
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
         inflater.inflate(R.layout.fragment_conversation, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.approval.collectLatest { request ->
+                    if (request == null) return@collectLatest
+                    val dialog = MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(request.title)
+                        .setMessage(request.summary)
+                        .setNegativeButton("拒绝") { _, _ -> request.decision.complete(false) }
+                        .setPositiveButton("仅允许本次") { _, _ -> request.decision.complete(true) }
+                        .setOnCancelListener { request.decision.complete(false) }
+                        .show()
+                    try { awaitCancellation() } finally { dialog.dismiss() }
+                }
+            }
+        }
         val recycler = view.findViewById<RecyclerView>(R.id.chatMessageList)
         list = recycler
         val rows = ConversationAdapter(::showUserMessageActions, ::showAttachmentPreview)
@@ -173,7 +224,7 @@ class ConversationFragment : Fragment() {
             .setNeutralButton("清空全部") { _, _ ->
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle("清空全部对话？")
-                    .setMessage("将永久删除 ${sessions.size} 个对话及其消息，此操作无法撤销。")
+                    .setMessage("将永久删除 ${sessions.size} 个对话、消息和对应工作区文件，此操作无法撤销。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("清空") { _, _ -> viewModel.clearHistory() }
                     .show()
@@ -186,7 +237,7 @@ class ConversationFragment : Fragment() {
             dialog.dismiss()
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle("删除此对话？")
-                .setMessage("“${selected.title}”及其全部消息将被永久删除。")
+                .setMessage("“${selected.title}”及其全部消息和工作区文件将被永久删除。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("删除") { _, _ -> viewModel.deleteConversation(selected.id) }
                 .show()
@@ -197,11 +248,63 @@ class ConversationFragment : Fragment() {
     private fun showAttachmentActions() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle("添加内容")
-            .setItems(arrayOf("读取文字文件", "语音、图片或文档录入")) { _, which ->
+            .setItems(arrayOf("读取文字文件", "语音、图片或文档录入", "对话工作区 · 导入或导出文件")) { _, which ->
                 if (which == 0) textFilePicker.launch(arrayOf("text/*", "application/json", "application/xml", "application/yaml"))
-                else startActivity(Intent(requireContext(), ManualInputActivity::class.java))
+                else if (which == 1) startActivity(Intent(requireContext(), ManualInputActivity::class.java))
+                else showWorkspace()
             }
             .show()
+    }
+
+    private fun showWorkspace() {
+        val id = viewModel.state.value.sessionId ?: return
+        if (!ChatToolPolicy(requireContext()).enabled(ChatCapability.FILES)) {
+            Toast.makeText(requireContext(), "请在工具 → AI 对话工具权限中启用工作区", Toast.LENGTH_LONG).show()
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val names = withContext(Dispatchers.IO) { viewModel.workspace(id).files().map { it.name } }
+            val options = listOf("导入文件副本（最多 8 MiB）") + names.map { "导出 · $it" }
+            MaterialAlertDialogBuilder(requireContext()).setTitle("本对话工作区")
+                .setItems(options.toTypedArray()) { _, i ->
+                    if (i == 0) {
+                        pickingSession = id
+                        workspacePicker.launch(arrayOf("*/*"))
+                    } else {
+                        val name = names[i - 1]
+                        exportFile = id to name
+                        exportPicker.launch(name)
+                    }
+                }.setNegativeButton("关闭", null).show()
+        }
+    }
+
+    private fun transferFile(uri: Uri, id: String, export: String?) {
+        if (id != viewModel.state.value.sessionId || viewModel.state.value.sending) return
+        val resolver = requireContext().contentResolver
+        viewLifecycleOwner.lifecycleScope.launch {
+            val status = try {
+                withContext(Dispatchers.IO) {
+                    val workspace = viewModel.workspace(id)
+                    if (export == null) {
+                        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            .use(::displayName) ?: error("Missing file name")
+                        requireNotNull(resolver.openInputStream(uri)).use { workspace.save(name, it) }
+                        "已导入 $name，可在本对话中指定该文件"
+                    } else {
+                        workspace.open(export).use { input ->
+                            requireNotNull(resolver.openOutputStream(uri, "wt")).use { input.copyTo(it) }
+                        }
+                        "已导出 $export"
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                "文件操作失败，请检查名称、同名文件、大小及读写权限"
+            }
+            Toast.makeText(requireContext(), status, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun readTextAttachment(uri: Uri) {

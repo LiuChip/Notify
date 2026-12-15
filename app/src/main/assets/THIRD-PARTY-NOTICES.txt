@@ -33,3 +33,7 @@ licenses/BSD-2-Clause.txt.
 PDF/XLSX Python dependencies are bundled in python-dependencies.zip. Their
 license and metadata files are retained inside each dist-info folder in that
 archive (pypdf, openpyxl, et_xmlfile, and defusedxml).
+
+Builds with the ARM64 CPython 3.14.4 QA payload include the interpreter
+license in licenses/LICENSE-CPython.txt. Its bundled OpenSSL libraries
+use the Apache License 2.0 (licenses/Apache-2.0.txt); SQLite is public domain.

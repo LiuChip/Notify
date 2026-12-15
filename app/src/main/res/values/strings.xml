@@ -429,4 +429,14 @@
     <string name="image_tool_none">没有可用的已审核图片工具</string>
     <string name="chat_create_schedule">AI 对话新增日程</string>
     <string name="chat_create_schedule_hint">允许模型调用内置工具，直接添加日程或待办。时间冲突或把握不足时转入草稿箱。</string>
+    <string name="chat_permissions">AI 对话工具权限</string>
+    <string name="chat_permissions_hint">开启后，查询及文件读取结果会发给当前模型。修改、删除、文件写入及代码运行需逐次确认。调用文档工具也需开启工作区。</string>
+    <string-array name="chat_permission_groups">
+        <item>查询日程与待办</item>
+        <item>修改和删除日程</item>
+        <item>本对话文件工作区</item>
+        <item>创建、导入和运行工具包</item>
+        <item>Python 计算和离线依赖</item>
+        <item>只读终端命令</item>
+    </string-array>
 </resources>

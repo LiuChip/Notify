@@ -75,6 +75,18 @@ internal class ToolCallBuffer {
 
 /** Stored with its assistant row so history trimming/edit/retract cannot split a call from its result. */
 internal object ToolHistory {
+    /** Raw program/file inputs and outputs are needed for this round only. */
+    fun receipts(batch: List<LlmMessage>): List<LlmMessage> {
+        val calls = batch.first().toolCalls
+        if (calls.all { it.name == "create_schedule" }) return batch
+        return listOf(batch.first().copy(content = "", toolCalls = calls.map { it.copy(arguments = "{}") })) +
+            batch.drop(1).map { row ->
+                val result = JSONObject(row.content)
+                row.copy(content = JSONObject().put("status", result.getString("status"))
+                    .put("message", result.getString("message")).toString())
+            }
+    }
+
     fun encode(messages: List<LlmMessage>): String = JSONArray().apply {
         messages.forEach { put(it.toChatJson()) }
     }.toString()

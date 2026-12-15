@@ -44,7 +44,7 @@
 以下是完整源码。审核与批准不会运行脚本。</string>
     <string name="tools_pending_review_acknowledgement">我已查看完整源码并确认要批准</string>
     <string name="tools_pending_review_approve">批准并启用</string>
-    <string name="tools_pending_review_reject">拒绝并保留记录</string>
+    <string name="tools_pending_review_reject">拒绝</string>
     <string name="tools_pending_review_approved">工具已审核并启用。</string>
     <string name="tools_pending_review_rejected">工具已拒绝；源码记录仍保留。</string>
     <string name="tools_pending_review_failed">无法完成工具审核。请重新打开并检查源码。</string>

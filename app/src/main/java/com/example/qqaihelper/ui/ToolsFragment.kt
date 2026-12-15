@@ -19,6 +19,7 @@ import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.HomeActivity
+import com.example.qqaihelper.agent.ChatCapability
 import com.example.qqaihelper.agent.ChatToolPolicy
 import com.example.qqaihelper.R
 import com.example.qqaihelper.tools.ToolHealthChecker
@@ -70,6 +71,18 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         view.findViewById<SwitchMaterial>(R.id.chatCreateSchedule).apply {
             isChecked = chatPolicy.creationEnabled
             setOnCheckedChangeListener { _, enabled -> chatPolicy.creationEnabled = enabled }
+        }
+        view.findViewById<View>(R.id.chatPermissions).setOnClickListener {
+            val groups = listOf(ChatCapability.QUERY, ChatCapability.EDIT, ChatCapability.FILES,
+                ChatCapability.PACKAGES, ChatCapability.PYTHON, ChatCapability.TERMINAL)
+            val checked = BooleanArray(groups.size) { chatPolicy.enabled(groups[it]) }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.chat_permissions)
+                .setMultiChoiceItems(R.array.chat_permission_groups, checked) { _, i, value -> checked[i] = value }
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    groups.forEachIndexed { i, group -> chatPolicy.setEnabled(group, checked[i]) }
+                }.show()
         }
         val message = view.findViewById<TextView>(R.id.toolsCatalogMessage)
         val catalog = view.findViewById<LinearLayout>(R.id.toolsCatalogRows)
@@ -288,24 +301,32 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                     return@launch
                 }
                 val context = requireContext()
-                val sourceText = TextView(context).apply {
-                    typeface = Typeface.MONOSPACE
-                    setPadding(24, 24, 24, 24)
-                    text = review.source
+                // Keep the acknowledgement and all actions visible even with long descriptions.
+                val spacing = resources.getDimensionPixelSize(R.dimen.tools_catalog_spacing)
+                val sourceScroll = android.widget.ScrollView(context).apply {
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(TextView(context).apply {
+                            text = getString(R.string.tools_pending_review_details, review.tool.name,
+                                review.tool.extensions.joinToString(", ") { ".$it" }, review.tool.description)
+                        })
+                        addView(TextView(context).apply {
+                            typeface = Typeface.MONOSPACE
+                            setPadding(0, spacing, 0, spacing)
+                            text = review.source
+                        })
+                    })
                 }
-                val sourceScroll = android.widget.ScrollView(context).apply { addView(sourceText) }
                 val acknowledgement = android.widget.CheckBox(context).apply {
                     id = R.id.toolPendingReviewAcknowledgement
                     setText(R.string.tools_pending_review_acknowledgement)
                 }
                 val content = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(TextView(context).apply {
-                        text = getString(R.string.tools_pending_review_details, review.tool.name,
-                            review.tool.extensions.joinToString(", ") { ".$it" }, review.tool.description)
-                    })
-                    addView(sourceScroll, LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, resources.getDimensionPixelSize(R.dimen.tools_review_max_height)))
+                    setPadding(spacing, 0, spacing, 0)
+                    val height = minOf(resources.getDimensionPixelSize(R.dimen.tools_review_max_height),
+                        resources.displayMetrics.heightPixels / 3)
+                    addView(sourceScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height, 1f))
                     addView(acknowledgement)
                 }
                 var decisionMade = false
@@ -326,6 +347,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                         approve.isEnabled = acknowledgement.isChecked && fullSourceViewed
                     }
                     approve.isEnabled = false
+                    sourceScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateApproveEnabled() }
                     sourceScroll.setOnScrollChangeListener { _, _, _, _, _ -> updateApproveEnabled() }
                     acknowledgement.setOnCheckedChangeListener { _, _ -> updateApproveEnabled() }
                     updateApproveEnabled()
@@ -387,6 +409,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
             scope.launch {
                 val rows = try {
                     withContext(Dispatchers.IO) {
+                        graph.ensureDocumentCatalog()
                         repository.listByLru().map { tool ->
                             Triple(tool, repository.canReviewReplacement(tool), repository.thirdPartyLineageCount(tool.id))
                         }

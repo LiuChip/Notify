@@ -8,6 +8,7 @@ internal class BuiltInDocumentTools(
     private val assets: AssetManager,
     private val repository: ToolRepository,
 ) {
+    @Synchronized
     fun ensure(format: DocumentFormat): ToolRepository.Tool? {
         if (format !in SUPPORTED) return null
         val existing = repository.listByLru().singleOrNull { it.builtin && format.extension in it.extensions }

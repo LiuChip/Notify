@@ -10,7 +10,7 @@ class DefaultAgentPermission : AgentPermission {
 
     override fun require(tool: String, phase: RunPhase) {
         val allowed = when (phase) {
-            RunPhase.CHAT -> tool == CreateScheduleTool.NAME
+            RunPhase.CHAT -> tool in ChatCapability.byName
             RunPhase.PROPOSE -> tool in readable || tool in staging
             RunPhase.APPLY -> tool == "commit_transaction"
             RunPhase.ROLLBACK -> tool == "rollback_transaction"

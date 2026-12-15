@@ -54,7 +54,7 @@ class ToolCatalog private constructor(
 
     companion object {
         fun chat(tools: Collection<AgentTool>, permission: AgentPermission = DefaultAgentPermission()) =
-            ToolCatalog(tools, permission, RunPhase.CHAT, listOf(CreateScheduleTool.NAME))
+            ToolCatalog(tools, permission, RunPhase.CHAT, ChatCapability.byName.keys.toList())
 
         val CANONICAL_NAMES = listOf(
             "list_events", "create_event", "attach_item", "detach_item", "merge_events", "split_event",

@@ -41,7 +41,7 @@ Description: %3$s
 The complete source follows. Reviewing and approving do not run the script.</string>
     <string name="tools_pending_review_acknowledgement">I reviewed the complete source and choose to approve it</string>
     <string name="tools_pending_review_approve">Approve and enable</string>
-    <string name="tools_pending_review_reject">Reject and retain record</string>
+    <string name="tools_pending_review_reject">Reject</string>
     <string name="tools_pending_review_approved">Tool reviewed and enabled.</string>
     <string name="tools_pending_review_rejected">Tool rejected; its source record is retained.</string>
     <string name="tools_pending_review_failed">Could not complete tool review. Reopen it and check the source.</string>

@@ -108,7 +108,7 @@ class AppGraph(
         loadWriters = ::loadOrganizerWriters
     )
 
-    private val packagedPythonRuntime by lazy {
+    internal val packagedPythonRuntime by lazy {
         PackagedPythonRuntime(
             File(appContext.applicationInfo.nativeLibraryDir),
             File(appContext.noBackupFilesDir, "python-runtime"),
@@ -138,13 +138,13 @@ class AppGraph(
         format: DocumentFormat = DocumentFormat.DOCX,
         previewRoot: File = File(appContext.cacheDir, "document-previews"),
         selectedToolId: Long? = null,
+        chatGuard: (() -> Unit)? = null,
     ): DocxDocumentAdapter = withContext(Dispatchers.IO) {
         DocumentFormat.forExtension(extension)?.let(builtInDocumentTools::ensure)
         val thirdPartyEnabled = thirdPartyToolPolicy.isEnabled()
         val tool = if (selectedToolId != null) {
-            if (!thirdPartyEnabled) throw DocumentToolUnavailableException(extension)
             toolRepository.get(selectedToolId)?.takeIf {
-                !it.builtin && it.status == ToolRepository.STATUS_NORMAL && extension in it.extensions
+                (if (it.builtin) chatGuard != null else thirdPartyEnabled) && it.status == ToolRepository.STATUS_NORMAL && extension in it.extensions
             } ?: throw DocumentToolUnavailableException(extension)
         } else {
             FormatRouter(
@@ -162,7 +162,11 @@ class AppGraph(
                 toolRepository.startIfNormal(tool.id, extension, start)
             }
         }
-        val runner = openDocumentRuntime(script, processStartGuard)
+        val guardedStart: ((() -> Process) -> Process)? = if (chatGuard == null) processStartGuard else { start ->
+            val checked = { chatGuard(); start() }
+            processStartGuard?.invoke(checked) ?: checked()
+        }
+        val runner = openDocumentRuntime(script, guardedStart)
             ?: throw DocxPreviewException(DocxPreviewException.Reason.RUNTIME_UNAVAILABLE)
         DocxDocumentAdapter(
             previewRoot = previewRoot,
@@ -173,6 +177,7 @@ class AppGraph(
             toolId = if (tool.builtin) null else tool.id,
             recovery = if (tool.builtin) null else ToolRecovery(toolRepository),
             ensureExecutionAllowed = {
+                chatGuard?.invoke()
                 if (!tool.builtin && (!thirdPartyToolPolicy.isEnabled() ||
                         toolRepository.get(tool.id)?.status != ToolRepository.STATUS_NORMAL)) {
                     throw DocumentToolUnavailableException(extension)
@@ -454,6 +459,13 @@ class AppGraph(
         )
     }
     private val builtInDocumentTools by lazy { BuiltInDocumentTools(appContext.assets, toolRepository) }
+    /** Register bundled formats before the first tool-page visit, not just after a chat has used them. */
+    internal fun ensureDocumentCatalog() {
+        val nativeDir = appContext.applicationInfo.nativeLibraryDir ?: return
+        if (File(nativeDir, "libpython3.so").canExecute()) {
+            DocumentFormat.entries.forEach(builtInDocumentTools::ensure)
+        }
+    }
     private val docxHealthSample by lazy { BuiltInDocxHealthSample.install(appContext.assets, privateTools, toolRepository) }
 
     private val toolHealthMutex = Mutex()

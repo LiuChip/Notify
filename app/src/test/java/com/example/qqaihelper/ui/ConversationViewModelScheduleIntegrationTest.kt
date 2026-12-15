@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.example.qqaihelper.agent.ToolDescription
+import com.example.qqaihelper.agent.ChatCapability
+import com.example.qqaihelper.agent.ChatToolPolicy
 import com.example.qqaihelper.ai.ToolCall
 import com.example.qqaihelper.ai.ToolHistory
 import org.json.JSONObject
@@ -54,13 +56,14 @@ class ConversationViewModelScheduleIntegrationTest {
                 ConversationViewModel(
                     context.applicationContext as android.app.Application,
                     store,
-                    applier = graph.decisionApplier, clock = clock,
+                    applier = graph.decisionApplier, clock = clock, graph = graph,
                 ) { client } as T
         })[ConversationViewModel::class.java]
         await { !viewModel.state.value.loading }
     }
 
     @After fun tearDown() {
+        context.getSharedPreferences("chat_tools", 0).edit().clear().commit()
         viewModelStore.clear()
         graph.close()
         store.close()
@@ -139,6 +142,50 @@ class ConversationViewModelScheduleIntegrationTest {
         assertEquals(1, graph.items.queryEffective(now).size)
     }
 
+    @Test fun fileReadsAreFreshAfterConfirmedWriteAndRawResultsStayInCurrentTurn() {
+        ChatToolPolicy(context).setEnabled(ChatCapability.FILES, true)
+        client.expectedTools += listOf("list_files", "read_file", "write_file")
+        val space = viewModel.workspace(checkNotNull(viewModel.state.value.sessionId))
+        space.save("data.txt", "before-private".byteInputStream())
+        try {
+            val read = ToolCall("read1", "read_file", """{"name":"data.txt"}""")
+            client.next = listOf(read, ToolCall("write", "write_file",
+                """{"name":"data.txt","content":"after-private"}"""), read.copy(id = "read2"))
+            client.answer = "已完成"
+            assertTrue(viewModel.send("替换内容并重新读取"))
+            await { viewModel.approval.value != null }
+            assertEquals("before-private", space.text("data.txt"))
+            checkNotNull(viewModel.approval.value).decision.complete(true)
+            await { !viewModel.state.value.sending }
+            val results = client.calls.last().filter { it.role == "tool" }
+            assertEquals(listOf("read1", "write", "read2"), results.map { it.toolCallId })
+            assertEquals("before-private", JSONObject(results.first().content).getString("text"))
+            assertEquals("after-private", JSONObject(results.last().content).getString("text"))
+            val raw = viewModel.state.value.messages.last().toolHistory
+            assertTrue("-private" !in raw)
+            assertEquals(setOf("ok", "written"), ToolHistory.statuses(raw))
+            client.next = emptyList()
+            send("谢谢")
+            assertTrue(client.calls.last().none { it.role == "tool" || "-private" in it.content })
+        } finally { space.clear() }
+    }
+
+    @Test fun stoppingWhileApprovalIsOpenNeverWritesTheFile() {
+        ChatToolPolicy(context).setEnabled(ChatCapability.FILES, true)
+        client.expectedTools += listOf("list_files", "read_file", "write_file")
+        val space = viewModel.workspace(checkNotNull(viewModel.state.value.sessionId))
+        try {
+            client.next = listOf(ToolCall("write", "write_file", """{"name":"data.txt","content":"never"}"""))
+            assertTrue(viewModel.send("写文件"))
+            await { viewModel.approval.value != null }
+            val previous = checkNotNull(viewModel.approval.value)
+            viewModel.cancelGeneration()
+            await { !viewModel.state.value.sending && viewModel.approval.value == null }
+            previous.decision.complete(true)
+            assertTrue(space.files().isEmpty())
+        } finally { space.clear() }
+    }
+
     @Test fun oversizedBatchDoesNotPartiallyExecute() {
         client.next = List(9) { client.next.single().copy(id = "id$it") }
         send("处理")
@@ -175,6 +222,7 @@ class ConversationViewModelScheduleIntegrationTest {
 
     private class ScheduleClient : LlmClient {
         val calls = java.util.concurrent.CopyOnWriteArrayList<List<LlmMessage>>()
+        var expectedTools = listOf("create_schedule")
         var failFollowUp = false
         var holdFollowUp = false
         var repeatCall = false
@@ -189,7 +237,7 @@ class ConversationViewModelScheduleIntegrationTest {
             system: String, messages: List<LlmMessage>, tools: List<ToolDescription>, timeoutMs: Long,
             onContent: (String) -> Unit, onThinking: () -> Unit,
         ): LlmMessage {
-            assertEquals(listOf("create_schedule"), tools.map { it.name })
+            assertEquals(expectedTools, tools.map { it.name })
             assertTrue(system.contains("时区：") && system.contains("已过日期顺延到明年"))
             calls.add(messages)
             if (messages.last().role == "tool") {

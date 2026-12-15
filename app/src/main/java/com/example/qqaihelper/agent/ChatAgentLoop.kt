@@ -54,7 +54,9 @@ class ChatAgentLoop(private val client: LlmClient, private val catalog: ToolCata
                         val key = call.name to args
                         val cached = results[key]
                         if (cached != null) JSONObject(cached).put("replayed", true)
-                        else dispatch(call.name, JSONObject(args)).also { results[key] = it.toString() }
+                        else dispatch(call.name, JSONObject(args)).also {
+                            if (call.name == CreateScheduleTool.NAME) results[key] = it.toString()
+                        }
                     }
                 }
                 // Record committed work synchronously before the next cancellation point.
@@ -74,7 +76,7 @@ class ChatAgentLoop(private val client: LlmClient, private val catalog: ToolCata
     } catch (_: AgentPermissionDenied) {
         errorResult("forbidden", "工具已停用，未执行。")
     } catch (_: Exception) {
-        errorResult("execution_failed", "本地执行失败，请先核对日程，不要自动重试。")
+        errorResult("execution_failed", "工具执行失败，请核对实际结果，不要自动重试。")
     }
 
     // Chat currently accepts flat, typed scalar arguments only. Reject duplicate keys and

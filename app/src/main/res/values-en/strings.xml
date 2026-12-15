@@ -429,4 +429,14 @@
     <string name="image_tool_none">No approved image tools are available</string>
     <string name="chat_create_schedule">Create schedules in AI chat</string>
     <string name="chat_create_schedule_hint">Let the model add events and tasks directly. Conflicting or uncertain entries go to drafts.</string>
+    <string name="chat_permissions">AI chat permissions</string>
+    <string name="chat_permissions_hint">Query results and file contents are sent to the model. Edits, deletions, file writes and code execution require confirmation. Document tools need workspace access.</string>
+    <string-array name="chat_permission_groups">
+        <item>Search schedules and tasks</item>
+        <item>Edit and delete schedules</item>
+        <item>Conversation workspace</item>
+        <item>Create, import and run tools</item>
+        <item>Python calculations and offline packages</item>
+        <item>Read-only terminal commands</item>
+    </string-array>
 </resources>
