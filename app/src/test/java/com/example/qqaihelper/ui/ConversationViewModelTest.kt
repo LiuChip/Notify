@@ -5,6 +5,8 @@ import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
+import com.example.qqaihelper.ai.DecisionParseException
+import com.example.qqaihelper.ai.LlmException
 import com.example.qqaihelper.ai.LlmClient
 import com.example.qqaihelper.ai.LlmMessage
 import com.example.qqaihelper.data.ConversationStore
@@ -51,6 +53,27 @@ class ConversationViewModelTest {
     @Test fun blankMessageWithoutAttachmentIsIgnored() {
         assertFalse(viewModel.send("  "))
         assertTrue(viewModel.state.value.messages.isEmpty())
+    }
+
+    @Test fun scheduleFailuresExplainTheStageWithoutStoringPrivateErrorDetails() {
+        val privateText = "private assistant output"
+        listOf(
+            DecisionParseException(privateText) to "格式",
+            LlmException(privateText, kind = LlmException.Kind.CONFIGURATION) to "配置",
+            LlmException(privateText, kind = LlmException.Kind.NETWORK) to "网络",
+            LlmException(privateText, kind = LlmException.Kind.TIMEOUT) to "超时",
+            LlmException(privateText, httpCode = 401) to "HTTP 401",
+            LlmException(privateText, httpCode = 404) to "HTTP 404",
+            LlmException(privateText, httpCode = 503) to "HTTP 503",
+        ).forEach { (failure, reason) ->
+            val message = scheduleFailureMessage(failure)
+            assertTrue(message.contains(reason))
+            assertTrue(message.contains("未写入"))
+            assertFalse(message.contains(privateText))
+        }
+        val uncertain = scheduleFailureMessage(IllegalStateException(privateText))
+        assertFalse(uncertain.contains(privateText))
+        assertFalse(uncertain.contains("未写入"))
     }
 
     @Test fun scheduleRequestIsAllowedToUseTheAppScheduleActionButCannotClaimWithoutSuccess() {

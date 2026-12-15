@@ -30,6 +30,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,15 +44,18 @@ class ScheduleChatUiAcceptanceTest {
     private val zone get() = ZoneId.systemDefault()
 
     @Before fun setUp() {
+        // The setup resets databases. Never run it on a release or manual acceptance install.
+        assumeTrue(context.packageName == "com.example.qqaihelper.automation")
         HomeActivity.resetGraphForTests()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
         context.deleteDatabase("agent_conversations.db")
         server = MockWebServer().also { it.start() }
         prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
-        listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME)
+        listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME,
+            AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED)
             .forEach { key -> original[key] = prefs.all[key] }
         prefs.edit()
-            .putString(AiOptionsActivity.KEY_API_URL, server.url("/v1/chat/completions").toString())
+            .putString(AiOptionsActivity.KEY_API_URL, server.url("/v1").toString())
             .putString(AiOptionsActivity.KEY_API_KEY, "test-only-not-a-real-secret")
             .putString(AiOptionsActivity.KEY_MODEL_NAME, "test-model")
             .putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
@@ -59,6 +63,7 @@ class ScheduleChatUiAcceptanceTest {
     }
 
     @After fun tearDown() {
+        if (!::prefs.isInitialized) return
         HomeActivity.resetGraphForTests()
         val edit = prefs.edit()
         original.forEach { (key, value) ->
@@ -94,12 +99,33 @@ class ScheduleChatUiAcceptanceTest {
             assertEquals(due, saved.due)
             val request = server.takeRequest(5, TimeUnit.SECONDS)
             assertNotNull(request)
-            assertTrue(request!!.body.readUtf8().contains("test-model"))
+            assertEquals("/v1/chat/completions", request!!.path)
+            assertTrue(request.body.readUtf8().contains("test-model"))
             assertEquals(null, server.takeRequest(500, TimeUnit.MILLISECONDS))
 
             onView(withId(R.id.schedule)).perform(click())
             awaitUi { onView(withText("UI 验收会议")).check(matches(isDisplayed())) }
             onView(withText(containsString("2099"))).check(matches(isDisplayed()))
+        }
+    }
+
+    @Test fun rejectedChatRequestShowsHttpStatusWithoutLeakingResponseOrClaimingSuccess() {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("private-response"))
+        ActivityScenario.launch(HomeActivity::class.java).use {
+            onView(withId(R.id.chat)).perform(click())
+            onView(withId(R.id.chatComposer)).perform(replaceText("明天17:00开会"))
+            onView(withId(R.id.chatSendButton)).perform(click())
+            awaitUi { onView(withText(containsString("HTTP 404"))).check(matches(isDisplayed())) }
+            val store = com.example.qqaihelper.data.ConversationStore(context)
+            try {
+                val reply = store.messages(checkNotNull(store.latestSession()).id).last()
+                assertTrue(reply.content.contains("未写入"))
+                assertTrue(!reply.content.contains("private-response"))
+                assertTrue(reply.events.none { it.contains("完成结构化分析") || it.contains("已写入") })
+            } finally {
+                store.close()
+            }
+            assertTrue(HomeActivity.graphFor(context).items.search("开会").isEmpty())
         }
     }
 
@@ -133,14 +159,7 @@ class ScheduleChatUiAcceptanceTest {
             })
             onView(withId(android.R.id.button1)).perform(click())
             androidx.test.espresso.Espresso.closeSoftKeyboard()
-            onView(withId(R.id.itemEditSave)).perform(object : androidx.test.espresso.ViewAction {
-                override fun getConstraints() = androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom(android.view.View::class.java)
-                override fun getDescription() = "save the new schedule item"
-                override fun perform(uiController: androidx.test.espresso.UiController, view: android.view.View) {
-                    view.performClick()
-                    uiController.loopMainThreadUntilIdle()
-                }
-            })
+            onView(withId(R.id.itemEditSave)).check(matches(isDisplayed())).perform(click())
 
             val graph = HomeActivity.graphFor(context)
             awaitUi { assertNotNull(graph.items.search(title).singleOrNull()) }

@@ -58,6 +58,30 @@ class ConversationScheduleAssistantTest {
         assertEquals(1, model.completeCalls)
     }
 
+    @Test fun chineseNumeralHourInMeetingReachesAnalysis() = runBlocking {
+        val due = Instant.parse("2026-12-16T09:00:00Z").toEpochMilli()
+        val model = DecisionClient(decision(due, title = "开会"))
+        val result = assistant(model).handle("明天下午五点开会") { model }
+        assertTrue(result is ConversationScheduleResult.Added)
+        assertEquals(ScheduleTime.iso(due), graph.items.search("开会").single().due)
+    }
+
+    @Test fun incidentalDateOrActivityAloneDoesNotCaptureOrdinaryConversation() = runBlocking {
+        val model = DecisionClient(decision(null, title = null, action = Action.IGNORE))
+        val assistant = assistant(model)
+        assertNull(assistant.handle("今天天气不错") { model })
+        assertNull(assistant.handle("我们讨论一下代码风格") { model })
+        assertEquals(0, model.completeCalls)
+    }
+
+    @Test fun malformedDecisionCannotCreateAnItemOrDraft() = runBlocking {
+        val model = DecisionClient("已添加：开会")
+        val failure = runCatching { assistant(model).handle("明天17:00开会") { model } }.exceptionOrNull()
+        assertTrue(failure is DecisionParseException)
+        assertTrue(graph.items.queryEffective(now).isEmpty())
+        assertTrue(graph.drafts.listPending().isEmpty())
+    }
+
     @Test fun explicitTimeThatCannotBeResolvedAsksInsteadOfInventingAndWriting() = runBlocking {
         val model = DecisionClient(decision(null, title = "开会"))
         val assistant = assistant(model)

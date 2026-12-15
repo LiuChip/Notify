@@ -54,7 +54,7 @@ class OpenAiCompatibleClient(
         onThinking: () -> Unit,
     ): String {
         if (endpoint.isBlank() || apiKey.isBlank() || model.isBlank()) {
-            throw LlmException("LLM 配置不完整：端点/密钥/模型名任一为空")
+            throw LlmException("LLM 配置不完整：端点/密钥/模型名任一为空", kind = LlmException.Kind.CONFIGURATION)
         }
         if (timeoutMs <= 0) throw LlmException("首个模型输出等待时间必须为正数毫秒")
         if (messages.isEmpty() || messages.any { it.role !in ALLOWED_ROLES }) {
@@ -71,13 +71,13 @@ class OpenAiCompatibleClient(
             .put("messages", payloadMessages)
         val request = try {
             Request.Builder()
-                .url(endpoint)
+                .url(requireNotNull(OpenAiEndpoints.chat(endpoint)))
                 .header("Authorization", "Bearer $apiKey")
                 .header("Accept", "text/event-stream, application/json")
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
         } catch (_: IllegalArgumentException) {
-            throw LlmException("LLM 端点 URL 无效")
+            throw LlmException("LLM 端点 URL 无效", kind = LlmException.Kind.CONFIGURATION)
         }
         val client = baseClient.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
@@ -109,6 +109,10 @@ class OpenAiCompatibleClient(
                 if (continuation.isActive) continuation.resumeWith(result)
             }
 
+            fun timeoutFailure() = LlmException(
+                "等待模型首个输出超时（${firstContentTimeoutMs}ms）", kind = LlmException.Kind.TIMEOUT
+            )
+
             fun markFirstContent() {
                 if (firstContent.compareAndSet(false, true)) {
                     timeoutReference.getAndSet(null)?.cancel(false)
@@ -123,7 +127,7 @@ class OpenAiCompatibleClient(
                 if (firstContent.compareAndSet(false, true)) {
                     timedOut.set(true)
                     call.cancel()
-                    finish(Result.failure(LlmException("等待模型首个输出超时（${firstContentTimeoutMs}ms）")))
+                    finish(Result.failure(timeoutFailure()))
                 }
             }, firstContentTimeoutMs, TimeUnit.MILLISECONDS)
             timeoutReference.set(deadline)
@@ -133,9 +137,9 @@ class OpenAiCompatibleClient(
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     val failure = if (timedOut.get() || (e is InterruptedIOException && !firstContent.get())) {
-                        LlmException("等待模型首个输出超时（${firstContentTimeoutMs}ms）")
+                        timeoutFailure()
                     } else {
-                        LlmException("LLM 传输失败")
+                        LlmException("LLM 传输失败", kind = LlmException.Kind.NETWORK)
                     }
                     finish(Result.failure(failure))
                 }
@@ -143,7 +147,7 @@ class OpenAiCompatibleClient(
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         response.use {
-                            if (!it.isSuccessful) throw LlmException("LLM HTTP ${it.code}")
+                            if (!it.isSuccessful) throw LlmException("LLM HTTP ${it.code}", httpCode = it.code)
                             val body = it.body ?: throw LlmException("LLM 响应为空")
                             val content = if (body.contentType()?.subtype.equals("event-stream", ignoreCase = true)) {
                                 parseEventStream(body.source(), ::markFirstContent, onContent, onThinking)
@@ -159,9 +163,9 @@ class OpenAiCompatibleClient(
                         finish(Result.failure(error))
                     } catch (error: IOException) {
                         val failure = if (timedOut.get() || (error is InterruptedIOException && !firstContent.get())) {
-                            LlmException("等待模型首个输出超时（${firstContentTimeoutMs}ms）")
+                            timeoutFailure()
                         } else {
-                            LlmException("LLM 传输失败")
+                            LlmException("LLM 传输失败", kind = LlmException.Kind.NETWORK)
                         }
                         finish(Result.failure(failure))
                     } catch (_: Exception) {

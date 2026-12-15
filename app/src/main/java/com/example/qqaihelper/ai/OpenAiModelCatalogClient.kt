@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody
@@ -107,21 +106,7 @@ class OpenAiModelCatalogClient(
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
         /** Resolve a configured chat endpoint to the matching models resource. */
-        fun modelsUrl(endpoint: String): HttpUrl? {
-            val parsed = endpoint.trim().toHttpUrlOrNull() ?: return null
-            if (parsed.scheme !in setOf("http", "https") || parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) {
-                return null
-            }
-            var path = parsed.encodedPath.trimEnd('/')
-            if (path.endsWith("/chat/completions", ignoreCase = true)) {
-                path = path.dropLast("/chat/completions".length)
-            }
-            val modelsPath = (path + "/models").ifEmpty { "/models" }
-            return parsed.newBuilder()
-                .encodedPath(modelsPath)
-                .fragment(null)
-                .build()
-        }
+        fun modelsUrl(endpoint: String): HttpUrl? = OpenAiEndpoints.models(endpoint)
 
         private val DEFAULT_CLIENT = OkHttpClient.Builder()
             .followRedirects(false)

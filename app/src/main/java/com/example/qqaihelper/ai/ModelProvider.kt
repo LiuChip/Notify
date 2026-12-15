@@ -13,11 +13,11 @@ internal class ModelProvider(
     fun createClient(): OpenAiCompatibleClient {
         if (preferences.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)) {
             val pluginId = localRuntime.currentPluginId()
-                ?: throw LlmException("本地模型已启用但未选择插件")
+                ?: throw LlmException("本地模型已启用但未选择插件", kind = LlmException.Kind.CONFIGURATION)
             val port = preferences.getString(AiOptionsActivity.KEY_LOCAL_MODEL_PORT, null)
                 ?.toIntOrNull()?.takeIf { it in 1024..65535 }
                 ?: LocalLlmManager.DEFAULT_PORT
-            if (!localRuntime.start(port)) throw LlmException("本地模型服务启动失败")
+            if (!localRuntime.start(port)) throw LlmException("本地模型服务启动失败", kind = LlmException.Kind.CONFIGURATION)
             return OpenAiCompatibleClient(localRuntime.endpoint(port), LOCAL_API_KEY, pluginId)
         }
 
@@ -31,7 +31,7 @@ internal class ModelProvider(
 
     private fun required(key: String, error: String): String =
         preferences.getString(key, null)?.trim()?.takeIf(String::isNotEmpty)
-            ?: throw LlmException(error)
+            ?: throw LlmException(error, kind = LlmException.Kind.CONFIGURATION)
 
     companion object {
         private const val LOCAL_API_KEY = "sk-local"

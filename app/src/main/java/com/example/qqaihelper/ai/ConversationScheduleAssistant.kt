@@ -29,7 +29,8 @@ class ConversationScheduleAssistant(
         if (clean.isEmpty() || NOT_CREATION.containsMatchIn(clean)) return null
         val hasDate = DATE.containsMatchIn(clean)
         val hasTime = TIME.containsMatchIn(clean)
-        val hasSchedulingSignal = hasDate || hasTime || ACTIVITY.containsMatchIn(clean)
+        val hasSchedulingSignal = (hasDate && hasTime) ||
+            ((hasDate || hasTime) && ACTIVITY.containsMatchIn(clean))
         if (!hasSchedulingSignal && !CREATE.containsMatchIn(clean)) return null
         if (hasTime && !hasDate) {
             return ConversationScheduleResult.NeedsClarification(
@@ -110,7 +111,7 @@ class ConversationScheduleAssistant(
         )
         private val EXPLICIT_MONTH_DAY = Regex("(?:(\\d{4})\\s*年\\s*)?(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*[日号]")
         private val TIME = Regex(
-            "\\d{1,2}\\s*(?:点|时)(?:\\d{1,2}\\s*分|半)?|\\d{1,2}[:：]\\d{2}|(?:早上|上午|中午|下午|晚上|凌晨)\\s*\\d{1,2}点"
+            "(?:\\d{1,2}|[零一二两三四五六七八九十]{1,3})\\s*(?:点|时)(?!间|候)|\\d{1,2}[:：]\\d{2}"
         )
         private val MEETING = Regex("开会|会议|预约|上课|考试|面试|复诊|约会|见面|出发")
         private val ACTIVITY = Regex(
@@ -125,4 +126,5 @@ sealed interface ConversationScheduleResult {
     data class Added(val itemIds: List<Long>, val title: String, val localTime: String) : ConversationScheduleResult
     data class NeedsConfirmation(val draftId: Long) : ConversationScheduleResult
     data class NeedsClarification(val message: String) : ConversationScheduleResult
+    data class Failed(val message: String) : ConversationScheduleResult
 }

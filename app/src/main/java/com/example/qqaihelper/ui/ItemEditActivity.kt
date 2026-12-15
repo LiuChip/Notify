@@ -70,7 +70,7 @@ class ItemEditActivity : AppCompatActivity() {
         if (itemId == 0L && !intent.hasExtra(EXTRA_DRAFT_ID)) {
             findViewById<TextView>(R.id.itemEditHeading).setText(R.string.item_create_heading)
         }
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.itemEditScroll)) { view, windowInsets ->
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.itemEditRoot)) { view, windowInsets ->
             val padding = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
@@ -135,6 +135,7 @@ class ItemEditActivity : AppCompatActivity() {
     private fun render(state: ItemEditViewModel.State) {
         val draft = state.draft
         findViewById<View>(R.id.itemEditForm).isVisible = draft != null
+        findViewById<View>(R.id.itemEditSave).isVisible = draft != null
         findViewById<View>(R.id.itemEditClose).isEnabled = !state.saving
         val message = when (state.error) {
             ItemEditViewModel.Error.UNAVAILABLE -> R.string.item_edit_unavailable
@@ -159,7 +160,12 @@ class ItemEditActivity : AppCompatActivity() {
             val enabled = !state.saving
             findViewById<TextInputLayout>(R.id.itemEditTitleLayout).error =
                 getString(R.string.item_edit_title_required).takeIf { state.error == ItemEditViewModel.Error.TITLE }
-            findViewById<TextInputEditText>(R.id.itemEditTitle).renderText(draft.title, enabled)
+            val title = findViewById<TextInputEditText>(R.id.itemEditTitle)
+            title.renderText(draft.title, enabled)
+            if (state.error == ItemEditViewModel.Error.TITLE) {
+                title.requestFocus()
+                findViewById<View>(R.id.itemEditScroll).scrollTo(0, 0)
+            }
             findViewById<TextInputEditText>(R.id.itemEditContent).renderText(draft.content, enabled)
             val radio = findViewById<RadioGroup>(R.id.itemEditType)
             radio.check(when (draft.type) {

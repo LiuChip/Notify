@@ -71,6 +71,30 @@ class OpenAiCompatibleClientTest {
         server.shutdown()
     }
 
+    @Test fun modelListingAndChatUseSiblingResourcesForVersionBaseUrls() = runBlocking {
+        val base = server.url("/gateway/v1/?tenant=x").toString()
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"test"}]}"""))
+        server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("ready"))))
+        OpenAiModelCatalogClient().testConnection(base, API_KEY)
+        assertEquals("/gateway/v1/models?tenant=x", server.takeRequest().path)
+        assertEquals("ready", OpenAiCompatibleClient(base, API_KEY, MODEL).complete(SYSTEM, USER, 3_000))
+        assertEquals("/gateway/v1/chat/completions?tenant=x", server.takeRequest().path)
+    }
+
+    @Test fun chatResolvesBaseButDoesNotRewriteExplicitOrCustomEndpoints() = runBlocking {
+        mapOf(
+            "/v1" to "/v1/chat/completions",
+            "/" to "/chat/completions",
+            "/v1/chat/completions?tenant=x" to "/v1/chat/completions?tenant=x",
+            "/proxy/custom-inference?tenant=x" to "/proxy/custom-inference?tenant=x",
+        ).forEach { (input, expected) ->
+            server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("ready"))))
+            val client = OpenAiCompatibleClient(server.url(input).toString(), API_KEY, MODEL)
+            client.completeConversation(SYSTEM, listOf(LlmMessage("user", USER)), 3_000)
+            assertEquals(expected, server.takeRequest().path)
+        }
+    }
+
     @Test fun slowFirstTokenUsesTheRequestedCallBudget() = runBlocking {
         val base = OkHttpClient.Builder().readTimeout(80, TimeUnit.MILLISECONDS).build()
         server.enqueue(MockResponse().setHeadersDelay(300, TimeUnit.MILLISECONDS)

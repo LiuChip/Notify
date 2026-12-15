@@ -4,7 +4,14 @@ package com.example.qqaihelper.ai
  * Safe transport failure; implementations must not include endpoint URLs, credentials, or prompts
  * in the exposed message.
  */
-class LlmException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class LlmException(
+    message: String,
+    cause: Throwable? = null,
+    val kind: Kind = Kind.RESPONSE,
+    val httpCode: Int? = null,
+) : Exception(message, cause) {
+    enum class Kind { CONFIGURATION, NETWORK, TIMEOUT, RESPONSE }
+}
 
 data class LlmMessage(val role: String, val content: String)
 

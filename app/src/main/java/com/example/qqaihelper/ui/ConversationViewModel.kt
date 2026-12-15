@@ -1,9 +1,12 @@
 package com.example.qqaihelper.ui
 
 import android.app.Application
+import android.database.sqlite.SQLiteException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.qqaihelper.AiOptionsActivity
+import com.example.qqaihelper.ai.DecisionParseException
+import com.example.qqaihelper.ai.LlmException
 import com.example.qqaihelper.ai.LlmClient
 import com.example.qqaihelper.ai.LlmMessage
 import com.example.qqaihelper.ai.OpenAiCompatibleClient
@@ -201,20 +204,20 @@ class ConversationViewModel(
                     withContext(Dispatchers.IO) { scheduleAssistant.handle(text) { clientFactory() } }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
-                    ConversationScheduleResult.NeedsClarification("日程分析暂时失败，本次未写入。请稍后重试。")
+                } catch (failure: Exception) {
+                    ConversationScheduleResult.Failed(scheduleFailureMessage(failure))
                 }
                 scheduleResult?.let { result ->
-                    processEvents.add("已调用日程整理能力并完成结构化分析")
-                    when (result) {
-                        is ConversationScheduleResult.Added -> processEvents.add("日程已写入应用")
-                        is ConversationScheduleResult.NeedsConfirmation -> processEvents.add("日程已生成，等待确认")
-                        is ConversationScheduleResult.NeedsClarification -> processEvents.add("日程信息需要补充")
-                    }
+                    processEvents.add(when (result) {
+                        is ConversationScheduleResult.Added -> "日程已写入应用"
+                        is ConversationScheduleResult.NeedsConfirmation -> "日程已生成，等待确认"
+                        is ConversationScheduleResult.NeedsClarification -> "日程信息需要补充"
+                        is ConversationScheduleResult.Failed -> "日程处理失败"
+                    })
                     val actionReply = result.userFacingSuffix().trim()
                     withContext(Dispatchers.IO) {
                         store.updateAssistant(
-                            assistantId, actionReply, processEvents + "日程整理回答已完成", complete = true
+                            assistantId, actionReply, processEvents, complete = true
                         )
                     }
                     reload(sessionId)
@@ -335,6 +338,25 @@ class ConversationViewModel(
         is ConversationScheduleResult.Added -> "\n\n已添加到日程：$title（$localTime）。"
         is ConversationScheduleResult.NeedsConfirmation -> "\n\n我已生成一条待确认的日程草稿，请到草稿箱确认后写入。"
         is ConversationScheduleResult.NeedsClarification -> "\n\n$message"
+        is ConversationScheduleResult.Failed -> "\n\n$message"
         null -> ""
     }
+}
+
+// Never put raw model output, exception messages or request settings in the chat history.
+internal fun scheduleFailureMessage(error: Exception): String = when (error) {
+    is DecisionParseException -> "模型返回的日程格式不正确，未写入。请重新发送或切换模型。"
+    is LlmException -> when (error.kind) {
+        LlmException.Kind.CONFIGURATION -> "模型配置不可用，未写入日程。请在设置中检查端点、密钥和所选模型。"
+        LlmException.Kind.TIMEOUT -> "等待模型首个输出超时，未写入日程。请稍后重试或切换模型。"
+        LlmException.Kind.NETWORK -> "模型连接失败，未写入日程。请检查网络和端点地址。"
+        LlmException.Kind.RESPONSE -> when (val code = error.httpCode) {
+            null -> "模型响应无法读取，未写入日程。请检查接口兼容性或切换模型。"
+            401, 403 -> "模型服务拒绝访问（HTTP $code），未写入日程。请检查密钥和模型权限。"
+            404 -> "未找到对话接口或模型（HTTP 404），未写入日程。请检查端点地址和模型名称。"
+            else -> "模型请求失败（HTTP $code），未写入日程。请稍后重试。"
+        }
+    }
+    is SQLiteException -> "本地日程数据库读写失败。请先核对日程列表，再检查可用存储空间。"
+    else -> "无法确认日程处理结果。请先核对日程列表，避免重复添加。"
 }
