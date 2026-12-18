@@ -48,7 +48,12 @@ class ItemEditActivity : AppCompatActivity() {
     private val itemId by lazy { intent.getLongExtra(EXTRA_ITEM_ID, 0) }
     private val viewModel: ItemEditViewModel by viewModels {
         viewModelFactory {
-            initializer { ItemEditViewModel(HomeActivity.graphFor(this@ItemEditActivity), itemId, createSavedStateHandle(), zone) }
+            initializer {
+                ItemEditViewModel(
+                    HomeActivity.graphFor(this@ItemEditActivity), itemId, createSavedStateHandle(), zone,
+                    intent.getLongExtra(EXTRA_DRAFT_ID, 0L).takeIf { it > 0 }
+                )
+            }
         }
     }
 
@@ -62,7 +67,10 @@ class ItemEditActivity : AppCompatActivity() {
             ?: intent.getBooleanExtra(EXTRA_CONFIRM_INFERRED, false)
         enableEdgeToEdge()
         setContentView(R.layout.activity_item_edit)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.itemEditScroll)) { view, windowInsets ->
+        if (itemId == 0L && !intent.hasExtra(EXTRA_DRAFT_ID)) {
+            findViewById<TextView>(R.id.itemEditHeading).setText(R.string.item_create_heading)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.itemEditRoot)) { view, windowInsets ->
             val padding = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
@@ -105,7 +113,7 @@ class ItemEditActivity : AppCompatActivity() {
                         if (state.reminderFailed) {
                             Toast.makeText(this@ItemEditActivity, R.string.item_edit_reminder_failed, Toast.LENGTH_LONG).show()
                         }
-                        setResult(RESULT_OK, Intent().putExtra(EXTRA_ITEM_ID, itemId))
+                        setResult(RESULT_OK, Intent().putExtra(EXTRA_ITEM_ID, requireNotNull(state.savedItemId)))
                         finish()
                     } else {
                         render(state)
@@ -127,11 +135,14 @@ class ItemEditActivity : AppCompatActivity() {
     private fun render(state: ItemEditViewModel.State) {
         val draft = state.draft
         findViewById<View>(R.id.itemEditForm).isVisible = draft != null
+        findViewById<View>(R.id.itemEditSave).isVisible = draft != null
         findViewById<View>(R.id.itemEditClose).isEnabled = !state.saving
         val message = when (state.error) {
             ItemEditViewModel.Error.UNAVAILABLE -> R.string.item_edit_unavailable
+            ItemEditViewModel.Error.INVALID_PROPOSAL -> R.string.draft_proposal_invalid
             ItemEditViewModel.Error.LOAD -> R.string.item_edit_load_failed
             ItemEditViewModel.Error.DUE -> R.string.item_edit_due_required
+            ItemEditViewModel.Error.PAST -> R.string.item_create_future_required
             ItemEditViewModel.Error.EVENT -> R.string.item_edit_event_invalid
             ItemEditViewModel.Error.CONFLICT -> R.string.item_edit_conflict
             ItemEditViewModel.Error.RECURRENCE -> R.string.item_edit_recurrence_invalid
@@ -149,7 +160,12 @@ class ItemEditActivity : AppCompatActivity() {
             val enabled = !state.saving
             findViewById<TextInputLayout>(R.id.itemEditTitleLayout).error =
                 getString(R.string.item_edit_title_required).takeIf { state.error == ItemEditViewModel.Error.TITLE }
-            findViewById<TextInputEditText>(R.id.itemEditTitle).renderText(draft.title, enabled)
+            val title = findViewById<TextInputEditText>(R.id.itemEditTitle)
+            title.renderText(draft.title, enabled)
+            if (state.error == ItemEditViewModel.Error.TITLE) {
+                title.requestFocus()
+                findViewById<View>(R.id.itemEditScroll).scrollTo(0, 0)
+            }
             findViewById<TextInputEditText>(R.id.itemEditContent).renderText(draft.content, enabled)
             val radio = findViewById<RadioGroup>(R.id.itemEditType)
             radio.check(when (draft.type) {
@@ -178,8 +194,8 @@ class ItemEditActivity : AppCompatActivity() {
             }
             findViewById<Spinner>(R.id.itemEditEvent).apply {
                 isEnabled = enabled
-                val choices = listOf(null to getString(R.string.item_edit_uncategorized)) +
-                    state.events.map { it.id to it.title }
+                val defaultEvent = if (state.createsEventByDefault) R.string.draft_new_event else R.string.item_edit_uncategorized
+                val choices = listOf(null to getString(defaultEvent)) + state.events.map { it.id to it.title }
                 if (eventChoices != choices) {
                     eventChoices = choices
                     adapter = ArrayAdapter(this@ItemEditActivity, android.R.layout.simple_spinner_item, choices.map { it.second })
@@ -225,9 +241,13 @@ class ItemEditActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_ITEM_ID = "item_id"
+        private const val EXTRA_DRAFT_ID = "draft_id"
         private const val EXTRA_CONFIRM_INFERRED = "confirm_inferred"
         private const val OPEN_CONFIRMATION = "open_confirmation"
         private const val PICKER_TAG = "item_edit_picker"
+
+        fun createDraftIntent(context: Context, draftId: Long): Intent =
+            Intent(context, ItemEditActivity::class.java).putExtra(EXTRA_DRAFT_ID, draftId)
 
         fun createIntent(context: Context, itemId: Long, confirmInferred: Boolean = false): Intent =
             Intent(context, ItemEditActivity::class.java)

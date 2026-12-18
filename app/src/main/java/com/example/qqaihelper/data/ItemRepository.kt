@@ -52,8 +52,33 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
         }
     }
 
-    /** Search visible history by text and optional half-open due range. */
+    /** Lists non-deleted, unmerged items, including completed and historical rows. */
+    internal fun listVisible(eventId: Long?, ungrouped: Boolean, type: ItemType?, done: Boolean?): List<Item> {
+        val conditions = mutableListOf("deleted_at IS NULL", "merged_into IS NULL")
+        val args = mutableListOf<String>()
+        if (ungrouped) {
+            conditions += "event_id IS NULL"
+        } else if (eventId != null) {
+            conditions += "event_id = ?"
+            args += eventId.toString()
+        }
+        if (type != null) {
+            conditions += "type = ?"
+            args += type.name.lowercase()
+        }
+        if (done != null) {
+            conditions += "done = ?"
+            args += if (done) "1" else "0"
+        }
+        val sql = "SELECT * FROM item WHERE ${conditions.joinToString(" AND ")} ORDER BY due, id"
+        return helper.readableDatabase.rawQuery(sql, args.toTypedArray()).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(mapItem(cursor)) }
+        }
+    }
+
+    /** Search visible history by text and optional half-open range; a dated event can overlap the range before its deadline. */
     fun search(text: String, from: Long? = null, until: Long? = null): List<Item> {
+        if (from != null && until != null && from >= until) return emptyList()
         val conditions = mutableListOf("deleted_at IS NULL", "merged_into IS NULL")
         val args = mutableListOf<String>()
         val query = UCharacter.foldCase(text.trim(), true)
@@ -64,7 +89,7 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
             args += ScheduleTime.iso(from)
         }
         if (until != null) {
-            conditions += "due < ?"
+            conditions += "COALESCE((SELECT start_at FROM event WHERE id = item.event_id AND end_at = item.due), due) < ?"
             args += ScheduleTime.iso(until)
         }
         val sql = "SELECT * FROM item WHERE ${conditions.joinToString(" AND ")} ORDER BY due, id"

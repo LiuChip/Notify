@@ -6,6 +6,15 @@
     </style>
 
     <style name="Theme.QQAIHelper" parent="Base.Theme.QQAIHelper" />
+    <style name="PermissionStatus">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">8dp</item>
+        <item name="android:layout_marginTop">12dp</item>
+        <item name="android:layout_marginBottom">0dp</item>
+        <item name="android:textAppearance">?attr/textAppearanceBodySmall</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
 
     <!-- AlertDialog 自定义主题：透明背景 + 缩放动画 -->
     <style name="AppAlertDialogTheme" parent="ThemeOverlay.Material3.MaterialAlertDialog">

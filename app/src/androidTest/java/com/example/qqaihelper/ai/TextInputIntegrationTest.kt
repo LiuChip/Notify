@@ -1,23 +1,15 @@
 package com.example.qqaihelper.ai
 
-import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
-import android.os.Build
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.core.app.ActivityScenario
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.action.ViewActions.click
-import androidx.test.espresso.assertion.ViewAssertions.matches
-import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
-import androidx.test.espresso.matcher.ViewMatchers.Visibility
-import androidx.test.espresso.matcher.ViewMatchers.withId
+import com.example.qqaihelper.AiOptionsActivity
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.reminder.ReminderScheduler
@@ -26,6 +18,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.example.qqaihelper.data.Action
 import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.ConversationStore
 import com.example.qqaihelper.data.AiUndoRepository
 import com.example.qqaihelper.ui.ScheduleFragment
 import com.example.qqaihelper.ui.ScheduleViewModel
@@ -41,6 +34,8 @@ import com.example.qqaihelper.data.ScheduleDbHelper
 import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.ui.AnalysisState
 import com.example.qqaihelper.ui.InputViewModel
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -68,6 +63,7 @@ class TextInputIntegrationTest {
         context = ApplicationProvider.getApplicationContext()
         HomeActivity.resetGraphForTests()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        context.deleteDatabase("agent_conversations.db")
         helper = ScheduleDbHelper(context)
         db = helper.writableDatabase
         items = ItemRepository(helper)
@@ -81,6 +77,153 @@ class TextInputIntegrationTest {
         HomeActivity.resetGraphForTests()
         helper.close()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+    }
+
+    @Test
+    fun notificationBatchFiltersBeforeFullContextAnalysisAndWritesOnlyKeptItems() = runBlocking {
+        val clock = FixedClock(NOW)
+        val graph = AppGraph(context, clock)
+        try {
+            val day = java.time.LocalDate.of(2027, 1, 15)
+            val pkg = "test.recruiting"
+            val rule = com.example.qqaihelper.data.CaptureRule(
+                pkg, true, listOf("confirmed"), com.example.qqaihelper.data.KeywordMode.OR, true, "Keep recruiting events"
+            )
+            graph.captureRules.save(rule)
+            fun seedItem(title: String, due: String, done: Boolean = false): Long =
+                db.insertOrThrow("item", null, android.content.ContentValues().apply {
+                    put("type", "memo"); put("title", title); put("due", due)
+                    put("done", if (done) 1 else 0); put("created_at", due)
+                })
+            val expected = (1..55).map { seedItem("Existing $it", "2028-01-01T00:00:00.000Z") }.toMutableSet()
+            seedItem("Expired", "2026-01-01T00:00:00.000Z")
+            seedItem("Done", "2028-01-01T00:00:00.000Z", done = true)
+            (1..31).forEach { graph.profiles.insert("Fact $it", 0.9, "test", null, NOW - 32 + it) }
+            val pending = graph.profiles.propose("Unconfirmed", 0.8, "test", null, NOW)
+            assertTrue(pending > 0)
+
+            var genericCalls = 0
+            val generic = object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                    genericCalls++
+                    val payload = org.json.JSONObject(user).getJSONArray("messages")
+                    return when (payload.getJSONObject(0).getString("content")) {
+                        "sale" -> {
+                            assertEquals(2, payload.length())
+                            assertEquals("interview", payload.getJSONObject(1).getString("content"))
+                            """{"results":[{"i":1,"keep":true,"reason":"interview"},{"i":0,"keep":false,"reason":"sale"}]}"""
+                        }
+                        "connection failure" -> throw LlmException("offline")
+                        "malformed reply" -> "not JSON"
+                        else -> error("Unexpected generic filter input")
+                    }
+                }
+            }
+            val analyses = mutableListOf<String>()
+            val coordinator = AnalysisCoordinator(graph.items, graph.profiles, object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                    fun section(label: String) = org.json.JSONArray(user.substringAfter(label).substringAfter('\n').substringBefore('\n'))
+                    val items = section(AnalysisPrompt.EFFECTIVE_SECTION)
+                    assertEquals(expected.sorted(), (0 until items.length()).map { items.getJSONObject(it).getLong("id") }.sorted())
+                    val facts = section(AnalysisPrompt.PROFILE_SECTION)
+                    // Exposure makes the 30 included facts equally recent after the first reply;
+                    // the repository then breaks ties by ID (insertion order).
+                    val order = if (analyses.isEmpty()) 31 downTo 2 else 2..31
+                    assertEquals(order.map { "Fact $it" }, (0 until facts.length()).map { facts.getJSONObject(it).getString("fact") })
+                    val input = user.substringAfter("正文：\n")
+                    analyses += input
+                    // Unique dates isolate filtering from the separately tested conflict-to-draft path.
+                    val due = "2027-05-0${analyses.size}T14:00:00.000Z"
+                    return """{"action":"create","confidence":0.9,"reason":"test","title":"$input","due_text":"$due","type":"schedule"}"""
+                }
+            }, clock)
+            val processor = com.example.qqaihelper.filter.NotificationBatchProcessor(com.example.qqaihelper.filter.GenericFilter(generic))
+            suspend fun process(packageName: String, vararg messages: String) {
+                val retained = mutableListOf<com.example.qqaihelper.filter.CapturedNotification>()
+                processor.process(
+                    graph.captureRules.get(packageName),
+                    messages.map { com.example.qqaihelper.filter.CapturedNotification(packageName, "Recruiter", it, day) },
+                    { date, delta -> graph.ruleStats.record(packageName, date, delta) },
+                    { retained.add(it) }
+                )
+                for (entry in retained) {
+                    expected += graph.analyzeNotification(
+                        AnalysisRequest(InputSource.NOTIFICATION, entry.message, entry.app, entry.title, null), coordinator
+                    ).single()
+                }
+            }
+            process("test.unselected", "confirmed unselected")
+            process(pkg, "confirmed meeting", "sale", "interview")
+            process(pkg, "connection failure")
+            process(pkg, "malformed reply")
+            assertEquals(3, genericCalls)
+            assertEquals(listOf("confirmed meeting", "interview", "connection failure", "malformed reply"), analyses)
+            assertEquals(expected.sorted(), graph.items.queryEffective(NOW).map { it.id }.sorted())
+            assertEquals(com.example.qqaihelper.data.RuleStats(keywordHit = 1, genericJudged = 4, genericKept = 3), graph.ruleStats.lastSevenDays(pkg, day))
+        } finally {
+            graph.helper.close()
+        }
+    }
+
+    @Test
+    fun notificationAnalysisUsesRealStorageAndSharedCoordinator() = runBlocking {
+        val clock = FixedClock(NOW)
+        val graph = AppGraph(context, clock)
+        try {
+            val client = FakeLlmClient(
+                """{"action":"create","confidence":0.9,"reason":"Calendar notice","title":"Notification appointment","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
+            )
+            val coordinator = AnalysisCoordinator(graph.items, graph.profiles, client, clock)
+            val request = AnalysisRequest(
+                source = InputSource.NOTIFICATION,
+                rawContent = "Appointment reminder",
+                sourceApp = "test.calendar",
+                sourceSender = "Calendar",
+                documentUri = null
+            )
+            val item = graph.items.get(graph.analyzeNotification(request, coordinator).single())!!
+            assertEquals("Notification appointment", item.title)
+            assertEquals("test.calendar", item.sourceApp)
+            assertEquals("Calendar", item.sourceSender)
+            assertTrue(item.aiCreated)
+        } finally {
+            graph.helper.close()
+        }
+    }
+
+    @Test
+    fun confirmedAudioUsesSharedContextAndPersistsOnlyAfterPreview() = runBlocking {
+        db.execSQL("INSERT INTO item(type,title,due,created_at) VALUES('memo','Existing audio context','2028-01-01T00:00:00.000Z','2027-01-01T00:00:00.000Z')")
+        profiles.insert("Confirmed audio context", 0.9, "test", null, NOW)
+        val clock = FixedClock(NOW)
+        val calls = mutableListOf<String>()
+        val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                calls += user
+                return """{"action":"create","confidence":0.9,"reason":"test","title":"Audio appointment","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
+            }
+        }, clock)
+        val audioAnalysis = com.example.qqaihelper.input.AudioAnalysis(
+            coordinator, DecisionApplier(items, events, drafts, helper, clock)
+        ) { items.queryEffective(NOW) }
+        val transcriber = object : com.example.qqaihelper.input.AudioTranscriber {
+            override suspend fun transcribe(uri: android.net.Uri) = "Original transcript"
+        }
+        com.example.qqaihelper.input.AudioInputController(
+            transcriber, audioAnalysis::prepare, kotlinx.coroutines.Dispatchers.IO
+        ).use { controller ->
+            checkNotNull(controller.requestTranscription(android.net.Uri.parse("content://test/audio"))).join()
+            assertTrue(calls.isEmpty())
+            assertEquals(1L, countRows("item"))
+            controller.editPreview("Reviewed transcript")
+            checkNotNull(controller.confirmPreview()).join()
+        }
+        val prompt = calls.single()
+        assertTrue(prompt.contains("Existing audio context"))
+        assertTrue(prompt.contains("Confirmed audio context"))
+        assertTrue(prompt.contains("Reviewed transcript"))
+        assertTrue(!prompt.contains("Original transcript"))
+        assertEquals(setOf("Existing audio context", "Audio appointment"), items.queryEffective(NOW).map { it.title }.toSet())
     }
 
     @Test
@@ -101,6 +244,119 @@ class TextInputIntegrationTest {
         assertEquals("明天开会", item.title)
         assertEquals("2027-05-01T14:00:00.000Z", item.due)
         assertTrue(item.aiCreated)
+    }
+
+    @Test
+    fun confirmedPdfChunksAreMergedAndAppliedAfterEveryAnalysisSucceeds() {
+        val clock = FixedClock(NOW)
+        var calls = 0
+        val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                calls++
+                return """{"action":"create","confidence":0.9,"reason":"PDF chunk $calls","title":"PDF item $calls","due_text":"2027-05-0${calls}T14:00:00.000Z","type":"task"}"""
+            }
+        }, clock)
+        val viewModel = InputViewModel(coordinator, DecisionApplier(items, events, drafts, helper, clock)) {
+            items.queryEffective(NOW)
+        }
+
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            viewModel.analyzeConfirmedPdf(listOf("First confirmed section", "Second confirmed section"), "content://test.pdf")
+        }
+        val state = awaitState(viewModel)
+
+        assertTrue("Unexpected analysis state: $state", state is AnalysisState.DocumentResult)
+        val result = state as AnalysisState.DocumentResult
+        assertEquals(2, calls)
+        assertEquals(2, result.itemIds.size)
+        assertTrue(result.draftIds.isEmpty())
+        assertEquals(setOf("PDF item 1", "PDF item 2"), result.itemIds.mapNotNull(items::get).map { it.title }.toSet())
+        assertEquals(2L, countRows("item"))
+    }
+
+    @Test
+    fun confirmedPdfChunksUseFullContextAndDoNotWriteUntilAllChunksAnalyze() {
+        val clock = FixedClock(NOW)
+        val existing = db.insertOrThrow("item", null, android.content.ContentValues().apply {
+            put("type", "memo")
+            put("title", "Existing agenda item")
+            put("due", "2028-01-01T00:00:00.000Z")
+            put("created_at", "2027-01-01T00:00:00.000Z")
+        })
+        profiles.insert("Existing profile fact", 0.9, "test", null, NOW)
+        var calls = 0
+        val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                calls++
+                val prompt = user
+                val effectiveJson = prompt.substringAfter("【当前有效日程】\n").substringAfter('\n').substringBefore('\n')
+                val effective = org.json.JSONArray(effectiveJson)
+                assertEquals(1, effective.length())
+                assertEquals(existing, effective.getJSONObject(0).getLong("id"))
+                assertTrue(prompt.contains("Existing profile fact"))
+                assertTrue(prompt.contains("Confirmed page $calls"))
+                if (calls == 1) {
+                    return """{"action":"create","confidence":0.9,"reason":"PDF","title":"First chunk","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
+                }
+                throw IllegalStateException("second chunk failed")
+            }
+        }, clock)
+        val viewModel = InputViewModel(coordinator, DecisionApplier(items, events, drafts, helper, clock)) {
+            items.queryEffective(NOW)
+        }
+
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            viewModel.analyzeConfirmedPdf(listOf("Confirmed page 1", "Confirmed page 2"), "content://test.pdf")
+        }
+        val state = awaitState(viewModel)
+
+        assertTrue("Unexpected analysis state: $state", state is AnalysisState.Error)
+        assertEquals(2, calls)
+        assertEquals(1L, countRows("item"))
+        assertEquals(0L, countRows("draft"))
+        assertEquals(0L, countRows("audit_log"))
+        db.rawQuery("SELECT use_count FROM profile LIMIT 1", null).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0L, it.getLong(0))
+        }
+    }
+
+    @Test
+    fun confirmedDocumentAnalysisUsesEditedTextAndSharedContext() {
+        val clock = FixedClock(NOW)
+        val existing = db.insertOrThrow("item", null, android.content.ContentValues().apply {
+            put("type", "memo")
+            put("title", "Existing agenda item")
+            put("due", "2028-01-01T00:00:00.000Z")
+            put("created_at", "2027-01-01T00:00:00.000Z")
+        })
+        profiles.insert("Existing profile fact", 0.9, "test", null, NOW)
+        val confirmedText = "Confirmed and edited meeting notes"
+        val documentUri = "content://test.documents/private.docx"
+        val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                val effective = org.json.JSONArray(user.substringAfter(AnalysisPrompt.EFFECTIVE_SECTION).substringAfter('\n').substringBefore('\n'))
+                assertEquals(existing, effective.getJSONObject(0).getLong("id"))
+                assertTrue(user.contains("Existing profile fact"))
+                assertEquals(confirmedText, user.substringAfter("正文：\n"))
+                assertTrue(!user.contains(documentUri))
+                return """{"action":"create","confidence":0.9,"reason":"meeting","title":"Document meeting","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
+            }
+        }, clock)
+        val viewModel = InputViewModel(coordinator, DecisionApplier(items, events, drafts, helper, clock)) {
+            items.queryEffective(NOW)
+        }
+
+        assertEquals(1L, countRows("item"))
+        assertEquals(0L, countRows("audit_log"))
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            viewModel.analyzeConfirmedDocument(confirmedText, documentUri)
+        }
+        val state = awaitState(viewModel)
+
+        assertTrue("Unexpected analysis state: $state", state is AnalysisState.Success)
+        assertEquals("Document meeting", items.get((state as AnalysisState.Success).itemIds.single())?.title)
+        assertEquals(2L, countRows("item"))
     }
 
     @Test
@@ -155,22 +411,100 @@ class TextInputIntegrationTest {
         }
     }
 
+    private fun awaitChatReady(scenario: ActivityScenario<HomeActivity>) {
+        // An idle UI queue does not mean the IO coroutine has opened the conversation DB.
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            var ready = false
+            scenario.onActivity { activity ->
+                ready = activity.findViewById<MaterialButton>(R.id.chatSendButton)?.isEnabled == true
+            }
+            if (ready) return
+            Thread.sleep(20)
+        }
+        throw AssertionError("Chat did not finish loading the conversation")
+    }
+
     @Test
-    fun emptyTextDisablesAnalyzeButton() {
+    fun failedCloudTurnRemainsInConversationForEditing() {
+        org.junit.Assume.assumeTrue(context.packageName == "com.example.qqaihelper.automation")
+        val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        val keys = listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME)
+        val local = AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED
+        val saved = prefs.all.filterKeys { it in keys || it == local }
+        val text = "近期交周报"
+        val conversationStore = ConversationStore(context)
+        try {
+            // Drop the connection at a private loopback endpoint without changing device connectivity.
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 5000
+                try {
+                    check(prefs.edit().putBoolean(local, false)
+                        .putString(AiOptionsActivity.KEY_API_URL, "http://127.0.0.1:${server.localPort}/qa")
+                        .putString(AiOptionsActivity.KEY_API_KEY, "qa-only")
+                        .putString(AiOptionsActivity.KEY_MODEL_NAME, "qa").commit())
+                    ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+                        scenario.onActivity { activity ->
+                            activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
+                                .selectedItemId = R.id.chat
+                        }
+                        awaitChatReady(scenario)
+                        scenario.onActivity { activity ->
+                            activity.findViewById<TextInputEditText>(R.id.chatComposer).setText(text)
+                            assertTrue(activity.findViewById<MaterialButton>(R.id.chatSendButton).performClick())
+                        }
+                        server.accept().use { connection ->
+                            connection.soTimeout = 5000
+                            assertTrue(connection.getInputStream().read() >= 0)
+                        }
+
+                        val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+                        var failedTurn: List<com.example.qqaihelper.data.ConversationMessage> = emptyList()
+                        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                            val session = conversationStore.latestSession()
+                            val messages = session?.let { conversationStore.messages(it.id) }.orEmpty()
+                            if (messages.any { it.role == ConversationStore.ROLE_ASSISTANT && it.complete && "模型请求失败" in it.events }) {
+                                failedTurn = messages
+                                break
+                            }
+                            Thread.sleep(25)
+                        }
+                        assertTrue("Expected persisted failed assistant turn", failedTurn.isNotEmpty())
+                        assertEquals(text, failedTurn.first { it.role == ConversationStore.ROLE_USER }.content)
+                        assertTrue(failedTurn.last().events.contains("模型请求失败"))
+                        scenario.onActivity { activity ->
+                            assertEquals(2, activity.findViewById<RecyclerView>(R.id.chatMessageList).adapter?.itemCount)
+                            assertEquals("", activity.findViewById<TextInputEditText>(R.id.chatComposer).text.toString())
+                            assertTrue(activity.findViewById<MaterialButton>(R.id.chatSendButton).isEnabled)
+                        }
+                        assertEquals(0L, countRows("item"))
+                        assertEquals(0L, countRows("draft"))
+                    }
+                } finally {
+                    check(prefs.edit().apply {
+                        keys.forEach { putString(it, saved[it] as String?) }
+                        if (local in saved) putBoolean(local, saved[local] as Boolean) else remove(local)
+                    }.commit())
+                }
+            }
+        } finally {
+            conversationStore.close()
+        }
+    }
+
+    @Test
+    fun blankChatSendDoesNotCreateMessage() {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
-                    .selectedItemId = R.id.input
+                    .selectedItemId = R.id.chat
             }
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            awaitChatReady(scenario)
             scenario.onActivity { activity ->
-                val input = activity.findViewById<TextInputEditText>(R.id.inputEditText)
-                val button = activity.findViewById<MaterialButton>(R.id.analyzeButton)
-                assertEquals(false, button.isEnabled)
-                input.setText("待分析")
-                assertEquals(true, button.isEnabled)
-                input.setText("   ")
-                assertEquals(false, button.isEnabled)
+                val list = activity.findViewById<RecyclerView>(R.id.chatMessageList)
+                assertEquals(0, list.adapter?.itemCount)
+                assertTrue(activity.findViewById<MaterialButton>(R.id.chatSendButton).performClick())
+                assertEquals(0, list.adapter?.itemCount)
             }
         }
     }
@@ -214,25 +548,7 @@ class TextInputIntegrationTest {
 
     @Test
     fun productionCreateSchedulesRealAlarmAndScheduleButtonUndoesIt() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
-                "pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}"
-            ).close()
-            val permissionDeadline = System.currentTimeMillis() + 5_000L
-            while (System.currentTimeMillis() < permissionDeadline &&
-                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                Thread.sleep(20)
-            }
-            check(
-                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED
-            ) { "测试环境未授予 POST_NOTIFICATIONS，无法验证提醒发布前置条件" }
-        }
+        // Scheduling and undo exercise the alarm, without publishing a notification or changing permissions.
         val graph = HomeActivity.graphFor(context)
         val request = AnalysisRequest(InputSource.TEXT, "下周提交材料", null, null, null)
         val decision = Decision(
@@ -269,11 +585,7 @@ class TextInputIntegrationTest {
     private fun awaitScheduleUndo(itemId: Long) {
         val deadline = System.currentTimeMillis() + 10_000L
         while (System.currentTimeMillis() < deadline) {
-            val refreshed = graphContainsNoItem(itemId)
-            if (refreshed) {
-                onView(withId(R.id.scheduleEmpty)).check(matches(withEffectiveVisibility(Visibility.VISIBLE)))
-                return
-            }
+            if (graphContainsNoItem(itemId)) return
             Thread.sleep(20)
         }
         throw AssertionError(
@@ -294,7 +606,7 @@ class TextInputIntegrationTest {
             }.getOrNull()
             val list = activity?.findViewById<RecyclerView>(R.id.scheduleList)
             rendered = list?.adapter?.let { adapter ->
-                adapter.itemCount == 0 && activity.findViewById<android.view.View>(R.id.scheduleEmpty).visibility == android.view.View.VISIBLE
+                adapter.itemCount == 0 && activity.findViewById<android.view.View>(R.id.scheduleEmpty).isShown
             } == true
         }
         return rendered && HomeActivity.graphFor(context).items.get(itemId)?.deletedAt != null

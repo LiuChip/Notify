@@ -36,6 +36,172 @@ class ItemEditIntegrationTest {
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
     }
 
+    @Test fun confirmingAllDayChatDraftCreatesOneEventWithItsOriginalWindow() {
+        val start = ScheduleTime.iso(now - day)
+        val end = ScheduleTime.iso(now + 4 * day)
+        val draftId = graph.drafts.insertDraft(
+            "TEXT", "活动", """{"all_day_start":"$start","action":"create","confidence":0.4,"reason":"test","title":"活动","due_text":"$end","type":"schedule"}""",
+            "待确认", now
+        )
+        val editor = openDraft(draftId)
+        assertEquals(0, graph.events.listWithSummary().size)
+        editor.save()
+        await { editor.state.value.saved || editor.state.value.error != null }
+        val item = graph.items.search("活动").single()
+        val event = checkNotNull(graph.events.get(checkNotNull(item.eventId)))
+        assertEquals(start, event.startAt)
+        assertEquals(end, event.endAt)
+        assertEquals(end, item.due)
+        assertEquals("applied", draftStatus(draftId))
+    }
+
+    @Test
+    fun confirmingNotificationDraftOpensEditableFormAndAppliesItemOnlyOnSave() {
+        val due = now + 3 * day
+        val draftId = graph.drafts.insertDraft(
+            "NOTIFICATION", "tomorrow: prepare demo",
+            """{"action":"create","confidence":0.5,"reason":"test proposal","title":"Prepare demo","due_text":"${ScheduleTime.iso(due)}","due_raw":"tomorrow","type":"task","content":"Bring slides"}""",
+            "low confidence", now
+        )
+        val editor = ItemEditViewModel(
+            graph, 0L, SavedStateHandle(), sourceDraftId = draftId
+        )
+        await { editor.state.value.draft != null || editor.state.value.error != null }
+
+        assertEquals(null, editor.state.value.error)
+        assertEquals("Prepare demo", editor.state.value.draft?.title)
+        assertEquals(ItemType.TASK, editor.state.value.draft?.type)
+        assertEquals(due, editor.state.value.draft?.due)
+        assertEquals("Bring slides", editor.state.value.draft?.content)
+        assertEquals("pending", draftStatus(draftId))
+        assertEquals(0, graph.items.search("Prepare demo").size)
+
+        editor.setTitle("Prepare product demo")
+        editor.save()
+        await { editor.state.value.saved || editor.state.value.error != null }
+
+        assertEquals(null, editor.state.value.error)
+        val saved = graph.items.search("Prepare product demo").single()
+        assertEquals(ItemType.TASK, saved.type)
+        assertEquals(ScheduleTime.iso(due), saved.due)
+        assertEquals("tomorrow", saved.dueRaw)
+        assertEquals("Bring slides", saved.content)
+        assertEquals(false, saved.aiCreated)
+        assertEquals("applied", draftStatus(draftId))
+        assertEquals("Prepare product demo", saved.eventId?.let(graph.events::get)?.title)
+    }
+
+    @Test
+    fun zeroItemIdOpensNewScheduleDraftAndSaveCreatesAnItem() {
+        val editor = ItemEditViewModel(graph, 0L, SavedStateHandle())
+        await { editor.state.value.draft != null || editor.state.value.error != null }
+
+        assertEquals(null, editor.state.value.error)
+        assertEquals(ItemType.SCHEDULE, editor.state.value.draft?.type)
+        assertEquals(null, editor.state.value.draft?.due)
+
+        editor.setTitle("创建按钮测试会议")
+        editor.setDue(now + 3 * day)
+        editor.save()
+        await { editor.state.value.saved || editor.state.value.error != null }
+
+        assertEquals(null, editor.state.value.error)
+        val saved = graph.items.search("创建按钮测试会议").single()
+        assertEquals(ItemType.SCHEDULE, saved.type)
+        assertEquals(ScheduleTime.iso(now + 3 * day), saved.due)
+        assertEquals(null, saved.eventId)
+        assertEquals(false, saved.aiCreated)
+    }
+
+    @Test
+    fun cancelingOrInvalidatingDraftEditorKeepsProposalPendingAndWritesNothing() {
+        val draftId = graph.drafts.insertDraft(
+            "NOTIFICATION", "unclear reminder",
+            """{"action":"create","confidence":0.5,"reason":"test proposal","title":"Call back","type":"task"}""",
+            "missing date", now
+        )
+        val editor = ItemEditViewModel(
+            graph, 0L, SavedStateHandle(), sourceDraftId = draftId
+        )
+        await { editor.state.value.draft != null || editor.state.value.error != null }
+        assertEquals(null, editor.state.value.error)
+        assertEquals(now + 180 * day, editor.state.value.draft?.due)
+        assertEquals(true, editor.state.value.draft?.dueInferred)
+        assertEquals("unclear reminder", editor.state.value.dueRaw)
+        assertEquals("pending", draftStatus(draftId))
+        assertEquals(0, graph.items.search("Call back").size)
+        assertEquals(0, graph.events.listWithSummary().size)
+
+        editor.setDue(null)
+        editor.save()
+        assertEquals(ItemEditViewModel.Error.DUE, editor.state.value.error)
+        assertEquals("pending", draftStatus(draftId))
+        assertEquals(0, graph.items.search("Call back").size)
+    }
+
+    @Test
+    fun savingTwoEditorsCreatesOnlyOneEventAndItem() {
+        val draftId = createNotificationDraft("Renew pass")
+        val firstEditor = openDraft(draftId)
+        val secondEditor = openDraft(draftId)
+
+        firstEditor.save()
+        secondEditor.save()
+        await {
+            listOf(firstEditor, secondEditor).all { editor ->
+                editor.state.value.saved || editor.state.value.error != null
+            }
+        }
+
+        val states = listOf(firstEditor.state.value, secondEditor.state.value)
+        assertEquals(1, states.count { it.saved })
+        assertEquals(1, states.count { it.error == ItemEditViewModel.Error.UNAVAILABLE })
+        assertEquals("applied", draftStatus(draftId))
+        assertEquals(1, graph.events.listWithSummary().size)
+        assertEquals(1, graph.items.search("Renew pass").size)
+    }
+
+    @Test
+    fun itemInsertFailureRollsBackEventAndKeepsDraftPendingForRetry() {
+        val draftId = createNotificationDraft("Reserve seats")
+        val editor = openDraft(draftId)
+        val db = graph.helper.writableDatabase
+        db.execSQL(
+            """CREATE TRIGGER reject_draft_item BEFORE INSERT ON item
+               BEGIN SELECT RAISE(ABORT, 'forced item failure'); END"""
+        )
+
+        editor.save()
+        await { editor.state.value.error != null || editor.state.value.saved }
+        assertEquals(false, editor.state.value.saved)
+        assertEquals("pending", draftStatus(draftId))
+        assertEquals(0, graph.events.listWithSummary().size)
+        assertEquals(0, graph.items.search("Reserve seats").size)
+
+        db.execSQL("DROP TRIGGER reject_draft_item")
+        editor.save()
+        await { editor.state.value.error != null || editor.state.value.saved }
+        assertEquals(true, editor.state.value.saved)
+        assertEquals("applied", draftStatus(draftId))
+        assertEquals(1, graph.events.listWithSummary().size)
+        assertEquals(1, graph.items.search("Reserve seats").size)
+    }
+
+    private fun createNotificationDraft(title: String) = graph.drafts.insertDraft(
+        "NOTIFICATION", title,
+        org.json.JSONObject().put("action", "create").put("confidence", 0.5)
+            .put("reason", "test proposal").put("title", title).toString(),
+        "low confidence", now
+    )
+
+    private fun openDraft(id: Long): ItemEditViewModel = ItemEditViewModel(
+        graph, 0L, SavedStateHandle(), sourceDraftId = id
+    ).also { editor -> await { editor.state.value.draft != null } }
+
+    private fun draftStatus(id: Long): String? = graph.helper.readableDatabase.rawQuery(
+        "SELECT status FROM draft WHERE id = ?", arrayOf(id.toString())
+    ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+
     @Test
     fun reopensSavedFieldsAndKeepsOriginalSourceMetadata() {
         val original = createItem()

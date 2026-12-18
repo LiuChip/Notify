@@ -21,12 +21,17 @@
 - ✅ AI 为每条消息生成**行动建议**，可选结合用户现有日程做**冲突检测**
 - ✅ 备忘录支持**重要性分级**（高/中/低），默认只显示中高重要性的条目
 - ✅ **支持离线本地小模型**（可选）：无需联网、不消耗 API 额度，完全在手机本地推理
+- ✅ **音频录入**：录音或选择 WAV/M4A；可导入校验过的 Whisper base 模型离线转写，也可选择云端转写（上传前单独确认），转写文字经预览确认后才分析
+- ✅ **四栏主界面**：日程（含草稿箱入口）、AI 对话、工具、设置
+- ✅ **AI 对话**：多轮历史、模型选择、首 token 流式输出、可折叠思考/文件读取过程，支持编辑重新生成与撤回
+- ✅ **模型端点管理**：连接测试、自动检索并搜索/分组远端模型；API 端点与 Key 由用户本地配置，不写入代码
+- ✅ **文档与图片录入**：图片识别前展示发送目的地；PDF/XLSX 使用内置确定性解析并提供可编辑预览；未知格式生成工具只能进入待审核状态
 
 **数据持久化**：备忘录默认写入外部存储（`/sdcard/Download/messageAIHelper/`），App 卸载重装不丢数据；同时支持 **ZIP 备份导出/导入**。
 
 **国际化**：内置中英双语，切换即时生效。
 
-所有数据在手机本地处理，只有 AI 解析环节会将消息文本发送到你自己配置的 API（使用本地模型时**完全离线**）。开发者不收集任何用户数据。
+用户数据默认留在设备上。只有你明确选择云端分析/转写或确认图片识别时，相关内容才会发送到你配置或确认的服务；本地模型与本地 Whisper 不发送云端。录音在 App 私有缓存中临时保存并按输入流程清理。开发者不收集任何用户数据。
 
 **messageAIHelper** is a **localized automation assistant** based on Android notification listening and AI LLM APIs.
 
@@ -42,7 +47,7 @@ It captures notifications from WeChat, QQ, DingTalk, and parses them via OpenAI-
 
 **i18n**: Built-in Chinese/English with instant switching.
 
-All data is processed locally. Only AI parsing sends message text to your configured API.
+User data stays on-device by default. Content is sent only when you choose cloud analysis/transcription or confirm an image-recognition destination; local LLM and local Whisper processing remain on-device. Temporary recordings are held in app-private cache and cleaned by the input flow. The developer does not collect user data.
 
 ---
 
@@ -94,13 +99,24 @@ All data is processed locally. Only AI parsing sends message text to your config
 - **ZIP 导出/导入**：一键备份所有数据（备忘录 + 配置）
 - **存储位置指示**：清晰展示当前使用路径
 
-### 🤖 三档日程结合模式
+### 🤖 统一日程与画像分析
 
-在「AI 与日程设置」页配置：
+云端与本地提供方使用同一分析协调器；每次分析都带入全部有效日程和已确认画像，不再提供旧的三档分析模式或“未来 N 天”开关。提醒和写入前的冲突检查由应用逻辑执行。
 
-1. **不结合日程** — AI 只生成行动建议，不检查冲突（本地/云端均可用）
-2. **代码侧冲突检测** — 写入前查询 ±30 分钟（本地/云端均可用）
-3. **交给 AI 分析** — 把未来 N 天日程塞进 prompt，AI 自行判断（**仅云端模型可用**）
+### 💬 AI 对话与模型端点
+
+- 主界面固定为「日程 / AI 对话 / 工具 / 设置」四栏；草稿箱由日程页进入。
+- AI 对话支持多轮本地会话、模型选择、流式回答、长按编辑并重新生成、撤回当前消息及其后续依赖内容。
+- 模型过程与文件读取记录可折叠查看。思考状态会显示，但不会默认泄露模型内部思维链正文；用户可打开已读取附件核对实际发送内容。
+- 云端模型设置可测试连接并自动读取兼容 OpenAI 的模型清单。端点和 API Key 只由用户在本机设置，不包含在源码、资源、测试或文档中。
+- 超时仅限制等待首个流式思考/回答片段；首片段后不设置总生成时限。非流式兼容服务只能以首个响应字节作为近似信号。
+
+### 🎙️ 音频、图片与文档录入
+
+- 录音和 WAV/M4A 文件都遵循“转写 → 可编辑预览 → 用户确认 → 分析”；麦克风权限仅在用户点录音时申请。
+- 本地 Whisper 模型需由用户导入，并通过固定 SHA-256 校验后保存在 App 私有目录。云端转写会在上传前显示服务主机并要求确认；本地录音文件为临时数据，流程结束或页面离开时清理。
+- 考试表等截图：在「AI 对话 → ＋ → 语音、图片或文档录入 → 从相册选择图片」选择截图。使用支持图片输入的 HTTPS 模型（基础地址和完整接口均可），也可在 AI 设置里单独配置图片模型。核对并编辑转写结果后，若每行是一条完整安排，可勾选「按行分别分析」（2–20 行，每行一次分析请求）。未勾选时仍按一段文字处理。
+- 图片会显示将接收图片的服务目的地；图片识别请求不携带日程和画像。PDF/XLSX 用预置解析器，预览确认后才提交分析。生成式第三方工具必须先进入 pending 并由用户审核。
 
 ### 🔌 Webhook 开放端口
 
@@ -143,9 +159,10 @@ All data is processed locally. Only AI parsing sends message text to your config
 
 ### 1. 初始配置
 
-1. 安装 APK 并打开 App
-2. 首次启动授予 **日历权限** 和 **通知使用权**
-3. 主页 → 齿轮图标 → 「配置中心」→ 填入 API URL / Key / 模型名 → 保存
+1. 安装 APK 并打开 App；按需授予通知权限。
+2. 进入「设置」→「权限管理」，按功能申请通知/录音/日历权限，或打开通知读取等系统授权页。
+3. 进入「设置」→「云端 API 端点与模型」，填写服务地址和 Key 后可测试连接；选择「检索模型」自动读取模型清单，或手动填写模型名，再保存。
+4. 在「AI 对话」页选择已配置模型即可开始对话；点击输入框左侧的加号可读取文字文件，或进入语音、图片、文档录入流程。
 
 ### 2. 授予存储权限（推荐）
 
@@ -218,10 +235,10 @@ curl "http://<手机IP>:8080/?token=<您的Token>&msg=明天下午3点开会"
 ```
 app/src/main/java/com/example/qqaihelper/
 ├── BaseActivity.kt              # Activity 基类（统一页面切换动画）
-├── HomeActivity.kt              # 主入口（卡片式仪表盘）
-├── MainActivity.kt              # 配置中心（API、白名单、过滤）
+├── HomeActivity.kt              # 主入口（四栏导航）
+├── MainActivity.kt              # 遗留配置界面（当前不作为主入口）
 ├── SettingsActivity.kt          # 更多设置（保活、定时、Webhook、语言、备份）
-├── AiOptionsActivity.kt         # AI 与日程设置（三档模式 + 本地模型）
+├── AiOptionsActivity.kt         # 云端/本地模型设置与插件管理
 ├── MemoListActivity.kt          # 备忘录列表（折叠/多选）
 ├── LogViewerActivity.kt         # 日志查看器
 ├── ModelCatalog.kt              # 可下载模型清单（可扩展）
@@ -264,7 +281,9 @@ localllm/src/main/
 - ✅ 用户配置（API Key、过滤规则、Token）仅保存在手机本地 SharedPreferences
 - ✅ 备忘录存储在设备外部存储（Download 目录），用户可直接查看
 - ✅ 日志存储在 App 私有目录
-- ✅ AI 解析仅将消息文本发送到**你自己配置的 API 服务商**（使用本地模型时**完全离线**）
+- ✅ 日程/消息分析只发送到你选择的云端服务，或由本地模型离线处理；云端转写、图片识别等单独数据流会先展示目的地并要求确认
+- ✅ 录音暂存于 App 私有缓存并在流程结束/页面离开时清理；导入的 Whisper 模型仅存于 App 私有文件目录
+- ✅ 图片识别请求只包含所选图片和必要的任务说明，不附带日程/画像；解析器预览确认前不会进入统一分析
 - ✅ 导出的 ZIP 备份包含敏感信息，请妥善保管
 - ⚠️ Webhook 默认关闭，仅局域网可访问，请设置强 Token
 - ⚠️ 请勿使用不可信的 API 服务商
@@ -292,9 +311,9 @@ localllm/src/main/
 
 ---
 
-## 📄 开源协议
+## 📄 开源协议与第三方声明
 
-本项目采用 [GPL-3.0 License](LICENSE) 协议开源。
+本项目采用 [GPL-3.0 License](LICENSE) 协议开源。原始项目版权归 SWSP-Git；贡献者与后续修改记录见仓库提交历史。除非相应文件另有说明，项目内新增与修改内容不改变上游作品的版权与许可声明。APK 内的 `assets/THIRD-PARTY-NOTICES.txt` 及 `assets/licenses/` 收录 MNN、whisper.cpp、NanoHTTPD 与应用许可证；PDF/XLSX Python 依赖的许可证保留在 `assets/python-dependencies.zip` 各依赖的 dist-info 目录中。第三方名称仅用于识别对应项目；本项目的集成或修改不代表上游审核、赞助或背书。
 
 ---
 
@@ -375,11 +394,16 @@ All data processed locally. Only AI parsing sends message text to your configure
 - **ZIP export/import**: one-tap backup of all data
 - **Storage status indicator**
 
-### 🤖 Three Schedule Integration Modes
+### 🤖 Unified Schedule and Profile Analysis
 
-1. **No Integration** — AI only generates suggestions
-2. **Code-Side Conflict Check** — Queries ±30 min before writing
-3. **AI Analysis** — Feeds upcoming events into prompt (**cloud model only**)
+Cloud and local providers share one analysis coordinator. Every analysis receives all effective schedule items and confirmed profiles; the legacy three-mode and “look ahead N days” controls are retired. Reminder and pre-write conflict checks are performed by app logic.
+
+### 🎙️ Audio, Image, and Document Input
+
+- Recording and WAV/M4A files use a fixed “transcribe → editable preview → explicit confirmation → analyze” pipeline. Microphone permission is requested only after the user taps Record.
+- The user imports a Whisper base model, which is SHA-256 verified before private app storage. Cloud transcription displays its destination and requires consent before upload. Temporary recordings are removed when processing ends or the input page is left.
+- For timetables, choose an image from the manual input screen in AI Chat. Use a vision-capable HTTPS model (base URL or full route); a separate image model can be configured in AI settings. Review and edit the text before submission. If each line is a complete event, opt into separate analysis (2–20 lines, one request per line). Otherwise the text is analyzed as a single entry.
+- Image recognition displays its destination and does not send schedule/profile context. PDF/XLSX use bundled deterministic parsers and an editable preview. Generated third-party tools remain pending until manually reviewed.
 
 ### 🔌 Webhook HTTP Server
 
@@ -417,9 +441,10 @@ All data processed locally. Only AI parsing sends message text to your configure
 ## 🚀 Usage Guide
 
 ### 1. Initial Setup
-1. Install APK and launch
-2. Grant **Calendar** and **Notification Access** permissions
-3. Home → Gear icon → Config Center → Enter API URL / Key / Model
+1. Install APK and launch; grant notification permission when requested.
+2. Open **Settings → Permissions** to request runtime permissions as needed or open Android special-access pages.
+3. Open **Settings → Cloud API Endpoint and Model**, enter the service endpoint and key, test the connection, discover models, and save.
+4. Choose the configured model in **AI Chat**. Use the plus button beside the composer for text files or the audio/image/document input workflows.
 
 ### 2. Grant Storage Permission (Recommended)
 1. Go to "More Settings" → "📁 Storage Location"
@@ -528,7 +553,9 @@ localllm/src/main/
 - ✅ User configs (API Key, filters, tokens) stored locally in SharedPreferences
 - ✅ Memos stored in device external storage (Download folder)
 - ✅ Logs stored in app's private directory
-- ✅ AI parsing only sends text to **your configured API provider** (with local model, **fully offline**)
+- ✅ Schedule/message analysis uses the selected cloud provider or local inference; cloud transcription and image recognition are separate data flows with destination disclosure and explicit consent
+- ✅ Temporary recordings stay in app-private cache and are cleared after the flow/page lifecycle; imported Whisper models remain in app-private storage
+- ✅ Image recognition sends the selected image and task instruction only, without schedule/profile context; parsed content is not analyzed until preview confirmation
 - ✅ Exported ZIP contains sensitive info; keep it safe
 - ⚠️ Webhook disabled by default, LAN-only; use strong Token
 - ⚠️ Do not use untrusted API providers
@@ -550,9 +577,9 @@ localllm/src/main/
 | Changelog | [CHANGELOG.md](CHANGELOG.md) |
 | Full docs | [Wiki](https://github.com/SWSP-Git/messageAIHelper/wiki) |
 
-## 📄 License
+## 📄 License and Third-Party Notices
 
-This project is open-sourced under the [GPL-3.0 License](LICENSE).
+This project is licensed under [GPL-3.0](LICENSE). The original project copyright belongs to SWSP-Git; contributors and subsequent modifications are recorded in Git history. Unless a file says otherwise, project changes do not replace upstream copyright or license notices. The APK includes `assets/THIRD-PARTY-NOTICES.txt` and `assets/licenses/` for MNN, whisper.cpp, NanoHTTPD and the application license. Licenses for the PDF/XLSX Python dependencies are retained in each dependency's dist-info directory inside `assets/python-dependencies.zip`. Third-party names identify their respective projects; integration or modification here does not imply upstream review, sponsorship, or endorsement.
 
 ## 🌟 Support
 

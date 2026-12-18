@@ -126,6 +126,36 @@ class DecisionApplierTest {
         }
     }
 
+    @Test
+    fun documentBatchRollsBackEarlierItemWhenLaterDraftWriteFails() {
+        val alarms = mutableListOf<Long>()
+        val failingApplier = DecisionApplier(
+            items, events, drafts, helper, FixedClock(NOW),
+            draftWriter = { _, _, _, _, _ -> error("draft write failed") },
+            reminderSync = { alarms.add(it.id) }
+        )
+        val decisions = listOf(
+            textRequest("First page").copy(source = InputSource.DOCUMENT) to
+                decision(title = "First item", dueText = ScheduleTime.iso(NOW + DAY), type = ItemType.TASK),
+            textRequest("Second page").copy(source = InputSource.DOCUMENT) to
+                decision(title = "Needs review", confidence = 0.5)
+        )
+
+        val failure = runCatching { failingApplier.applyDocumentBatch(decisions) {} }.exceptionOrNull()
+
+        assertEquals("draft write failed", failure?.message)
+        assertEquals(0L, itemCount())
+        assertEquals(0L, draftCount())
+        assertEquals(0L, auditCount())
+        for (table in listOf("reminder", "change_transaction")) {
+            db.rawQuery("SELECT COUNT(*) FROM $table", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0L, it.getLong(0))
+            }
+        }
+        assertTrue(alarms.isEmpty())
+    }
+
     // ==================== 矩阵 1：confidence < 0.7 进草稿箱 ====================
 
     @Test
@@ -358,7 +388,7 @@ class DecisionApplierTest {
         assertEquals("带身份证", item.content)
         assertEquals("com.tencent.mm", item.sourceApp)
         assertEquals("张三", item.sourceSender)
-        assertNull(item.eventId)
+        assertEquals("体检", events.get(checkNotNull(item.eventId))?.title)
         // ai_created 列真实写 1（一键撤销依赖它）
         val rawFlag = db.rawQuery(
             "SELECT ai_created FROM item WHERE id = ?", arrayOf(item.id.toString())
@@ -442,6 +472,17 @@ class DecisionApplierTest {
     }
 
     // ==================== 矩阵 8：无日期 create → now+180 天保 due_raw ====================
+
+    @Test
+    fun conflictingUnparsedTimeFieldsKeepOriginalShortInput() {
+        val text = "稍后整理书架"
+        val result = applier.apply(textRequest(text),
+            decision(title = "整理书架", dueText = "稍后", dueRaw = "书架"), emptyList())
+        val item = requireNotNull(items.get(result.itemIds.single()))
+        assertTrue(item.dueInferred)
+        assertEquals(ScheduleTime.iso(NOW + 180 * DAY), item.due)
+        assertEquals(text, item.dueRaw)
+    }
 
     @Test
     fun noDateCreateUsesNowPlus180Days() {

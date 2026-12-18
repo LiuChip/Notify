@@ -1,0 +1,59 @@
+package com.example.qqaihelper.ui
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.qqaihelper.HomeActivity
+import com.example.qqaihelper.R
+import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.ScheduleDbHelper
+import java.util.concurrent.TimeUnit
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(org.robolectric.RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ScheduleCreateFlowTest {
+    private lateinit var context: Context
+
+    @Before fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        HomeActivity.resetGraphForTests()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+    }
+
+    @After fun tearDown() {
+        HomeActivity.resetGraphForTests()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+    }
+
+    @Test fun topRightNewButtonOpensNewScheduleItemEditorNotEmptyEventContainerEditor() {
+        val controller = Robolectric.buildActivity(HomeActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            await { activity.findViewById<android.view.View>(R.id.scheduleCreateEvent) != null }
+            activity.findViewById<android.view.View>(R.id.scheduleCreateEvent).performClick()
+
+            val opened = shadowOf(activity).nextStartedActivity
+            assertEquals(ItemEditActivity::class.java.name, opened.component?.className)
+            assertEquals(0L, opened.getLongExtra(ItemEditActivity.EXTRA_ITEM_ID, 0L))
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        do {
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (condition()) return
+            Thread.yield()
+        } while (System.nanoTime() < deadline)
+        throw AssertionError("Schedule page did not become ready")
+    }
+}

@@ -1,0 +1,254 @@
+package com.example.qqaihelper.ui
+
+import android.view.Gravity
+import android.widget.FrameLayout
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.RecyclerView
+import com.example.qqaihelper.ai.ToolHistory
+import com.example.qqaihelper.data.ConversationMessage
+import com.example.qqaihelper.data.ConversationStore
+import com.google.android.material.card.MaterialCardView
+import io.noties.markwon.Markwon
+import io.noties.markwon.ext.tables.TablePlugin
+
+/** Timeline renderer: user turns are editable/retractable; model process details are collapsible. */
+class ConversationAdapter(
+    private val onUserLongPress: (ConversationMessage) -> Unit,
+    private val onAttachmentClick: (ConversationMessage) -> Unit = {},
+) : RecyclerView.Adapter<ConversationAdapter.Holder>() {
+    private var rows: List<ConversationMessage> = emptyList()
+    private val expandedProcesses = mutableSetOf<Long>()
+
+    fun submitList(value: List<ConversationMessage>) {
+        val previous = rows
+        val next = value.toList()
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize() = previous.size
+            override fun getNewListSize() = next.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int) =
+                previous[oldItemPosition].id == next[newItemPosition].id
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int) =
+                previous[oldItemPosition] == next[newItemPosition]
+        })
+        rows = next
+        expandedProcesses.retainAll(next.mapTo(mutableSetOf()) { it.id })
+        diff.dispatchUpdatesTo(this)
+    }
+
+    override fun getItemCount() = rows.size
+    override fun getItemId(position: Int) = rows[position].id
+    init { setHasStableIds(true) }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
+        Holder(parent, onUserLongPress, onAttachmentClick)
+
+    override fun onBindViewHolder(holder: Holder, position: Int) {
+        val item = rows[position]
+        holder.bind(item, expandedProcesses.contains(item.id)) { expanded ->
+            if (expanded) expandedProcesses.add(item.id) else expandedProcesses.remove(item.id)
+            val current = holder.bindingAdapterPosition
+            if (current != RecyclerView.NO_POSITION) notifyItemChanged(current)
+        }
+    }
+
+    class Holder(
+        parent: ViewGroup,
+        private val onUserLongPress: (ConversationMessage) -> Unit,
+        private val onAttachmentClick: (ConversationMessage) -> Unit,
+    ) : RecyclerView.ViewHolder(
+        LinearLayout(parent.context).apply {
+            // LinearLayoutManager should create full-width params for vertical rows, but an
+            // explicit RecyclerView.LayoutParams keeps the row full-width during real binding.
+            layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+    ) {
+        private val context = parent.context
+        private val root = itemView as LinearLayout
+        private val markwon = Markwon.builder(context)
+            .usePlugin(TablePlugin.create(context))
+            .build()
+        private val outer = FrameLayout(context)
+        private val bubble = MaterialCardView(context)
+        private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        private val processCard = MaterialCardView(context)
+        private val processHeader = TextView(context)
+        private val processDetails = LinearLayout(context)
+        private val content = TextView(context)
+        private val attachment = TextView(context)
+        private val loading = LinearLayout(context)
+        private val loadingIndicator = ProgressBar(context)
+        private val loadingText = TextView(context)
+
+        init {
+            root.orientation = LinearLayout.VERTICAL
+            root.setPadding(dp(2), dp(5), dp(2), dp(5))
+            bubble.radius = dp(16).toFloat()
+            bubble.cardElevation = 0f
+            bubble.strokeWidth = 0
+            bubble.addView(column, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            outer.addView(bubble, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.LEFT,
+            ))
+            processCard.radius = dp(16).toFloat()
+            processCard.cardElevation = 0f
+            processCard.strokeWidth = dp(1)
+            processHeader.setPadding(dp(14), dp(10), dp(14), dp(10))
+            processHeader.textSize = 12f
+            processHeader.setTextColor(0xFF59616B.toInt())
+            processDetails.orientation = LinearLayout.VERTICAL
+            processDetails.setPadding(dp(14), 0, dp(14), dp(12))
+            val processColumn = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(processHeader)
+                addView(processDetails)
+            }
+            processCard.addView(processColumn, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            content.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            attachment.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            content.textSize = 15f
+            content.setTextColor(0xFF202124.toInt())
+            content.setTextIsSelectable(true)
+            content.setPadding(dp(14), dp(11), dp(14), dp(11))
+            attachment.textSize = 12f
+            attachment.setTextColor(0xFF59616B.toInt())
+            attachment.setPadding(dp(12), dp(7), dp(12), dp(7))
+            loading.orientation = LinearLayout.HORIZONTAL
+            loading.gravity = Gravity.CENTER_VERTICAL
+            loadingIndicator.layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
+            loadingText.apply {
+                text = "正在等待模型的首个输出…"
+                textSize = 13f
+                setTextColor(0xFF59616B.toInt())
+                setPadding(dp(8), dp(8), 0, dp(8))
+            }
+            loading.addView(loadingIndicator)
+            loading.addView(loadingText)
+            // A wrap-content row prevented Gravity.END from having any free space, so user turns
+            // looked left-aligned even though both the row and bubble requested END gravity.
+            root.addView(outer, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
+
+        fun bind(item: ConversationMessage, expanded: Boolean, onExpand: (Boolean) -> Unit) {
+            // RecyclerView reuses this holder while streaming and after a process row is expanded.
+            // Keep one view hierarchy and detach its reusable children before rebuilding the row;
+            // putting the same TextViews/cards into a fresh column throws "child already has a parent".
+            column.removeAllViews()
+            val isUser = item.role == ConversationStore.ROLE_USER
+            // Conversation roles map to physical screen edges: user on the right, assistant on the left.
+            // Gravity.END can resolve to the left edge under an RTL view direction.
+            val alignment = if (isUser) Gravity.RIGHT else Gravity.LEFT
+            val userBubbleWidthPx = ((context.resources.displayMetrics.widthPixels - dp(36)) *
+                USER_BUBBLE_WIDTH_FRACTION).toInt()
+            bubble.apply {
+                radius = dp(if (isUser) 20 else 0).toFloat()
+                cardElevation = 0f
+                strokeWidth = 0
+                setCardBackgroundColor(if (isUser) 0xFFF0F0F0.toInt() else android.graphics.Color.TRANSPARENT)
+                layoutParams = FrameLayout.LayoutParams(
+                    if (isUser) userBubbleWidthPx else ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or alignment,
+                )
+            }
+            if (isUser) {
+                // Let long-press reach the bubble's edit/retract action instead of text selection.
+                content.setTextIsSelectable(false)
+                content.text = item.content
+                column.addView(content)
+                if (!item.attachmentName.isNullOrBlank()) {
+                    attachment.text = "📎 ${item.attachmentName}  ·  查看已读取内容"
+                    attachment.isClickable = true
+                    attachment.setOnClickListener { onAttachmentClick(item) }
+                    column.addView(attachment)
+                }
+                bubble.setOnLongClickListener {
+                    onUserLongPress(item)
+                    true
+                }
+            } else {
+                content.setTextIsSelectable(true)
+                bubble.setOnLongClickListener(null)
+                if (item.events.isNotEmpty()) {
+                    val statuses = ToolHistory.statuses(item.toolHistory)
+                    val outcome = when {
+                        !item.complete -> ""
+                        "created" in statuses -> " · 已写入日程"
+                        "draft" in statuses -> " · 待确认"
+                        "pending" in statuses -> " · 待审核"
+                        "declined" in statuses -> " · 已拒绝"
+                        "updated" in statuses -> " · 已修改日程"
+                        "deleted" in statuses -> " · 已删除日程"
+                        statuses.any { it !in setOf("ok", "written") } -> " · 请查看执行结果"
+                        statuses.isNotEmpty() -> " · 已执行工具"
+                        "本轮未调用工具，日程未变更" in item.events -> " · 未调用工具"
+                        else -> ""
+                    }
+                    processHeader.text = (if (expanded) "⌄ " else "› ") + "模型过程 · ${item.events.size} 步$outcome"
+                    processHeader.isClickable = true
+                    processHeader.setOnClickListener { onExpand(!expanded) }
+                    processDetails.removeAllViews()
+                    if (expanded) {
+                        item.events.forEachIndexed { index, event ->
+                            processDetails.addView(TextView(context).apply {
+                                text = "${index + 1}. $event"
+                                textSize = 12f
+                                setTextColor(0xFF59616B.toInt())
+                                setPadding(0, dp(4), 0, dp(4))
+                            })
+                        }
+                    }
+                    processDetails.visibility = if (expanded) View.VISIBLE else View.GONE
+                    column.addView(processCard, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ))
+                }
+                if (!item.complete) {
+                    loadingText.text = when {
+                        item.content.isNotEmpty() -> "正在生成回答…"
+                        item.events.any { it.startsWith("模型正在思考") } -> "模型正在思考…"
+                        else -> "正在等待模型的首个输出…"
+                    }
+                }
+                if (!item.complete && item.content.isEmpty()) {
+                    column.addView(loading)
+                } else {
+                    markwon.setMarkdown(content, item.content)
+                    if (item.content.isNotBlank()) column.addView(content)
+                    if (!item.complete) column.addView(loading)
+                }
+            }
+        }
+
+        private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
+
+        companion object {
+            private const val USER_BUBBLE_WIDTH_FRACTION = 0.84f
+        }
+    }
+}

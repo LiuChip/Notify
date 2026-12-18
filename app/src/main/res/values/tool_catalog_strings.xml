@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="tools_catalog_spacing">12dp</dimen>
+    <string name="tools_health_action">检查内置工具</string>
+    <string name="tools_health_summary">工具体检：%1$d 个正常，%2$d 个失效，%3$d 个未知</string>
+    <string name="tools_health_failed">无法检查内置工具。</string>
+    <string name="tools_catalog_empty">工具目录中暂无工具。</string>
+    <string name="tools_catalog_read_error">无法加载工具目录。</string>
+    <item type="id" name="toolRepairSource" />
+    <string name="tools_repair_action">手动修复</string>
+    <string name="tools_repair_save">保存待审版本</string>
+    <string name="tools_repair_failed">无法保存或读取修复版本。请检查工具状态、第三方工具设置和源码大小。</string>
+    <string name="tools_review_action">审核替换版本</string>
+    <string name="tools_review_confirm">批准替换版本</string>
+    <string name="tools_review_details">工具：%1$s（%2$s）\n原版本：%3$s\n替换版本：%4$s\n\n批准会激活替换版本，并记录本机用户和时间。审核与批准均不会运行脚本。\n\n原版源码：\n%5$s\n\n替换版源码：\n%6$s</string>
+    <string name="tools_review_previous_source_unavailable">无法读取原版源码。</string>
+    <string name="tools_review_unavailable">无法审核此替换版本。源码可能不可用或过大。</string>
+    <string name="tools_review_failed">无法批准此替换版本，请重新审核。</string>
+    <string name="tools_review_success">已批准替换版本。</string>
+    <string name="tools_replacement_unapproved">替换版本待审核</string>
+    <string name="tools_replacement_approved">替换版本已批准 · %1$s · %2$s</string>
+    <string name="tools_status_enable_action">启用工具</string>
+    <string name="tools_status_disable_action">停用工具</string>
+    <string name="tools_status_enabled">工具已启用。</string>
+    <string name="tools_status_disabled">工具已停用。</string>
+    <string name="tools_status_failed">无法更改工具状态。</string>
+    <string name="tools_relearn_action">重新学习</string>
+    <string name="tools_relearn_success">已生成待审核的新版本。</string>
+    <string name="tools_relearn_failed">重新学习失败；旧工具仍保持失效。</string>
+    <string name="tools_delete_action">删除工具</string>
+    <string name="tools_delete_title">永久删除工具版本链？</string>
+    <string name="tools_delete_message">将永久删除此工具的 %1$d 个关联版本及源码。此操作无法恢复。</string>
+    <string name="tools_delete_confirm">永久删除</string>
+    <string name="tools_delete_success">工具版本链已删除。</string>
+    <string name="tools_delete_failed">删除失败。请检查工具目录后重试。</string>
+    <string name="tools_action_in_progress">正在处理工具操作…</string>
+    <item type="id" name="toolPendingReviewAcknowledgement" />
+    <dimen name="tools_review_max_height">320dp</dimen>
+    <string name="tools_pending_review_action">审核新工具</string>
+    <string name="tools_pending_review_title">审核待确认工具</string>
+    <string name="tools_pending_review_details">工具：%1$s（%2$s）
+说明：%3$s
+
+以下是完整源码。审核与批准不会运行脚本。</string>
+    <string name="tools_pending_review_acknowledgement">我已查看完整源码并确认要批准</string>
+    <string name="tools_pending_review_approve">批准并启用</string>
+    <string name="tools_pending_review_reject">拒绝</string>
+    <string name="tools_pending_review_approved">工具已审核并启用。</string>
+    <string name="tools_pending_review_rejected">工具已拒绝；源码记录仍保留。</string>
+    <string name="tools_pending_review_failed">无法完成工具审核。请重新打开并检查源码。</string>
+    <string name="tools_pending_review_unavailable">无法读取待审工具的完整源码。</string>
+</resources>

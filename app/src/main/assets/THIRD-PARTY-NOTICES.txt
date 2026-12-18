@@ -1,0 +1,42 @@
+Third-party software notices for messageAIHelper
+
+This distribution may contain locally modified or integrated upstream components.
+Copyright and license notices are retained with their respective components;
+modifications are independent and do not imply review, sponsorship, or endorsement
+by any upstream author, project, or organization. Names and marks identify the
+respective projects only.
+
+The original messageAIHelper application source is licensed under GNU GPL v3.0;
+see licenses/GPL-3.0.txt. Original project copyright (C) SWSP-Git. This
+distribution contains substantial independent modifications by SWSP-Git and
+contributors; those modifications do not remove or supersede the original notice.
+
+MNN 3.6.1 (Apache-2.0)
+Copyright Alibaba and contributors.
+Pinned source commit: d407447ed56c4121a11ccbd266dc184ca1ead0c2
+License: licenses/MNN-3.6.1-LICENSE.txt
+
+whisper.cpp 1.9.6 (MIT)
+Copyright Georgi Gerganov and contributors.
+Pinned source commit: 96ec4d9823e9d0211944172da35f9f29134af990
+License: licenses/whisper.cpp-1.9.6-LICENSE.txt
+
+NanoHTTPD 2.3.1 (BSD-3-Clause)
+Copyright Jarno Elonen, Paul S. Hawke, Konstantinos Togias and contributors.
+License: licenses/NanoHTTPD-2.3.1-LICENSE.md
+
+AndroidX, Kotlin, OkHttp, Material Components, Markwon 4.6.2, and WorkManager
+dependencies are distributed under Apache-2.0; see licenses/Apache-2.0.txt.
+Markwon uses CommonMark 0.13.0, distributed under BSD-2-Clause; see
+licenses/BSD-2-Clause.txt.
+
+PDF/XLSX Python dependencies are bundled in python-dependencies.zip. Their
+license and metadata files are retained inside each dist-info folder in that
+archive (pypdf, openpyxl, et_xmlfile, and defusedxml).
+
+Builds with the ARM64 CPython 3.14.4 QA payload include the interpreter
+license in licenses/LICENSE-CPython.txt. Its bundled OpenSSL libraries
+use the Apache License 2.0 (licenses/Apache-2.0.txt); SQLite is public domain.
+The pip-enabled QA bootstrap preserves the original pip 26.0.1 wheel and
+all included vendored licenses in lib/python3/pip.whl, under
+pip-26.0.1.dist-info/licenses/ (including pip's MIT license).

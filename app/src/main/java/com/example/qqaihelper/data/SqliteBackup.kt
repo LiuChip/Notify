@@ -83,9 +83,9 @@ class SqliteBackup(
     fun restore(input: InputStream): RestoreResult = PROCESS_LOCK.withLock {
         val databaseFile = File.createTempFile("sqlite-import-", ".db", appContext.cacheDir)
         try {
-            val preferencesJson = readArchive(input, databaseFile)
+            val (version, preferencesJson) = readArchive(input, databaseFile)
             val importedPreferences = parsePreferences(preferencesJson)
-            val source = openAndValidateDatabase(databaseFile)
+            val source = openAndValidateDatabase(databaseFile, version)
             val previousReminderIds: Set<Long>
             val restoredReminderIds: Set<Long>
             try {
@@ -148,7 +148,7 @@ class SqliteBackup(
         }
     }
 
-    private fun readArchive(input: InputStream, databaseFile: File): JSONObject {
+    private fun readArchive(input: InputStream, databaseFile: File): Pair<Int, JSONObject> {
         val archive = File.createTempFile("sqlite-import-", ".zip", appContext.cacheDir)
         try {
             archive.outputStream().use { copyBounded(input, it, MAX_ARCHIVE_BYTES) }
@@ -166,12 +166,12 @@ class SqliteBackup(
                     readZipEntry(zip, zip.getEntry(name), output, MAX_METADATA_BYTES)
                     return parseJson(output.toByteArray(), name)
                 }
-                validateManifest(metadata(MANIFEST_ENTRY))
+                val version = validateManifest(metadata(MANIFEST_ENTRY))
                 val prefs = metadata(PREFERENCES_ENTRY)
                 databaseFile.outputStream().use {
                     readZipEntry(zip, zip.getEntry(DATABASE_ENTRY), it, MAX_DATABASE_BYTES)
                 }
-                return prefs
+                return version to prefs
             }
         } finally {
             archive.delete()
@@ -188,7 +188,7 @@ class SqliteBackup(
         }
     }
 
-    private fun openAndValidateDatabase(file: File): SQLiteDatabase {
+    private fun openAndValidateDatabase(file: File, expectedVersion: Int): SQLiteDatabase {
         val database = try {
             SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
         } catch (error: SQLiteException) {
@@ -196,7 +196,7 @@ class SqliteBackup(
         }
         try {
             val version = database.version
-            if (version != ScheduleDbHelper.DATABASE_VERSION) {
+            if (version != expectedVersion) {
                 throw IOException("备份数据库版本不受支持：$version。")
             }
             validateSchema(database)
@@ -216,7 +216,7 @@ class SqliteBackup(
 
     private fun validateSchema(database: SQLiteDatabase) {
         SQLiteDatabase.create(null).use { canonical ->
-            helper.onCreate(canonical)
+            helper.createSchema(canonical, database.version)
             if (readSchema(canonical) != readSchema(database)) {
                 throw IOException("备份数据库表结构不受支持。")
             }
@@ -297,15 +297,17 @@ class SqliteBackup(
         .put("databaseVersion", ScheduleDbHelper.DATABASE_VERSION)
         .toString()
 
-    private fun validateManifest(manifest: JSONObject) {
+    private fun validateManifest(manifest: JSONObject): Int {
+        val version = manifest.optInt("databaseVersion", -1)
         if (manifest.optString("format") != FORMAT_NAME ||
             manifest.optInt("formatVersion", -1) != FORMAT_VERSION ||
-            manifest.optInt("databaseVersion", -1) != ScheduleDbHelper.DATABASE_VERSION
+            version !in setOf(2, 3, ScheduleDbHelper.DATABASE_VERSION)
         ) {
             throw IOException("备份格式或数据库版本不受支持。")
         }
         val keys = manifest.keys().asSequence().toSet()
         if (keys != MANIFEST_KEYS) throw IOException("备份清单字段无效。")
+        return version
     }
 
     private fun parseJson(bytes: ByteArray, label: String): JSONObject = try {
@@ -325,6 +327,8 @@ class SqliteBackup(
                         // Imported metadata is not evidence that a tool is built in or approved.
                         values.put("builtin", 0)
                         values.put("status", "pending")
+                        values.putNull("approved_at")
+                        values.putNull("approved_by")
                     }
                     target.insertOrThrow(table, null, values)
                 }

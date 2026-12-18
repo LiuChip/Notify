@@ -1,0 +1,132 @@
+package com.example.qqaihelper.data
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ConversationStoreTest {
+    private lateinit var store: ConversationStore
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    @Before fun setUp() {
+        context.deleteDatabase("agent_conversations.db")
+        store = ConversationStore(context)
+    }
+
+    @After fun tearDown() {
+        store.close()
+        context.deleteDatabase("agent_conversations.db")
+    }
+
+    @Test fun upgradingVersionOnePreservesExistingConversationAndEnablesToolHistory() {
+        context.openOrCreateDatabase("agent_conversations.db", Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("CREATE TABLE chat_message(id INTEGER PRIMARY KEY,session_id TEXT,role TEXT,content TEXT,events_json TEXT,complete INTEGER,created_at INTEGER,attachment_name TEXT,attachment_content TEXT)")
+            db.execSQL("INSERT INTO chat_message VALUES (1,'old','assistant','原有内容','[]',1,123,null,null)")
+            db.version = 1
+        }
+        val original = store.messages("old").single()
+        assertEquals("原有内容", original.content)
+        assertEquals("[]", original.toolHistory)
+        store.updateAssistant(1, "更新", emptyList(), true, "[{}]")
+        assertEquals("[{}]", store.messages("old").single().toolHistory)
+    }
+
+    @Test fun persistsMessagesProcessDetailsAndSelectedFileContentLocally() {
+        val session = store.createSession(now = 1)
+        val userId = store.addMessage(session.id, "user", "Summarize this", attachmentName = "notes.txt", attachmentContent = "private notes", now = 2)
+        val assistantId = store.addMessage(session.id, "assistant", "Summary", listOf("read file", "requested model"), now = 3)
+
+        val reopened = ConversationStore(context)
+        try {
+            val restored = reopened.messages(session.id)
+
+            assertEquals(listOf(userId, assistantId), restored.map { it.id })
+            assertEquals("notes.txt", restored.first().attachmentName)
+            assertEquals("private notes", restored.first().attachmentContent)
+            assertEquals(listOf("read file", "requested model"), restored.last().events)
+            assertEquals("Summary", restored.last().content)
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test fun editingUserMessageRemovesDependentLaterTurnsAndRebasesTitle() {
+        val session = store.createSession()
+        val first = store.addMessage(session.id, "user", "First prompt")
+        val firstAnswer = store.addMessage(session.id, "assistant", "Answer one")
+        val second = store.addMessage(session.id, "user", "Second prompt")
+        store.addMessage(session.id, "assistant", "Answer two")
+
+        assertEquals(session.id, store.editUserAndTrim(second, "Edited second prompt"))
+        val messages = store.messages(session.id)
+        assertEquals(listOf(first, firstAnswer, second), messages.map { it.id })
+        assertEquals("Edited second prompt", messages.last().content)
+        assertEquals("First prompt", store.sessions().single().title)
+    }
+
+    @Test fun retractingUserTurnRemovesAllLaterMessagesButKeepsPriorHistory() {
+        val session = store.createSession()
+        val first = store.addMessage(session.id, "user", "Keep this")
+        store.addMessage(session.id, "assistant", "Kept answer")
+        val second = store.addMessage(session.id, "user", "Withdraw this")
+        store.addMessage(session.id, "assistant", "This depends on it")
+
+        assertEquals(session.id, store.retractFrom(second))
+        assertEquals(listOf(first), store.messages(session.id).filter { it.role == "user" }.map { it.id })
+        assertEquals(2, store.messages(session.id).size)
+        assertEquals("Keep this", store.sessions().single().title)
+        assertNull(store.retractFrom(second))
+        assertNotNull(store.latestSession())
+    }
+
+
+    @Test fun deletingSessionRemovesOnlyItsMessages() {
+        val removed = store.createSession()
+        val retained = store.createSession()
+        store.addMessage(removed.id, "user", "Remove me")
+        store.addMessage(retained.id, "user", "Keep me")
+
+        assertTrue(store.deleteSession(removed.id))
+        assertFalse(store.deleteSession(removed.id))
+        assertEquals(listOf(retained.id), store.sessions().map { it.id })
+        assertTrue(store.messages(removed.id).isEmpty())
+        assertEquals("Keep me", store.messages(retained.id).single().content)
+    }
+
+    @Test fun clearingHistoryCreatesFreshEmptySessionAtomically() {
+        val old = store.createSession()
+        store.addMessage(old.id, "user", "Old prompt")
+        val another = store.createSession()
+        store.addMessage(another.id, "assistant", "Old answer")
+
+        val fresh = store.clearAllAndCreateSession(now = 1234L)
+
+        assertEquals(listOf(fresh), store.sessions())
+        assertTrue(store.messages(fresh.id).isEmpty())
+        assertEquals(1234L, fresh.updatedAt)
+    }
+
+    @Test fun emptySessionHasFallbackTitleAndIncompleteAssistantCanBeUpdated() {
+        val session = store.createSession()
+        val pending = store.addMessage(session.id, "assistant", "", listOf("waiting"), complete = false)
+        assertEquals(ConversationStore.DEFAULT_TITLE, store.sessions().single().title)
+        store.updateAssistant(pending, "Done", listOf("finished"), complete = true)
+        val result = store.messages(session.id).single()
+        assertTrue(result.complete)
+        assertEquals("Done", result.content)
+        assertEquals(listOf("finished"), result.events)
+        assertFalse(store.sessions().isEmpty())
+    }
+}

@@ -3,6 +3,8 @@ package com.example.qqaihelper.localllm
 import android.content.Context
 import android.util.Log
 import fi.iki.elonen.NanoHTTPD
+import java.io.File
+import org.json.JSONObject
 
 /**
  * 本地模型插件总控（主 App 唯一需要接触的入口）。
@@ -75,7 +77,12 @@ object LocalLlmManager {
         Log.d(TAG, "开始加载本地模型: " + plugin.id + " @ " + plugin.configFile.absolutePath)
         state = State.LOADING
         val start = System.currentTimeMillis()
-        val ok = LocalLlmEngine.get().load(plugin.configFile.absolutePath)
+        val ok = try {
+            withInferenceConfig(plugin) { LocalLlmEngine.get().load(it.absolutePath) }
+        } catch (_: java.io.IOException) {
+            Log.w(TAG, "无法准备推理配置，使用插件原配置")
+            LocalLlmEngine.get().load(plugin.configFile.absolutePath)
+        }
         if (ok) {
             loadedPluginId = plugin.id
             state = State.READY
@@ -96,10 +103,10 @@ object LocalLlmManager {
 
     // ---- HTTP 服务 ----
 
-    /** 启动本地服务（若已在运行会先停止重建） */
+    /** 启动本地服务；新端口绑定成功后才替换旧监听。 */
     @Synchronized
     fun startServer(context: Context, port: Int): Boolean {
-        if (server != null) return true
+        if (server?.listeningPort == port) return true
         return try {
             val modelId = currentPlugin(context)?.id ?: "local"
             val s = LocalLlmServer(port, modelId) { system, user, maxTokens ->
@@ -110,12 +117,12 @@ object LocalLlmManager {
                 }
             }
             s.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            stopServer()
             server = s
             Log.d(TAG, "本地模型服务已启动: http://127.0.0.1:" + port + "/v1/chat/completions")
             true
         } catch (t: Throwable) {
             Log.e(TAG, "本地模型服务启动失败: " + t.message, t)
-            server = null
             false
         }
     }
@@ -132,3 +139,28 @@ object LocalLlmManager {
 
     fun localEndpoint(port: Int): String = "http://127.0.0.1:" + port + "/v1/chat/completions"
 }
+
+// Keep relative weights/tokenizer paths intact. Never rewrite the installed plugin.
+internal fun withInferenceConfig(plugin: PluginManager.PluginInfo, load: (File) -> Boolean): Boolean {
+    val config = plugin.configFile
+    if (plugin.id != "qwen2.5-1.5b-mnn" || plugin.version != "1.0.0" ||
+        plugin.engine != "mnn-llm-3.6.1" || plugin.entry != PluginManager.DEFAULT_ENTRY ||
+        config.length() !in 1..4096L || config.canonicalFile != File(plugin.dir.canonicalFile, PluginManager.DEFAULT_ENTRY)
+    ) return load(config)
+
+    // Match the published config byte-for-byte, including values. Leave user edits untouched.
+    val bytes = config.readBytes()
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+    if (digest.joinToString("") { "%02x".format(it) } != STOCK_QWEN_CONFIG_SHA256) return load(config)
+    // The JNI bridge already formats ChatML. MNN must not wrap the prompt a second time.
+    val defaults = JSONObject(bytes.toString(Charsets.UTF_8))
+    val runtime = File.createTempFile("schedule-", ".json", config.parentFile)
+    return try {
+        runtime.writeText(defaults.put("sampler_type", "greedy").put("use_template", false).toString())
+        load(runtime)
+    } finally {
+        if (!runtime.delete()) Log.w(LocalLlmEngine.TAG, "临时推理配置清理失败")
+    }
+}
+
+private const val STOCK_QWEN_CONFIG_SHA256 = "7636b063425bdbc0e2e429cb23af7f594b5ba145bab2045dfda852416d9285de"

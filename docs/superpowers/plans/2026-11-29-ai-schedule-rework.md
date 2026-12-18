@@ -8,13 +8,17 @@
 
 **Tech Stack:** Kotlin、XML + MDC-Android、SQLiteOpenHelper、JUnit4、Robolectric 4.16.1、AndroidX instrumented test、OkHttp、Termux bootstrap/Python；AGP 9.4.1、minSdk 26。禁止 Room、Compose 强制迁移、Root、无障碍或 GUI 自动化。
 
-**规格与审查入口:** `/Users/liuchip/.hermes/projects/messageaihelper/DESIGN.md`（完整定案）；[实现规格说明](2026-11-29-ai-schedule-rework-design-notes.md)（跨任务接口、数据库、Python、安全与测试契约）。冲突时采用 DESIGN 明确标为最终的规则，尤其 DESIGN.md:1378-1382 覆盖 :2496 的 10 轮建议。每批可测试交付，但不得跳过前一批验收。
+**规格与审查入口:** [项目本地完整设计副本](../../../.handoff/DESIGN.md)（完整定案）；[实现规格说明](2026-11-29-ai-schedule-rework-design-notes.md)（跨任务接口、数据库、Python、安全与测试契约）。冲突时采用 DESIGN 明确标为最终的规则，尤其 DESIGN.md:1378-1382 覆盖 :2496 的 10 轮建议。每批可测试交付，但不得跳过前一批验收。
 
 **统一约定:** 下文相对 `app/` 的生产路径从 `src/main/` 开始，测试从 `src/test/` 或 `src/androidTest/` 开始；Kotlin 包根 `com.example.qqaihelper`。`P=src/main/java/com/example/qqaihelper`，`R=src/main/res`，`U=src/test/java/com/example/qqaihelper`，`I=src/androidTest/java/com/example/qqaihelper`。命令均在仓库根执行。所有步骤勾选前必须真实完成；失败输出保留在对应 `docs/superpowers/plans/evidence/batch-N/`。
 
 **TDD 与提交约定:** 每个任务先 RED（新增断言在旧实现上失败），再 GREEN（最小实现），随后运行指定回归并单独提交；不得一次提交多个任务。测试类/方法名与路径必须原样使用。数据库测试在真实 Android SQLite 上跑；纯 JSON/时间/状态机可用 JVM。无连接设备时 connected 任务与批次不得标为已验收。
 
 ---
+
+## 2026-12-14 真机验收更新
+
+[最新验收证据与剩余场景](evidence/batch-7/device-acceptance.md)覆盖本计划中较早的无设备记录。API 37 隔离包第一轮 284 项全部通过，第二轮累计 289/291。两项工具提案在诊断运行中通过，移除诊断后的版本仍需完成同版复测。主机 JVM 525 项、Python 145 项及 132 个子测试通过。真实模型服务、系统交互、API 26 和正式 Termux 载荷仍待验收。历史批次保留当时的原始验证状态。
 
 ## 批 0：数据库、迁移、有效集与后台维护（任务 1–7）
 
@@ -224,7 +228,7 @@
 
 **Files:** Create `P/agent/AgentContracts.kt`、`P/agent/ToolCatalog.kt`、`P/agent/AgentPermission.kt`、`P/agent/RunStateStore.kt`、`U/agent/ToolCatalogTest.kt`、`U/agent/RunStateStoreTest.kt`。
 
-- [ ] **RED：** 工具目录测试注册 DESIGN.md:1489-1511 的 14 个名字（不含 link_items），断言只输出 name/args/一句话描述，不泄漏源码；权限测试 PROPOSE 下 create_event 可写 staging、commit/rollback 拒绝，APPLY 才允许 commit；运行状态测试 IDLE/PROPOSING/PREVIEW/APPLYING/ROLLED_BACK/FAILED 合法迁移。
+- [ ] **RED：** 工具目录测试注册 DESIGN.md:1489-1511 的 15 个名字（7 个事件工具、4 个条目工具、3 个事务工具、1 个有效集查询；不含 link_items），断言只输出 name/args/一句话描述，不泄漏源码；权限测试 PROPOSE 下 create_event 仅可写 staging，模型不得提交或回滚正式数据，只有可信用户操作才可授权 APPLY/ROLLBACK；运行状态测试 IDLE/PROPOSING/PREVIEW/APPLYING/APPLIED/ROLLED_BACK/FAILED 合法迁移和过期回调隔离。
 - [ ] **GREEN：** 实现附属 AgentTool/AgentPermission/RunPhase/RunProgress，`ToolCatalog.require(name)`、`namesForPrompt()`、`dispatch`；`RunStateStore` 用 StateFlow 和单调 runId，取消只影响当前 run，UI 只订阅状态不自行改库。
 - [ ] **VERIFY：** 跑两个测试；构造未知 tool、重复 runId、跨阶段调用均失败。
 - [ ] **REVIEW：** 若此时取得 Eta，逐类对照 AgentLoop/目录/权限/状态并记录具体路径；否则记录“Eta 源不可见，仅按四边界验证”，不声称逐行移植。
@@ -235,7 +239,7 @@
 **Files:** Create `P/agent/ChangeTransactionStore.kt`、`I/agent/ChangeTransactionStoreTest.kt`。
 
 - [ ] **RED：** 测试 begin 得到 transaction_id；create/attach/merge/delete 各写 forward/inverse operation；preview diff 对正式 DB 不可见；cancel/timeout rollback 后原始行逐字段相同；commit 一次后 UI 可见；重复 commit/rollback 幂等拒绝。
-- [ ] **GREEN：** 实现 `ChangeTransactionStore.begin():String`、`record(transactionId:String,operation:ChangeOperation)`、`preview(tid):List<Change>`、`commit(tid)`、`rollback(tid)`。用独立 staging 表/连接快照与串行写锁，不在长 LLM 调用中持有 Android SQLite 写事务；operation 保存参数化 SQL/args，不拼接任意模型 SQL。
+- [ ] **GREEN：** 实现 `ChangeTransactionStore.begin():String`、`record(transactionId:String,operation:ChangeOperation)`、`preview(tid):List<Change>`、`commit(tid)`、`rollback(tid)`。持久化类型化 staging 操作及前后行快照。模型调用期间不持有 SQLite 写事务。应用和回滚分别在短事务中验证并发变化，再执行固定的参数化写入。应用需要绑定当前提案的可信用户确认。
 - [ ] **VERIFY：** 中断进程后恢复只有 PROPOSE 的 tid 为 rolled_back；100 次 attach 后 rollback 校验行数和内容。
 - [ ] **REVIEW：** 对照 DESIGN.md:669-726、1525-1541；检查 UI 快照隔离、锁释放、逆操作顺序和数据库升级。
 - [ ] **COMMIT：** 提交 `feat: stage reversible agent schedule changes`。
@@ -344,18 +348,22 @@
 - [ ] **双审查：** 验收批 4 ⑲–㉒；质量审查隐私、默认保守、批处理索引、画像过期、旧规则迁移，保存结果矩阵。
 - [ ] **COMMIT：** 提交 `test: deliver verified rules and profile pipeline`。
 
+### 任务 31A：通知串行归档与失效重判
+
+2026-12-07 补充：过滤留在队列之外；全量上下文读取、逐条模型判断与落库在同一通知队列槽位，提交事务内校验快照；一次重判后仍失效仅留草稿。通知不引入多轮 Agent。详见[实施计划](<2026-12-07-notification-serialization.md>)与[真机验收清单](<evidence/batch-4/notification-device-acceptance.md>)。完成本任务的自动化验证后再交付真机候选，不替代任务 31 的系统通知验收。
+
 ---
 
 ## 批 5：Termux、工具目录、docx 与体检（任务 32–37）
 
-### 任务 32：可复现的自定义 Termux bootstrap 构建与校验
+### 任务 32：可复现的 Termux Python 原生载荷与数据资产
 
-**Files:** Create `tools/termux/build_bootstrap.sh`、`tools/termux/verify_bootstrap.sh`、`tools/termux/BUILD.md`、`app/src/main/assets/termux/bootstrap-<abi>.zip.sha256`、`tools/termux/licenses/`；Modify `app/build.gradle.kts` 只打包 ABI 对应资产。
+**Files:** Create `tools/termux/build_bootstrap.sh`、`tools/termux/verify_bootstrap.sh`、`tools/termux/BUILD.md`、`app/src/main/assets/termux/bootstrap-arm64-v8a.zip.sha256`、`tools/termux/licenses/`；Modify `app/build.gradle.kts` 配置 ARM64 APK 原生载荷及配套数据资产。
 
-- [ ] **RED：** `tools/termux/verify_bootstrap.sh`（本任务同时创建）先因资产缺失失败；校验每 ABI zip SHA-256、含 bin/python、路径前缀适配 `com.example.qqaihelper`、无 Root 脚本、许可证存在。构建文档必须固定 termux-packages commit、NDK/SDK/Python 版本和可复现命令。
-- [ ] **GREEN：** `build_bootstrap.sh <arm64-v8a|x86_64>` 调 termux-packages `build-bootstraps.sh` 的自定义包名流程，产物进对应 assets；不在计划编写阶段实际下载/打包。`BUILD.md` 记录约 50MB 实际安装占用以真机测量为准，不能把估算写成测试值。
-- [ ] **VERIFY：** 在有构建依赖的环境运行脚本和 sha256 检查；CI/无网环境缺资产必须明确失败而非下载不明二进制。
-- [ ] **REVIEW：** 检查 GPL/第三方许可、供应链 hash、ABI 拆分、W^X：执行解释器而不是 exec .py。
+- [ ] **RED：** 验证器缺失载荷时失败。校验配套数据 ZIP 和原生载荷的 SHA-256、ELF ABI 及段对齐、许可证和来源清单。锁定 termux-packages commit、容器镜像摘要、NDK/SDK、Python 版本及本地补丁。
+- [ ] **GREEN：** 以固定版本的 Termux 构建配方产出 ARM64 解释器、原生依赖及标准库数据。解释器和原生依赖由 APK 安装，`filesDir/termux` 只安装标准库数据、脚本和纯 Python 依赖。保留 `targetSdk`，符合 DESIGN.md:2189–2208。
+- [ ] **VERIFY：** 对比两次干净构建的产物散列。验证 APK 中的原生载荷及数据 ZIP，记录 APK 增量、已安装体积和首次安装耗时。完整运行时构建缺资产时给出明确错误。
+- [ ] **REVIEW：** 检查 GPL/第三方许可、散列、ARM64 打包、Android 10+ 执行限制及 16 KiB 页支持。
 - [ ] **COMMIT：** 提交 `build: add reproducible termux bootstrap packaging`。
 
 ### 任务 33：BootstrapInstaller 与有界 Python 进程
@@ -363,8 +371,8 @@
 **Files:** Create `P/python/BootstrapInstaller.kt`、`P/python/PythonProcessRunner.kt`、`P/agent/TermuxPythonRunner.kt`（替换 unavailable）、`I/python/BootstrapInstallerTest.kt`、`I/python/PythonProcessRunnerTest.kt`。
 
 - [ ] **RED：** 安装测试首次解压、hash 不符不解压、进程中断清临时目录、重开幂等；runner 测试 argv 中文/空格、单并发、64KiB 输出上限、90 秒超时 kill 进程树、后台优先级、结束不常驻。
-- [ ] **GREEN：** BootstrapInstaller 安装到 `filesDir/termux` 临时目录后原子 rename，只给应用自身权限；PythonProcessRunner 用 ProcessBuilder(argv) 启动 `$PREFIX/bin/python script args`，设 PREFIX/LD_LIBRARY_PATH，无 shell；TermuxPythonRunner 实现批 3 PythonRunner。
-- [ ] **VERIFY：** 真机 arm64 运行 `python -c 'import sys;print(sys.version)'` 和脚本 hello，记录耗时/RSS；杀进程后文件不损坏。
+- [ ] **GREEN：** BootstrapInstaller 将数据安装到 `filesDir/termux`，使用临时目录和原子重命名。先验证通过 `applicationInfo.nativeLibraryDir` 中由 APK 安装的 ARM64 PIE 启动解释器，使用固定 argv。若该打包方式无法通过验证，改用独立应用进程中的 JNI 解释器，保留取消与硬超时语义。TermuxPythonRunner 实现批 3 PythonRunner。
+- [ ] **VERIFY：** 在保持现有 targetSdk 的 ARM64 API 35+ 模拟器上验证固定 argv、私有脚本读取与原生库加载路径，断网测试纯 Python 依赖安装。另在 ARM64 真机复验，记录耗时、RSS、安装体积和中断恢复结果。
 - [ ] **REVIEW：** 检查 W^X、路径注入、zip-slip、stdout 限额、并发锁和超时；不启动 Termux App 或 GUI。
 - [ ] **COMMIT：** 提交 `feat: run bounded python tools from private termux runtime`。
 
@@ -373,8 +381,8 @@
 **Files:** Create `P/python/PackageInstaller.kt`、`P/tools/ToolRepository.kt`、`P/tools/ToolCatalogProvider.kt`、`I/python/PackageInstallerTest.kt`、`I/tools/ToolRepositoryTest.kt`。
 
 - [ ] **RED：** 包安装测试只有用户点击才运行固定 allowlist 的 11 库，版本锁定/hash、失败可重试、任意 pip 字符串拒绝；ToolRepository 测试 builtin/pending/normal/stale、扩展名+描述 prompt 视图、LRU、成功失败计数、源码路径在私有 tools 目录。
-- [ ] **GREEN：** PackageInstaller 使用 argv `python -m pip install --no-deps <wheel>` 或 bootstrap pkg 的固定包清单，预置 wheel 随资产并校验；ToolRepository 实现附属 tool 表 CRUD，`catalogDescriptions()` 只给扩展名+一句话；状态转换 pending→normal→stale，不物理删 stale。
-- [ ] **VERIFY：** 真机安装 DESIGN.md:1960-1975 列出的 Pillow/lxml/chardet/python-pptx/pypdf/python-docx/openpyxl/python-dateutil/xlrd/pdfplumber/certifi，逐个 import，实测总占用写证据。
+- [ ] **GREEN：** 仅由用户显式触发安装。原生库及其传递原生依赖随 APK 打包，不从可写目录加载。纯 Python 依赖使用本地锁定版本和 SHA-256 的完整 wheel 集离线安装，不访问索引、不从源码构建、不接受任意 pip/pkg 参数。ToolRepository 实现附属 tool 表 CRUD，`catalogDescriptions()` 只给扩展名+一句话；状态转换 pending→normal→stale，不物理删 stale。
+- [ ] **VERIFY：** 在干净的 ARM64 安装环境断网测试：纯 Python 包在操作前不可导入，操作后可导入；拒绝散列错误、不兼容 ABI 和缺失依赖。逐一验证 DESIGN.md:1960-1975 的 11 个库及传递依赖，用真实 DOCX 和图片样本验证 lxml/Pillow 工作，并确认原生映射来自 APK 安装路径。记录实际占用。需要在运行时添加任意原生依赖的能力不算通过，单独保留为设计差异。
 - [ ] **REVIEW：** 对照 DESIGN.md:1958-1992、2189-2257；检查包管理不开放任意 shell、依赖许可证和存储不足。
 - [ ] **COMMIT：** 提交 `feat: install document libraries and persist tool catalog`。
 
@@ -404,7 +412,8 @@
 
 - [ ] **RED：** 体检测试样本本地不上传，正常输出 hash 一致保持 normal，不一致标 stale，连续失败标 stale 不删除源码/样本；缺样本显示 unknown 而非假通过；充电+idle 才定期自动体检，手动体检不受充电约束。
 - [ ] **GREEN：** ToolHealthChecker 顺序跑 normal 工具、比较 `expected_sha256`、更新计数；Worker 唯一周期任务 Constraints requiresCharging/requiresDeviceIdle，网络不需要；样本存私有 tool 目录，docx 内置工具登记真实样本和 hash。
-- [ ] **VERIFY：** 全套 test/lint/assemble/connected；真机 docx 解析→预览→分析、体检故障→stale、重新启用；复跑批 3 的 40 条真实 Python Agent 整理，解除其 blocked-by-batch-5。
+- **阈值细化：** 3 次连续有效执行失败（非零退出或运行时不可用）后标记 stale；成功执行但输出摘要不匹配是体检不通过，立即 stale；成功且摘要匹配时重置失败计数；缺失样本/观察或无效预期摘要为 UNKNOWN，不计入失败。源码和样本均保留。实现及测试证据见 `evidence/batch-5/audit-gaps.md` 与 `evidence/batch-5/delivery.md`。
+- [ ] **VERIFY：** 真机 docx 解析→预览→分析、体检故障→stale、重新启用仍待实测；40 条有效日程经真实 packaged Python runner 处理的回归测试已在 API 35 模拟器通过（脚本式测试模型驱动），详见 `evidence/batch-5/delivery.md`。这只解除模拟器回归依赖，不能替代真机/真实模型验收。
 - [ ] **双审查：** 验收批 5 ㉓–㉗并补批 3 真机验收；质量检查安装体积、包 hash、进程资源、样本隐私、体检周期和失败降级。
 - [ ] **COMMIT：** 提交 `feat: deliver verified termux document tools and health checks`。
 
@@ -416,105 +425,111 @@
 
 **Files:** Create `P/tools/FormatRouter.kt`、`P/tools/ToolLearningAgent.kt`、`P/tools/GeneratedToolDraft.kt`、`U/tools/FormatRouterTest.kt`、`U/tools/ToolLearningAgentTest.kt`。
 
-- [ ] **RED：** 已知 .docx 直接 normal 工具零 LLM；未知扩展名进入 Agent；工具 prompt 只含扩展名+简述；生成响应必须含 name/extensions/description/source，文件路径由代码分配；90 秒超时降级“请复制文字粘贴”，未生成 pending 前不能运行。
-- [ ] **GREEN：** FormatRouter 查 ToolRepository；ToolLearningAgent 用 AgentLoop 的目录/权限/运行状态，但工具名限定 `inspect_file_metadata/propose_tool_source`，不允许执行任意生成源码；GeneratedToolDraft 保存源码和说明，状态 pending，后台进度明确“正在学习新格式，约需 1 分钟”。
-- [ ] **VERIFY：** 测试 20 轮有进展不被固定轮数杀掉、3 轮无工具/60 秒规则仍生效；已知 docx 无模型调用。
-- [ ] **REVIEW：** 对照 DESIGN.md:2169-2187、2259-2283；人工确认前不能“沙箱试运行”。
-- [ ] **COMMIT：** 提交 `feat: route unknown formats to reviewable tool learning`。
+- [x] **RED（主机）：** 已覆盖未知扩展名提议、prompt 限定扩展名+简述、严格字段/大小/扩展名检查、文件路径由代码分配、90 秒请求预算、关闭开关前置拒绝与生成后再次检查；未知源只落盘 pending。
+- [x] **GREEN（主机）：** FormatRouter/ToolRepository 路由、未知格式 UI 学习入口、GeneratedToolDraft、AppGraph lazy agent、pending 人工审核及自定义扩展名 argv 输入均已接线。当前实现采用单次受限提议请求而非 AgentLoop 多轮工具；不宣称完成 20 轮进展/3 轮停滞契约，待规格审查确认是否需要扩展。
+- [x] **VERIFY（主机）：** 无固定轮数、持续进展可超过 20 轮、连续 3 轮无工具回滚、每轮 60 秒虚拟时限由 Task 23 的 `AgentLoopTest.progressingToolsResetStallCounterAndAllowMoreThanTwentyRounds`、`stopsBeforeFourthRoundAfterThreeToolLessResponses`、`roundDeadlineIncludesDispatchAndRestartsForEachRound` 覆盖。Task 38 的 `ToolLearningAgent` 是受限 90 秒单次提议，不是 Organizer AgentLoop；测试确认只生成 pending 源码，批准前零执行。这是安全上的有意分层，故不把 organizer 多轮契约误套到脚本生成会话。
+- [x] **REVIEW（主机自审）：** 对照 DESIGN.md:2169-2187、2259-2283；pending 之前无 runner 能力，未发现主机代码绕过人工确认。复核记录见 `evidence/batch-7/host-review.md`；不等同独立签字。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ### 任务 39：pending 源码审阅、启用与工具记忆 LRU
 
 **Files:** Create `P/tools/ToolApprovalRepository.kt`、`P/ui/ToolApprovalActivity.kt`、`R/layout/activity_tool_approval.xml`、`I/tools/ToolApprovalRepositoryTest.kt`；Modify `P/ui/ToolsFragment.kt`。
 
-- [ ] **RED：** 测试 pending 不能 runner.execute；展示完整源码/diff，用户允许才 normal；拒绝保留 rejected 记录且不执行；启用后记忆只含 name/extensions/description/path/last_used/count/rate，catalog prompt 不含源码；超容量淘汰最久未用非内置工具但不删源码审计。
-- [ ] **GREEN：** ToolApprovalRepository `approve(id):Tool`、`reject(id)` 事务更新状态并写 audit；ToolApprovalActivity 强制滚动/查看源码后按钮可用，但不假装这是安全扫描；ToolRepository 实现可配置 LRU 容量，默认 50，只从 prompt 活跃目录淘汰，物理脚本保留。
-- [ ] **VERIFY：** 真实生成一个仅解析自定义 `.course` 文本的脚本，未批准运行返回 permission denied，批准后真实样本成功。
-- [ ] **REVIEW：** 检查 DESIGN 工具状态机、记忆短、LRU 不丢审计、Agent 无自我批准能力。
-- [ ] **COMMIT：** 提交 `feat: require human approval for generated tools`。
+- [x] **RED（主机）：** pending 状态路由拒绝、普通状态 API 不得批准/拒绝、源码变更后审批失败、拒绝保留源码与审计、prompt catalog 容量淘汰不删除源码/审批审计均有回归测试。
+- [x] **GREEN（主机）：** ToolApprovalRepository 与 ToolsFragment 审核对话框实现 source snapshot 绑定、滚动/勾选确认、批准/拒绝审计；ToolRepository 通用状态更新不能越过审核；prompt catalog 默认容量 50，只裁剪活跃目录且保留源码记录。
+- [ ] **VERIFY（设备/真实服务）：** 固定模型回复的 `.course` 样本已在真机验证审批前拒绝、审批后执行。待接入真实模型生成。
+- [x] **REVIEW（主机自审）：** 检查状态机、LRU 源码/审计保留和 Agent 无自我批准能力；未发现主机代码绕过。独立签字未声称，见 `evidence/batch-7/host-review.md`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ### 任务 40：第三方总开关与文件/URL 导入
 
 **Files:** Create `P/tools/ThirdPartyToolPolicy.kt`、`P/tools/ToolImporter.kt`、`P/ui/SecuritySettingsActivity.kt`、`I/tools/ThirdPartyToolPolicyTest.kt`、`I/tools/ToolImporterTest.kt`；Modify `P/ui/SettingsFragment.kt`、`P/ui/ToolsFragment.kt`、`AndroidManifest.xml`。
 
-- [ ] **RED：** 默认开关 false 时文件/URL/Agent 外部导入全拒绝；第一次开启必须展示 DESIGN.md:2029-2045 完整风险，取消不写 true；确认后导入仍 pending；manifest 缺 name/extensions/script 或路径穿越/非 https/超 1MiB 均拒绝。
-- [ ] **GREEN：** ThirdPartyToolPolicy 只存 boolean 和 warning 版本，不做 AST/沙箱/每次执行确认；ToolImporter 从 SAF 或 HTTPS 下载到临时私有目录，大小限制、ZIP 逐 entry 校验、保存 manifest+source pending；内置工具不受开关影响。
-- [ ] **VERIFY：** 真机关闭时所有新增入口禁用，warning 取消/确认两条路径正确；恶意 `../../x` 样本无目录外写入。
-- [ ] **REVIEW：** 对照 DESIGN.md:1994-2071；质量检查免责声明不是执行许可、pending 仍需任务 39 审阅、下载不自动跑。
-- [ ] **COMMIT：** 提交 `feat: gate third party tool imports behind explicit risk opt in`。
+- [x] **RED：** 默认开关 false 时文件/URL/Agent 外部导入全拒绝；第一次开启必须展示 DESIGN.md:2029-2045 完整风险，取消不写 true；确认后导入仍 pending；manifest 缺 name/extensions/script 或路径穿越/非 https/超 1MiB 均拒绝。
+- [x] **GREEN：** ThirdPartyToolPolicy 只存 boolean 和 warning 版本，不做 AST/沙箱/每次执行确认；ToolImporter 从 SAF 或 HTTPS 下载到临时私有目录，大小限制、ZIP 逐 entry 校验、保存 manifest+source pending；内置工具不受开关影响。
+- [x] **VERIFY（主机）：** 导入/策略与 Tools/Settings UI 回归已由单元/Robolectric 覆盖；主机文件系统路径穿越和 ZIP 边界由 importer 测试覆盖。
+- [ ] **VERIFY（设备）：** 真机已通过入口禁用、风险提示取消与确认、私有 URI 导入及路径穿越拒绝。待系统 SAF 选择文件和受控 HTTPS 导入。
+- [x] **REVIEW（主机自审）：** 对照 DESIGN.md:1994-2071；免责声明不等于执行许可，pending 仍须 Task 39 审核，下载不自动运行。见 `evidence/batch-7/host-review.md`；设备负例仍待验。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
+- **本地证据（尚未验收）：** `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug` 通过（94 tasks，1m21s）；`git diff --check` 通过。首次 lint 报 `securitySettingsButton` 在 `app/src/main/res/layout/fragment_settings.xml:22` 与 `:45` 重复，移除重复项后复跑通过。`adb devices -l` 没有连接设备；真机 SAF/URL/开关路径、恶意路径穿越设备验证、独立复核与提交仍未完成。
 
 ### 任务 41：失效检测、手动修复与重新学习
 
 **Files:** Create `P/tools/ToolRecovery.kt`、`P/tools/RelearnToolAgent.kt`、`I/tools/ToolRecoveryTest.kt`；Modify `P/ui/ToolsFragment.kt`、`P/tools/ToolHealthChecker.kt`。
 
-- [ ] **RED：** 连续 3 次执行失败或体检 hash 不同→stale；stale 不再被 FormatRouter 选择；手动编辑后须用户保存并显式启用 normal；重新学习生成新版本 pending，旧版源码/样本保留可 diff；删除需确认且仅用户主动，内置样本不随陈旧消失。
-- [ ] **GREEN：** ToolRecovery 记录 failure/stale 原因并管理版本目录；RelearnToolAgent 输入旧源码摘要+失败原因+扩展名，不执行旧/新未批代码；UI 提供“重新学习/手动修复/删除”三动作，状态转换与 ToolRepository 一致。
-- [ ] **VERIFY：** 用修改后的样本让 docx 副本体检失败，确认自动降级；批准修复后同一样本转 normal。
-- [ ] **REVIEW：** 对照 DESIGN.md:253-284；检查“失效≠删除”、重学人工闸门和旧版本可比较。
-- [ ] **COMMIT：** 提交 `feat: recover stale tools without losing source history`。
+- [x] **RED（主机）：** stale 计数/路由隔离、手动修复需另审、重新学习 pending/保留旧源码、删除版本链及 built-in 排除有测试。
+- [x] **GREEN（主机）：** ToolRecovery/RelearnToolAgent、工具页重新学习/手动修复/删除和审批替换已接线；重学现支持已审核过的任意安全扩展，内置工具不可重学，生成版本仍 pending。
+- [x] **VERIFY（主机）：** ToolRecovery/Relearn 与 `ToolLearningEndToEndTest` 覆盖自定义扩展 stale→重学 pending→批准后路由恢复；静态样本路径和 lineage 由测试 fixture 驱动。
+- [ ] **VERIFY（设备/真实样本）：** 真机 QA CPython 已完成修改样本触发 stale、恢复体检和手动修复再审批。真实模型重新学习及正式载荷仍待验收。
+- [x] **REVIEW（主机自审）：** 对照 DESIGN.md:253-284；失效不等于删除，重学仍需人工审批且保留前序源码。见 `evidence/batch-7/host-review.md`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
+- **本机验收备注：** Task 41 的先前局部描述已由后续实现覆盖。批 6 主机验证汇总见 `evidence/batch-6/delivery.md`。真机体检与修复结果见 `evidence/batch-7/device-acceptance.md`。
 
 ### 任务 42：批 6 自扩展端到端与安全验收
 
 **Files:** Create `I/tools/ToolLearningEndToEndTest.kt`、`docs/superpowers/plans/evidence/batch-6/delivery.md`。
 
-- [ ] **RED：** 完整未知 `.course` 样本：路由→Agent 提议 pending→拒绝零执行→再提议批准→运行→Markdown 预览→统一分析；开关关闭时导入拒绝；样本改变后 stale→重学 pending→批准恢复。任何步骤模型输出 shell/源码都不能绕过 argv runner。
-- [ ] **GREEN：** 仅修真实集成问题，保持生产无测试后门；记录每次权限决策和 run 状态。
-- [ ] **VERIFY：** test/lint/assemble/connected，真机执行两条路径，抓文件mtime证明批准前未执行；检查工具 prompt 长度只含简述。
-- [ ] **双审查：** 验收批 6 ㉘–㉚；红队审查 pending 执行、第三方开关、URL/ZIP、危险代码免责声明、LRU、stale 源码保留。
-- [ ] **COMMIT：** 提交 `test: deliver safe runtime tool learning workflow`。
+- [x] **RED（主机）：** `ToolLearningEndToEndTest` 以 fake LLM/runner 覆盖未知扩展路由→提议 pending→拒绝时零执行→再次提议并审批→argv 调用→Markdown 预览→统一分析；并覆盖开关关闭、源变更 stale→重学 pending→审批恢复。此测试不伪装真实 Android Python runtime。
+- [x] **GREEN（主机）：** 修复自定义扩展名适配接线与状态越权；新增实现不为测试放宽生产审核状态边界。
+- [x] **VERIFY（主机）：** 最新 Tasks 38–47 clean gate 的 JVM 509 项、lint、Debug/Release assemble、instrumentation Kotlin 编译通过；具体证据见 batch-7 delivery。
+- [ ] **VERIFY（设备）：** 隔离包已验证审批、三次失败、修复再审批与原脚本 mtime。待真实模型调用与重新学习。
+- [x] **主机安全自审：** 覆核验收批 6 ㉘–㉚ 中 pending 执行、第三方开关、URL/ZIP、免责声明、LRU 与 stale 源码保留；见 `evidence/batch-7/host-review.md`。此项是自审而非独立双审，真实运行/设备验收仍待完成。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ---
 
-## 批 7：音频、拍照 OCR、PDF/Excel 与本地模型完善（任务 43–47）
+## 批 7：音频、图片录入、PDF/Excel 与本地模型完善（任务 43–47）
 
 ### 任务 43：音频固定 STT pipeline，不使用 Agent
 
 **Files:** Create `P/input/AudioTranscriber.kt`、`P/input/CloudAudioTranscriber.kt`、`P/input/LocalWhisperTranscriber.kt`、`P/input/AudioInputController.kt`、`U/input/AudioInputControllerTest.kt`、`I/input/AudioInputIntegrationTest.kt`；Modify `P/ui/InputFragment.kt`、`R/layout/fragment_input.xml`。
 
-- [ ] **RED：** 测试录音权限拒绝不启动、合法 m4a/wav 固定顺序 validate→transcribe→preview→用户确认→Analyzer，AgentLoop 调用次数为 0；空转写/超时/取消不落库；云端和本地 whisper 可配置，上传前明确提示。
-- [ ] **GREEN：** AudioTranscriber 接口 `suspend fun transcribe(uri:Uri):String`；Cloud 用现有多模态/STT OpenAI-compatible endpoint，本地通过受控 whisper.cpp 进程/库接口（模型由用户下载并校验），不运行时写 STT 工具；InputFragment 加录音/选音频和文本预览。
-- [ ] **VERIFY：** 真机录“明天下午三点开会”，预览正确后确认，fake/真实 LLM 均经统一协调器且含有效 item；取消无 item。
-- [ ] **REVIEW：** 对照 DESIGN.md:2085-2098；检查麦克风权限、模型文件 hash、隐私和固定 pipeline 非 Agent。
-- [ ] **COMMIT：** 提交 `feat: add reviewed audio transcription input`。
+- [x] **RED（主机）：** 录音权限拒绝不启动、WAV/M4A 头校验、固定预览/确认后才调用 Analyzer、空转写/超时/取消不写入、上传提示及本地模型 pin 均有 JVM/集成测试。
+- [x] **GREEN（主机）：** AudioTranscriber、CloudAudioTranscriber、基于 MediaCodec 的 LocalWhisperTranscriber 和 whisper.cpp CPU JNI 已接入；用户显式导入 SHA-256 固定的 base 模型，录音/文件输入统一预览确认；cloud 上传单独显示目的地主机并二次确认，不运行时生成 STT 工具。
+- [ ] **VERIFY（设备）：** 真机已完成 WAV/M4A 解码、本地 Whisper 推理及取消后恢复、上传弹窗与确认后提交。待中文实录、真实云服务与实际上下文联调。
+- [x] **REVIEW（主机自审）：** 对照 DESIGN.md:2085-2098；检查麦克风权限、模型 SHA-256、上传隐私和固定 pipeline 非 Agent。见 `evidence/batch-7/host-review.md`。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
-### 任务 44：拍照 OCR 预置工具与图片预览
+### 任务 44：多模态图片录入与可选用户工具
 
-**Files:** Create `app/src/main/python/tools/image_ocr.py`、`P/tools/ImageOcrAdapter.kt`、`P/input/CameraInputController.kt`、`I/tools/ImageOcrAdapterTest.kt`、`app/src/androidTest/assets/schedule_notice.png`；Modify `P/ui/InputFragment.kt`、`AndroidManifest.xml`、`R/xml/file_paths.xml`。
+依据[已确认设计](../specs/2026-12-08-image-input-design.md)和[分项实施计划](2026-12-08-image-input.md)。原内置 OCR 方案已废止。
 
-- [ ] **RED：** 真实测试图片含中文日程，OCR 输出必须保留原文顺序；相机权限拒绝无文件、旋转不丢照片、损坏图片失败、90 秒超时；OCR 文本先预览，用户确认才 DOCUMENT 分析，Agent 不调用。
-- [ ] **GREEN：** CameraInputController 用 FileProvider 拍照和 SAF 选图；image_ocr.py 使用可复现安装的 OCR 引擎（Android 真机支持的中文模型随资产/hash，不能用桌面专属命令）；ImageOcrAdapter 经 PythonProcessRunner 返回统一 JSON，复用 DocumentPreviewActivity。
-- [ ] **VERIFY：** 真机拍照/相册两条路径，记录 OCR 引擎/模型版本和准确率样例；低置信度允许用户编辑后再分析。
-- [ ] **REVIEW：** 检查拍照不是 GUI 自动化、临时照片清理、EXIF/隐私、OCR 不静默建日程。
-- [ ] **COMMIT：** 提交 `feat: add camera ocr with editable analysis preview`。
+- [x] **RED → GREEN（主机）：** 默认模型复用/单独配置、确认目的地、HTTPS 与禁重定向、无日程画像上下文、取消/超时/失败不写入及预览确认均有实现和自动化覆盖；真机授权入口未运行。
+- [x] **RED → GREEN（主机）：** 相机/相册控制器与私有快照/清理代码已接线；识别结果二次编辑确认才进统一分析；运行审核过的图片工具须由用户显式选择并复用文档预览。
+- [x] **RED → GREEN（主机）：** 内置 OCR 路径/资源不在生产目录；可选用户 OCR 受第三方开关和 pending 审批控制，无自动执行。
+- [ ] **VERIFY（设备/服务）：** 真机已验证生成图片的快照、取消、超限与损坏输入、拒绝后迟到确认。待实际拍照、相册和多模态服务。
 
 ### 任务 45：PDF 与 Excel 预置工具
 
 **Files:** Create `app/src/main/python/tools/pdf_to_markdown.py`、`app/src/main/python/tools/excel_to_markdown.py`、`P/tools/PdfDocumentAdapter.kt`、`P/tools/ExcelDocumentAdapter.kt`、`I/tools/PdfExcelDocumentAdapterTest.kt`、真实样本 `sample.pdf/sample.xlsx`。
 
-- [ ] **RED：** PDF 样本含多页文本/表格，断言页序和文本；Excel 多 sheet/合并单元格/日期，断言 sheet 名和 Markdown 表格、日期不被浮点格式化破坏；加密/损坏文件受控失败，已知格式零 Agent/零格式识别 LLM。
-- [ ] **GREEN：** PDF 用 pdfplumber/pypdf 预置库，Excel 用 openpyxl（旧 xls 用 xlrd），只读私有输入、输出统一 JSON；Adapter 复用文档预览，再经 AnalysisCoordinator；每份文档解析后有效集在分析时重新查询，不使用过期快照。
-- [ ] **VERIFY：** 真机各解析一个样本，检查预览/取消/确认；长文档按标题分块逐块分析但每块都重新强制注入全部有效集，最终由代码合并 item ids。
-- [ ] **REVIEW：** 对照 DESIGN.md:2150-2167；检查文档 bombs、页数/大小限制、错误清理、不擅自 Agent 化常见格式。
-- [ ] **COMMIT：** 提交 `feat: add deterministic pdf and excel document tools`。
+- [x] **RED（主机）：** `test_pdf_to_markdown.py` / `test_excel_to_markdown.py` 覆盖多页/页序、sheet/合并单元格/日期及加密/损坏输入；DocumentFormatSelection/adapter 测试覆盖已知格式不进入未知格式学习。
+- [x] **GREEN（主机）：** PDF 用 pypdf，Excel 用 openpyxl，依赖包固定版本、纯 Python、SHA-256 校验后释放至私有目录；只读私有输入、输出统一 JSON；Adapter 复用文档预览，再经 AnalysisCoordinator；生产 APK 同时包含两个转换器和依赖归档，DOCX 健康样本只进 Debug。旧 `.xls` 仍不支持，拒绝而不伪装支持。
+- [x] **VERIFY（主机）：** 最新集成 JVM 509 项全过、Python 119 项/88 子测试全过、lint、Debug/Release APK 资源校验和 instrumentation Kotlin 编译通过；`evidence/batch-7/delivery.md` 记录哈希与限制。
+- [ ] **VERIFY（设备）：** 真机 QA CPython 已通过 DOCX、PDF、XLSX 解析，预览编辑、取消、确认和 60 页 PDF 分块。待正式 Termux 载荷及系统选取文件复验。
+- [x] **REVIEW（主机自审）：** 对照 DESIGN.md:2150-2167；复核输入/归档/页/单元格/输出限制、错误/工作目录清理及常见格式不进入 Agent。见 `evidence/batch-7/host-review.md`；QA CPython 设备证据见最新真机验收记录。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ### 任务 46：本地小模型接入统一协调器与设置迁移
 
 **Files:** Create `P/ai/ModelProvider.kt`、`P/ai/ModelSettingsViewModel.kt`、`U/ai/ModelProviderTest.kt`；Modify `P/AiOptionsActivity.kt`、`P/AppGraph.kt`、`P/ai/OpenAiCompatibleClient.kt`、`P/ui/SettingsFragment.kt`。
 
-- [ ] **RED：** 测试选择 cloud/local 后同一 LlmClient 契约、本地无插件明确错误、切云端停止 LocalLlmManager server、切本地使用端口和 plugin.id；本地同样必须收全部有效 item+画像，不得退回旧 8 字段 prompt；缺 key/URL/model 分别报错且不记录 secret。
-- [ ] **GREEN：** ModelProvider 从现有 SharedPreferences 构造客户端，LocalLlmManager 生命周期集中管理；AiOptions 的设置入口嵌入新 SettingsFragment，旧三档 MODE_NONE/CODE_CHECK/AI_ANALYSIS 移除，统一只有“全部有效集分析”；模型下载/本地推理沿用 localllm，不重造。
-- [ ] **VERIFY：** 真机分别用云端和本地模型分析同一“近期交周报”样例，两者均 180 天推断+due_raw；断网云端失败不丢原文，本地可用。
-- [ ] **REVIEW：** 检查本地不再绕过铁律、服务端口/密钥、旧配置迁移、无日程三档残留。
-- [ ] **COMMIT：** 提交 `feat: unify cloud and local models behind analysis contract`。
+- [x] **RED（主机）：** ModelProviderTest 覆盖 cloud/local 同一 LlmClient、缺插件 fail closed、切云 stop server、port/plugin.id、缺 URL/key/model 单独脱敏错误；ModelSettingsViewModelTest 覆盖 summary 不泄漏 key。
+- [x] **GREEN（主机）：** ModelProvider 从 SharedPreferences 构造客户端，LocalLlmManager 生命周期集中管理；SettingsFragment 提供提供方摘要与 AiOptions 入口，旧三档常量/控件/旧 prompt 已移除，保存清理旧偏好；AppGraph 的 AnalysisCoordinator 对两者统一注入完整有效 item 与画像。
+- [ ] **VERIFY（设备/服务）：** 真机分别用云端和本地模型分析同一“近期交周报”样例，两者均 180 天推断+due_raw；断网云端失败不丢原文，本地可用。
+- [x] **REVIEW（主机自审）：** 检查统一分析协调器、服务生命周期、密钥摘要脱敏、偏好迁移和旧日程模式清理。见 `evidence/batch-7/host-review.md`；真实 provider 验收仍待完成。
+- [x] **COMMIT（整合）：** 已随 Tasks 38–47 整合提交 `fa971db8ad74b02cb08b988bca47c3fad92775f0`。
 
 ### 任务 47：批 7 与全计划最终双阶段验收
 
-**Files:** Create `I/FinalAcceptanceTest.kt`、`docs/superpowers/plans/evidence/batch-7/delivery.md`、`CHANGELOG.md` 更新说明；Modify `README.md` 使用与隐私说明、`AndroidManifest.xml` 清理不再需要的 MANAGE_EXTERNAL_STORAGE。
+**Files:** `I/FinalAcceptanceTest.kt` 曾列为计划文件但未创建；验收映射改由按边界拆分的 integration/unit tests 覆盖，避免模拟跨越设备/provider 边界。另含 `docs/superpowers/plans/evidence/batch-7/delivery.md`、`CHANGELOG.md` 更新；Modify `README.md` 使用与隐私说明、`AndroidManifest.xml` 清理不再需要的 MANAGE_EXTERNAL_STORAGE。
 
-- [ ] **RED：** FinalAcceptanceTest 建立一份含旧 memo、未来/过期/完成/归档/重复项的数据库，依次跑通知、文字、docx、PDF、Excel、OCR、音频；每路 fake transport 捕获完整有效集与画像，且结果可编辑/提醒/撤销；整理取消/确认/回滚、生成工具批准、第三方关闭均断言。
-- [ ] **GREEN：** 只修集成缺陷；README 写 NotificationListener/日历可选/麦克风/相机/云端与本地隐私、Termux 工具风险；CHANGELOG 保留 GPL 原作者并说明本次重大修改，不暗示上游背书。
-- [ ] **VERIFY：** 运行 `./gradlew clean :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:connectedDebugAndroidTest`；再运行 `./gradlew :app:assembleRelease`（若签名未配置只验证 release 构建任务而不伪称可发布）。记录 API 26 和一台较新真机结果、冷启动两次、reboot、备份恢复、40 条整理、60 条批过滤、四类文档/音频真实样例。
-- [ ] **规格审查：** 按 DESIGN.md:2529-2575 的 ①–㉞ 逐项映射任务 1–47；确认无 due=null、无 top-N 有效日程、无 link 决策、无 10 轮上限、无 Room/Root/GUI 自动化、无未审生成代码执行、无正式 memo 文本写回。
-- [ ] **质量审查与 COMMIT：** 审查数据丢失/迁移中断/权限撤销/并发 SQLite/进程回收/提醒重启/敏感日志/第三方源码/资源释放；所有失败真实修复后重跑。提交 `docs: document verified ai schedule assistant delivery`，附 APK、测试报告和未决歧义，不掩盖无设备或未测供应商。
+- [x] **主机覆盖映射：** 该需求拆分覆盖于 `AnalysisCoordinatorTest`（通知/文字/文档共用完整有效上下文）、`ImageInputIntegrationTest`（图片上传隐私与用户确认）、`TextInputIntegrationTest`（文档/PDF 分块确认与事务应用）、`ToolLearningEndToEndTest`（生成工具审批）、音频状态/模型存储/PCM 测试及 `ModelProviderTest`。不另造会把不同 Android/provider 边界假装成一次已验收真机流程的单体模拟测试。
+- [x] **GREEN（主机）：** README 隐私说明和 CHANGELOG 重大修改/版权/非背书文案已更新；APK 第三方许可资产校验已纳入 Debug/Release 验证任务。
+- [x] **VERIFY（主机）：** clean JVM、Python、lint、Debug/Release 构建、APK 许可资产/ZIP 对齐/16 KiB ELF 和 instrumentation Kotlin 编译已通过；证据与 hash 见 `evidence/batch-7/delivery.md`。后续连接测试见最新真机验收记录。
+- [ ] **VERIFY（设备/服务）：** API 37 真机已完成启动、SQLite 备份恢复、40 条整理、60 条过滤及文档和音频样本。待 API 26、整机重启、真实通知与模型、媒体交互和发布环境。
+- [x] **规格/质量自审（Tasks 38–47）：** 对照 DESIGN 与 38–47 任务约束复核 effective-set 无 top-N、due/raw、无 link/固定轮次、未审源码不执行、隐私上下文与资源限制；见 `evidence/batch-7/host-review.md`。Tasks 1–37 的既有批次证据保持原样；该自审不是独立双审。
+- [x] **独立质量审查与提交：** 第二位审查者于 2026-12-14 对 Tasks 38–47/HEAD `fa971db8ad74b02cb08b988bca47c3fad92775f0` 完成独立代码质量审查，可为主机质量审查签字；未发现 Critical/Important，记录 1 项 Minor（未创建计划中的单体 FinalAcceptanceTest，已按边界拆分覆盖并如实记录）。审查者未能在其环境中重跑 Gradle/Python 门禁；本机主机证据见 delivery。Tasks 38–47 已整合提交；后续设备进度见最新真机验收记录。
 
 ---
 

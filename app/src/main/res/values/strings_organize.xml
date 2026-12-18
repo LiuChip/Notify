@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="schedule_organize">整理日程</string>
+    <string name="organize_title">整理日程</string>
+    <string name="organize_prompt_hint">例如：把同一次旅行的事项归到一起</string>
+    <string name="organize_undo">撤销上次整理</string>
+    <string name="organize_propose">生成整理建议</string>
+    <string name="organize_propose_another">重新生成</string>
+    <string name="organize_confirm">确认应用</string>
+    <string name="organize_empty">没有可应用的整理建议。</string>
+    <string name="organize_no_progress">整理未取得进展，未更改日程。</string>
+    <string name="organize_timeout">整理超时，未更改日程。</string>
+    <string name="organize_failed">无法完成整理。</string>
+    <string name="organize_applied">已应用整理建议。</string>
+    <string name="organize_undone">已撤销整理。</string>
+    <string name="organize_stale">日程已变更，无法使用此整理记录。</string>
+    <string name="organize_enter_prompt">输入想要怎样整理日程。</string>
+    <string name="organize_progress">正在整理 %1$d 条有效事项 · 第 %2$d 轮</string>
+    <string name="organize_review_prompt">请核对以下更改，确认后才会应用。</string>
+    <string name="organize_working">正在处理…</string>
+</resources>

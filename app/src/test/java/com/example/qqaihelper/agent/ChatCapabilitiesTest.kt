@@ -1,0 +1,183 @@
+package com.example.qqaihelper.agent
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.tools.ToolRepository
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ChatCapabilitiesTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val graph = AppGraph(context)
+    private val policy = ChatToolPolicy(context)
+    private val space = ChatWorkspace(context, UUID.randomUUID().toString())
+    private var allow = true
+    private var beforeApproval: () -> Unit = {}
+    private val prompts = mutableListOf<String>()
+    private val catalog = ToolCatalog.chat(ChatCapabilities(graph, space, policy) { _, summary ->
+        prompts.add(summary); beforeApproval(); allow
+    }.tools(), policy)
+
+    @Before fun setup() {
+        graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
+        ChatCapability.entries.forEach { policy.setEnabled(it, true) }
+    }
+
+    @After fun close() {
+        space.clear()
+        graph.thirdPartyToolPolicy.disable()
+        context.getSharedPreferences("chat_tools", 0).edit().clear().commit()
+        graph.close()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+    }
+
+    private suspend fun call(name: String, vararg fields: Pair<String, Any>) =
+        catalog.dispatch(name, JSONObject(mapOf(*fields)))
+
+    @Test fun gatesAreIndependentAndRecheckedAfterConfirmation() = runBlocking {
+        context.getSharedPreferences("chat_tools", 0).edit().clear().commit()
+        assertTrue(catalog.modelToolsForPrompt().isEmpty())
+        policy.setEnabled(ChatCapability.FILES, true)
+        assertEquals(setOf("read_file", "list_files", "write_file"), catalog.modelToolsForPrompt().map { it.name }.toSet())
+        beforeApproval = { policy.setEnabled(ChatCapability.FILES, false) }
+        val error = runCatching { call("write_file", "name" to "a.txt", "content" to "hello") }.exceptionOrNull()
+        assertTrue(error is AgentPermissionDenied)
+        assertTrue(space.files().isEmpty())
+    }
+
+    @Test fun rejectsPathsLinksAndUnexpectedFieldsAndScopesFiles() = runBlocking {
+        for (name in listOf("../a", "/etc", ".", "..", "a/b", "a\\b", "-x", "x\u0000")) {
+            assertEquals("invalid_arguments", call("write_file", "name" to name, "content" to "a").getString("status"))
+        }
+        assertEquals("invalid_arguments", call("list_files", "path" to "a").getString("status"))
+        assertTrue(prompts.isEmpty())
+        call("write_file", "name" to "笔记.txt", "content" to "会议")
+        assertEquals("会议", call("read_file", "name" to "笔记.txt").getString("text"))
+        allow = false
+        assertEquals("declined", call("write_file", "name" to "笔记.txt", "content" to "替换").getString("status"))
+        assertEquals("会议", space.file("笔记.txt").readText())
+        val another = ChatWorkspace(context, UUID.randomUUID().toString())
+        assertTrue(another.files().isEmpty())
+        val link = File(space.file("笔记.txt").parentFile, "link")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), space.file("笔记.txt").toPath())
+        assertEquals("invalid_arguments", call("read_file", "name" to "link").getString("status"))
+        space.clear()
+        assertFalse(link.exists())
+    }
+
+    @Test fun newPackageGoesThroughReviewAndCannotRunBeforeApproval() = runBlocking {
+        val result = call("create_tool", "name" to "Text reader", "extension" to "abc", "description" to "Test",
+            "source" to "print('hello')")
+        assertEquals("pending", result.getString("status"))
+        val id = result.getLong("tool_id")
+        assertEquals("print('hello')", graph.toolRepository.reviewPending(id).source)
+        assertFalse(call("list_tools").toString().contains("print('hello')"))
+        assertEquals("unavailable", call("run_tool", "tool_id" to id, "name" to "example.abc").getString("status"))
+        assertEquals("invalid_arguments", call("get_tool_info", "tool_id" to 1.5).getString("status"))
+        graph.thirdPartyToolPolicy.disable()
+        assertFalse(catalog.modelToolsForPrompt().any { it.name == "create_tool" })
+        assertEquals(ToolRepository.STATUS_PENDING, graph.toolRepository.get(id)?.status)
+    }
+
+    @Test fun pipOnlyAcceptsRequirementsAndCannotRetryAfterDeclineViaTerminal() = runBlocking {
+        for (spec in listOf("-r foo", "../local", "x@y", "https://example.org/x", "hello.whl",
+            "x;date", "x[extra]", "a --index-url x", "x\nfoo", "pip", "six==1a/2", "abc ABC")) {
+            assertEquals(spec, "invalid_arguments", call("install_dependency", "package" to spec).getString("status"))
+        }
+        assertTrue(prompts.isEmpty())
+        allow = false
+        val spec = "humanize>=4.0,<5 python_dateutil==2.9.0.post0"
+        assertEquals("declined", call("install_dependency", "package" to spec).getString("status"))
+        assertTrue(prompts.single().contains("pip install $spec"))
+        assertTrue(prompts.single().contains("PyPI"))
+        allow = true
+        assertEquals("declined", call("execute_shell", "command" to "pip install six").getString("status"))
+        assertEquals(1, prompts.size)
+    }
+
+    @Test fun pipInstallationRequiresPythonPermissionEvenViaTerminal() = runBlocking {
+        policy.setEnabled(ChatCapability.PYTHON, false)
+        assertFalse(catalog.modelToolsForPrompt().any { it.name == "install_dependency" })
+        suspend fun install() = call("execute_shell", "command" to "python3 -m pip install humanize")
+        assertTrue(runCatching { install() }.exceptionOrNull() is AgentPermissionDenied)
+        assertTrue(prompts.isEmpty())
+        policy.setEnabled(ChatCapability.PYTHON, true)
+        beforeApproval = { policy.setEnabled(ChatCapability.PYTHON, false) }
+        assertTrue(runCatching { install() }.exceptionOrNull() is AgentPermissionDenied)
+        assertEquals(1, prompts.size)
+    }
+
+    @Test fun missingPythonRuntimeNeverReportsAnInstall() = runBlocking {
+        val pip = PipPackages(context, PackagedPythonRuntime(null, context.filesDir, context.assets::open))
+        assertEquals("unavailable", pip.install(PipRequest.parse("humanize")).getString("status"))
+        assertTrue(pip.installed().isEmpty())
+    }
+
+    @Test fun pipRecoversInterruptedPublicationAndRemovesOnlyItsOwnStagingArea() = runBlocking {
+        val root = File(context.noBackupFilesDir, "tool-pip-v1")
+        val previous = File(root, "previous")
+        assertTrue(File(previous, "packages").mkdirs())
+        File(previous, "lock.json").writeText("""{"six":{"version":"1.17.0"}}""")
+        val work = File(root, "work").apply { mkdir() }
+        val external = File(context.cacheDir, "untouched").apply { mkdir() }
+        val data = File(external, "keep").apply { writeText("user") }
+        java.nio.file.Files.createSymbolicLink(File(work, "temp").toPath(), external.toPath())
+        val packages = graph.pipPackages
+        assertEquals(mapOf("six" to "1.17.0"), packages.installed())
+        assertFalse(previous.exists())
+        assertFalse(work.exists())
+        assertEquals("user", data.readText())
+        packages.clear()
+        assertTrue(packages.installed().isEmpty())
+    }
+
+    @Test fun changingOnlyEndDateKeepsStartAndParentInSync() = runBlocking {
+        val result = CreateScheduleTool(graph.decisionApplier, graph.clock, "教评").execute(
+            JSONObject("""{"title":"教评","start_date":"2099-12-14","end_date":"2099-12-31"}"""))
+        val id = result.getLong("item_id")
+        val parentId = requireNotNull(graph.items.get(id)?.eventId)
+        val start = graph.events.get(parentId)?.startAt
+        assertEquals("updated", call("update_schedule", "item_id" to id, "end_date" to "2099-12-30").getString("status"))
+        assertEquals(start, graph.events.get(parentId)?.startAt)
+        assertEquals(graph.items.get(id)?.due, graph.events.get(parentId)?.endAt)
+        assertEquals("2099-12-14 至 2099-12-30", graph.items.get(id)?.dueRaw)
+        assertEquals("invalid_arguments", call("update_schedule", "item_id" to id, "end_date" to "2099-12-01").getString("status"))
+        assertEquals(1, prompts.size)
+    }
+
+    @Test fun confirmedChangesHaveFreshnessChecksAndSoftDelete() = runBlocking {
+        val result = CreateScheduleTool(graph.decisionApplier, graph.clock, "开会").execute(
+            JSONObject("""{"title":"开会","start_date":"2099-12-20","start_time":"17:00"}"""))
+        val id = result.getLong("item_id")
+        assertEquals(1, call("query_schedule", "keyword" to "开会").getJSONArray("items").length())
+        allow = false
+        assertEquals("declined", call("delete_schedule", "item_id" to id).getString("status"))
+        assertNull(graph.items.get(id)?.deletedAt)
+        allow = true
+        beforeApproval = { graph.items.setDone(id, true, graph.clock.now()) }
+        assertEquals("changed", call("update_schedule", "item_id" to id, "title" to "修改").getString("status"))
+        assertEquals("开会", graph.items.get(id)?.title)
+        beforeApproval = {}
+        assertEquals("updated", call("update_schedule", "item_id" to id, "title" to "月会").getString("status"))
+        assertEquals("月会", graph.items.get(id)?.title)
+        // The rejected action cannot be retried in this turn, even with a fresh call ID.
+        assertEquals("declined", call("delete_schedule", "item_id" to id).getString("status"))
+        val next = ToolCatalog.chat(ChatCapabilities(graph, space, policy) { _, _ -> true }.tools(), policy)
+        assertEquals("deleted", next.dispatch("delete_schedule", JSONObject().put("item_id", id)).getString("status"))
+        assertNotNull(graph.items.get(id)?.deletedAt)
+        assertEquals(0, call("query_schedule", "keyword" to "月会").getJSONArray("items").length())
+    }
+}

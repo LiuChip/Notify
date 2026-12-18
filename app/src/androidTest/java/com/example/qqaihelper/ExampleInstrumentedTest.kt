@@ -19,6 +19,9 @@ class ExampleInstrumentedTest {
     fun useAppContext() {
         // Context of the app under test.
         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals("com.example.qqaihelper", appContext.packageName)
+        assertTrue(appContext.packageName in setOf(
+            "com.example.qqaihelper", "com.example.qqaihelper.acceptance", "com.example.qqaihelper.automation"
+        ))
+        assertEquals("${appContext.packageName}.test", InstrumentationRegistry.getInstrumentation().context.packageName)
     }
 }

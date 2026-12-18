@@ -53,7 +53,31 @@ class DraftRepository(private val helper: SQLiteOpenHelper) {
             buildList { while (cursor.moveToNext()) add(mapDraft(cursor)) }
         }
 
-    /** 更新草稿状态（approved / rejected 等）；id 不存在则抛异常。 */
+    /** Read a pending draft by id; reviewed/applied entries are never editable again. */
+    fun getPending(id: Long): DraftEntry? = helper.readableDatabase.rawQuery(
+        "SELECT id, source, raw_content, proposed_json, reason, status, created_at " +
+            "FROM draft WHERE id = ? AND status = 'pending'", arrayOf(id.toString())
+    ).use { cursor -> if (cursor.moveToFirst()) mapDraft(cursor) else null }
+
+    /** Creates the item and consumes the pending draft in one transaction. */
+    internal fun applyPending(id: Long, createItem: () -> Long): Long? {
+        val db = helper.writableDatabase
+        return db.inTransaction {
+            val updated = db.update(
+                "draft", ContentValues().apply { put("status", "applied") },
+                "id = ? AND status = 'pending'", arrayOf(id.toString())
+            )
+            if (updated == 1) createItem() else null
+        }
+    }
+
+    internal fun rejectPending(id: Long) {
+        helper.writableDatabase.update(
+            "draft", ContentValues().apply { put("status", "rejected") },
+            "id = ? AND status = 'pending'", arrayOf(id.toString())
+        )
+    }
+
     fun updateStatus(id: Long, status: String) {
         val updated = helper.writableDatabase.update(
             "draft",

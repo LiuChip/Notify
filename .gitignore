@@ -11,5 +11,9 @@
 local.properties
 /app/release/
 /.tooling/
+# Local-only project handoff and active continuation notes (consolidated under .handoff/).
+/.handoff/
 # 临时外源分支/模型资源（本地专用，不入库）
 /外源分支项目/
+# Host Python test bytecode
+__pycache__/

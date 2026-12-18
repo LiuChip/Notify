@@ -1,13 +1,18 @@
 package com.example.qqaihelper
 
-import android.app.AlertDialog
 import android.content.Context
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.text.InputType
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.example.qqaihelper.ui.RuleEditorDialog
 import com.example.qqaihelper.localllm.LocalLlmManager
 
 /**
@@ -18,6 +23,7 @@ class MainActivity : BaseActivity() {
     companion object {
         /** 本地模型首次提示是否已展示 */
         private const val KEY_LOCAL_PROMPT_SHOWN = "local_model_prompt_shown"
+        const val EXTRA_EDIT_CAPTURE_RULE = "edit_capture_rule_package"
     }
 
     /** 本次进入页面是否已尝试过本地模型提示（防止 onResume 重复触发） */
@@ -94,6 +100,12 @@ class MainActivity : BaseActivity() {
         }
 
         checkAndRequestPermissions()
+        intent.getStringExtra(EXTRA_EDIT_CAPTURE_RULE)?.let { packageName ->
+            val label = try {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+            } catch (_: Exception) { packageName }
+            showRuleEditorDialog(label, packageName)
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -248,8 +260,8 @@ class MainActivity : BaseActivity() {
     }
 
     private fun showFilterRulesDialog() {
-        val savedString = prefs.getString("monitored_packages", "") ?: ""
-        val monitoredPackages = savedString.split(",").filter { it.isNotEmpty() }
+        val monitoredPackages = HomeActivity.graphFor(this).captureRules.listAll()
+            .filter { it.enabled }.map { it.packageName }
 
         if (monitoredPackages.isEmpty()) {
             tvStatus.text = getString(R.string.dialog_filter_rules_empty)
@@ -285,103 +297,8 @@ class MainActivity : BaseActivity() {
         }
     }
 
-    private fun showRuleEditorDialog(appName: String, packageName: String) {
-        val rulesString = prefs.getString("filter_rules", "") ?: ""
-        var currentKeywords = listOf<String>()
-        var isAndLogic = false
-
-        rulesString.split("\n").forEach { line ->
-            val parts = line.split("|")
-            if (parts.size >= 3 && parts[0] == packageName) {
-                currentKeywords = parts[1].split(",").filter { it.isNotBlank() }
-                isAndLogic = parts[2].trim().uppercase() == "AND"
-            }
-        }
-
-        val scrollView = ScrollView(this)
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 20)
-        }
-        scrollView.addView(container)
-
-        val keywordEditTexts = mutableListOf<EditText>()
-
-        fun addKeywordInput(keyword: String = "") {
-            val et = EditText(this).apply {
-                hint = getString(R.string.dialog_filter_keyword_hint)
-                setText(keyword)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 10, 0, 10) }
-            }
-            container.addView(et)
-            keywordEditTexts.add(et)
-        }
-
-        if (currentKeywords.isEmpty()) {
-            addKeywordInput()
-        } else {
-            currentKeywords.forEach { addKeywordInput(it) }
-        }
-
-        val btnAdd = Button(this).apply {
-            text = getString(R.string.dialog_filter_add_keyword)
-            setOnClickListener { addKeywordInput() }
-        }
-        container.addView(btnAdd)
-
-        val switchLogic = Switch(this).apply {
-            text = getString(
-                if (isAndLogic) R.string.dialog_filter_logic_and else R.string.dialog_filter_logic_or
-            )
-            isChecked = isAndLogic
-            setOnCheckedChangeListener { _, isChecked ->
-                text = getString(
-                    if (isChecked) R.string.dialog_filter_logic_and else R.string.dialog_filter_logic_or
-                )
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 40, 0, 0) }
-        }
-        container.addView(switchLogic)
-
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.dialog_filter_editor_title, appName))
-            .setView(scrollView)
-            .setPositiveButton(R.string.dialog_save) { _, _ ->
-                val validKeywords = keywordEditTexts
-                    .map { it.text.toString().trim() }
-                    .filter { it.isNotEmpty() }
-
-                if (validKeywords.isEmpty()) {
-                    tvStatus.text = getString(R.string.dialog_filter_save_fail)
-                    return@setPositiveButton
-                }
-
-                val logicStr = if (switchLogic.isChecked) "AND" else "OR"
-                val newRule = "$packageName|${validKeywords.joinToString(",")}|$logicStr"
-
-                val lines = rulesString.split("\n").toMutableList()
-                var found = false
-                for (i in lines.indices) {
-                    if (lines[i].startsWith("$packageName|")) {
-                        lines[i] = newRule
-                        found = true
-                        break
-                    }
-                }
-                if (!found) lines.add(newRule)
-
-                val finalRules = lines.filter { it.isNotBlank() }.joinToString("\n")
-                prefs.edit().putString("filter_rules", finalRules).apply()
-
-                tvStatus.text = getString(R.string.dialog_filter_saved, appName)
-            }
-            .setNegativeButton(R.string.dialog_cancel, null)
-            .show()
+    fun showRuleEditorDialog(appName: String, packageName: String) {
+        RuleEditorDialog.show(this, lifecycleScope, appName, packageName, tvStatus)
     }
+
 }

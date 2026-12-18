@@ -31,7 +31,7 @@ class AiUndoRepository(
                 """SELECT t.id, EXISTS(
                        SELECT 1 FROM audit_log a WHERE a.transaction_id = t.id
                    ) FROM change_transaction t
-                   WHERE t.status = 'applied' AND t.applied_at IS NOT NULL
+                   WHERE t.status = 'applied' AND t.applied_at IS NOT NULL AND COALESCE(t.kind,'legacy') <> 'organizer'
                    ORDER BY COALESCE((SELECT MAX(a.id) FROM audit_log a
                        WHERE a.transaction_id = t.id), -1) DESC""",
                 emptyArray()

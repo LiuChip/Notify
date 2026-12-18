@@ -39,4 +39,6 @@ android {
 
 dependencies {
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+    testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.16.1")
 }

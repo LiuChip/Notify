@@ -2,13 +2,24 @@ package com.example.qqaihelper.ai
 
 import android.content.Context
 import com.example.qqaihelper.AiOptionsActivity
+import com.example.qqaihelper.localllm.LocalLlmManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -18,14 +29,20 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.IOException
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 任务 9：OpenAI 兼容 LlmClient 传输层（无真网，MockWebServer 4.12.0 与 OkHttp 4.12.0 对齐）。
  *
  * 行为契约：
  * - POST 到配置的 chat/completions 端点，载荷 model + messages[system,user] + temperature，
- *   Authorization: Bearer <key>，超时作用于整个调用（callTimeout）；
+ *   Authorization: Bearer <key>；首输出超时不限制首输出后的流式生成；
  * - 成功返回 choices[0].message.content；
  * - HTTP 401/500、超时、网络失败、空 choices、非 JSON 响应全部抛受控 LlmException（不崩溃），
  *   且异常消息不泄露密钥（REVIEW：密钥日志不打印 key）。
@@ -52,6 +69,95 @@ class OpenAiCompatibleClientTest {
     @After
     fun tearDown() {
         server.shutdown()
+    }
+
+    @Test fun fragmentedCallsAreAssembledByIndexAndReplayedWithMatchingResults() = runBlocking {
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody("""
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"create_","arguments":"{"}},{"index":1,"id":"b","function":{"name":"other","arguments":"{}"}}]}}]}
+
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"1","function":{"name":"schedule","arguments":"}"}}]},"finish_reason":"tool_calls"}]}
+
+            data: [DONE]
+
+        """.trimIndent()))
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL)
+        val tools = listOf(com.example.qqaihelper.agent.ToolDescription("create_schedule", """{"type":"object"}""", "新增"))
+        val history = listOf(LlmMessage("user", USER))
+        val first = client.completeAgent(SYSTEM, history, tools, 3000)
+        assertEquals(listOf(ToolCall("a1", "create_schedule", "{}"), ToolCall("b", "other", "{}")), first.toolCalls)
+        val sent = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("auto", sent.getString("tool_choice"))
+        val schema = sent.getJSONArray("tools").getJSONObject(0).getJSONObject("function")
+        assertEquals("object", schema.getJSONObject("parameters").getString("type"))
+        server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("done"))))
+        val results = first.toolCalls.map { LlmMessage("tool", "{}", toolCallId = it.id) }
+        assertEquals("done", client.completeAgent(SYSTEM, history + first + results, tools, 3000).content)
+        val messages = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages")
+        assertEquals("a1", messages.getJSONObject(2).getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+        assertEquals("tool", messages.getJSONObject(3).getString("role"))
+        assertEquals("a1", messages.getJSONObject(3).getString("tool_call_id"))
+        assertEquals("b", messages.getJSONObject(4).getString("tool_call_id"))
+    }
+
+    @Test fun firstToolDeltaStopsTheFirstOutputTimerWhileArgumentsAreStillStreaming() = runBlocking {
+        // MockWebServer throttles the request as well. Keep the first chunk bigger than
+        // the entire request so only the gap between the two response events is delayed.
+        val first = ":" + " ".repeat(2048) + "\n\n" +
+            """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"slow","function":{"name":"create_schedule","arguments":"{"}}]}}]}""" + "\n\n"
+        val rest = """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}""" + "\n\ndata: [DONE]\n\n"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(first + rest)
+            .throttleBody(first.length.toLong(), 900, TimeUnit.MILLISECONDS))
+        val tools = listOf(com.example.qqaihelper.agent.ToolDescription("create_schedule", "{}", "新增"))
+        val result = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL)
+            .completeAgent(SYSTEM, listOf(LlmMessage("user", USER)), tools, 450)
+        assertEquals(ToolCall("slow", "create_schedule", "{}"), result.toolCalls.single())
+    }
+
+    @Test fun nonStreamingToolOnlyReplyIsValidButTruncatedToolBatchIsNot() = runBlocking {
+        val call = """{"id":"call","type":"function","function":{"name":"create_schedule","arguments":"{}"}}"""
+        server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":null,"tool_calls":[$call]}}]}"""))
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL)
+        val history = listOf(LlmMessage("user", USER))
+        val tools = listOf(com.example.qqaihelper.agent.ToolDescription("create_schedule", "{}", "新增"))
+        assertEquals("call", client.completeAgent(SYSTEM, history, tools, 3000).toolCalls.single().id)
+        for (end in listOf("", """data: {"choices":[{"delta":{},"finish_reason":"length"}]}""" + "\n\ndata: [DONE]\n\n")) {
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody("""data: {"choices":[{"delta":{"tool_calls":[$call]}}]}""" + "\n\n" + end))
+            val error = runCatching { client.completeAgent(SYSTEM, history, tools, 3000) }.exceptionOrNull()
+            assertTrue(error is LlmException)
+        }
+    }
+
+    @Test fun modelListingAndChatUseSiblingResourcesForVersionBaseUrls() = runBlocking {
+        val base = server.url("/gateway/v1/?tenant=x").toString()
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"test"}]}"""))
+        server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("ready"))))
+        OpenAiModelCatalogClient().testConnection(base, API_KEY)
+        assertEquals("/gateway/v1/models?tenant=x", server.takeRequest().path)
+        assertEquals("ready", OpenAiCompatibleClient(base, API_KEY, MODEL).complete(SYSTEM, USER, 3_000))
+        assertEquals("/gateway/v1/chat/completions?tenant=x", server.takeRequest().path)
+    }
+
+    @Test fun chatResolvesBaseButDoesNotRewriteExplicitOrCustomEndpoints() = runBlocking {
+        mapOf(
+            "/v1" to "/v1/chat/completions",
+            "/" to "/chat/completions",
+            "/v1/chat/completions?tenant=x" to "/v1/chat/completions?tenant=x",
+            "/proxy/custom-inference?tenant=x" to "/proxy/custom-inference?tenant=x",
+        ).forEach { (input, expected) ->
+            server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("ready"))))
+            val client = OpenAiCompatibleClient(server.url(input).toString(), API_KEY, MODEL)
+            client.completeConversation(SYSTEM, listOf(LlmMessage("user", USER)), 3_000)
+            assertEquals(expected, server.takeRequest().path)
+        }
+    }
+
+    @Test fun slowFirstTokenUsesTheRequestedCallBudget() = runBlocking {
+        val base = OkHttpClient.Builder().readTimeout(80, TimeUnit.MILLISECONDS).build()
+        server.enqueue(MockResponse().setHeadersDelay(300, TimeUnit.MILLISECONDS)
+            .setBody("""{"choices":[{"message":{"content":"ready"}}]}"""))
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, base)
+        assertEquals("ready", client.complete(SYSTEM, USER, 3_000))
     }
 
     private fun endpoint(): String = server.url("/v1/chat/completions").toString()
@@ -127,6 +233,7 @@ class OpenAiCompatibleClientTest {
         assertEquals("user", userMessage.getString("role"))
         assertEquals(USER, userMessage.getString("content"))
         assertEquals(0.3, body.getDouble("temperature"), 1e-9)
+        assertTrue("streaming must be requested to detect the first generated content", body.getBoolean("stream"))
     }
 
     @Test
@@ -162,7 +269,112 @@ class OpenAiCompatibleClientTest {
         assertEquals("pref-model", JSONObject(recorded.body.readUtf8()).getString("model"))
     }
 
+    @Test
+    fun cloudFactoryStopsTheLocalListener() {
+        val app = RuntimeEnvironment.getApplication()
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val port = ServerSocket(0, 1, loopback).use { it.localPort }
+        val prefs = app.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().clear()
+            .putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
+            .putString(AiOptionsActivity.KEY_API_URL, endpoint())
+            .putString(AiOptionsActivity.KEY_API_KEY, API_KEY)
+            .putString(AiOptionsActivity.KEY_MODEL_NAME, MODEL)
+            .commit()
+        try {
+            assertTrue(LocalLlmManager.startServer(app, port))
+            Socket(loopback, port).use { assertTrue(it.isConnected) }
+
+            OpenAiCompatibleClient.from(app)
+
+            try {
+                Socket(loopback, port).use { fail("Local listener still accepts connections") }
+            } catch (_: ConnectException) {
+                // The listener was closed.
+            }
+        } finally {
+            LocalLlmManager.stopServer()
+        }
+    }
+
+    @Test
+    fun destroyingNotificationListenerKeepsSharedLocalServerRunning() {
+        val app = RuntimeEnvironment.getApplication()
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val port = ServerSocket(0, 1, loopback).use { it.localPort }
+        val listener = org.robolectric.Robolectric
+            .buildService(com.example.qqaihelper.QQNotificationListener::class.java).create()
+        try {
+            assertTrue(LocalLlmManager.startServer(app, port))
+            listener.destroy()
+            Socket(loopback, port).use { assertTrue(it.isConnected) }
+        } finally {
+            LocalLlmManager.stopServer()
+        }
+    }
+
+    @Test
+    fun localServerRebindsWhenConfiguredPortChanges() {
+        val app = RuntimeEnvironment.getApplication()
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val (firstPort, secondPort) = ServerSocket(0, 1, loopback).use { first ->
+            ServerSocket(0, 1, loopback).use { second -> first.localPort to second.localPort }
+        }
+        try {
+            assertTrue(LocalLlmManager.startServer(app, firstPort))
+            Socket(loopback, firstPort).use { assertTrue(it.isConnected) }
+            ServerSocket(secondPort, 1, loopback).use {
+                assertFalse(LocalLlmManager.startServer(app, secondPort))
+                Socket(loopback, firstPort).use { assertTrue(it.isConnected) }
+            }
+            assertTrue(LocalLlmManager.startServer(app, secondPort))
+            Socket(loopback, secondPort).use { assertTrue(it.isConnected) }
+            assertThrows(ConnectException::class.java) {
+                Socket(loopback, firstPort).use { }
+            }
+        } finally {
+            LocalLlmManager.stopServer()
+        }
+    }
+
+    @Test
+    fun factoryReportsOnlyTheMissingCloudSetting() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        val settings = mapOf(
+            AiOptionsActivity.KEY_API_URL to endpoint(),
+            AiOptionsActivity.KEY_API_KEY to API_KEY,
+            AiOptionsActivity.KEY_MODEL_NAME to MODEL,
+        )
+
+        for (missing in settings.keys) {
+            val editor = prefs.edit().clear()
+            settings.filterKeys { it != missing }.forEach { (key, value) -> editor.putString(key, value) }
+            editor.commit()
+            try {
+                OpenAiCompatibleClient.from(app)
+                fail("Expected a missing-setting error for $missing")
+            } catch (expected: LlmException) {
+                assertEquals("云端 API 缺少配置：$missing", expected.message)
+            }
+        }
+    }
+
     // ---------- 失败路径（受控 LlmException） ----------
+
+    @Test
+    fun malformedEndpointSurfacesSanitizedLlmException() {
+        val malformedEndpoint = "ftp://user:$API_KEY@example.test/v1/chat/completions"
+
+        val error = assertThrows(LlmException::class.java) {
+            runBlocking {
+                OpenAiCompatibleClient(malformedEndpoint, API_KEY, MODEL).complete(SYSTEM, USER, 5000)
+            }
+        }
+
+        assertEquals("LLM 端点 URL 无效", error.message)
+        assertFalse(error.stackTraceToString().contains(API_KEY))
+    }
 
     @Test
     fun http401SurfacesLlmException() {
@@ -171,29 +383,17 @@ class OpenAiCompatibleClientTest {
     }
 
     @Test
-    fun http401EchoingApiKeyIsRedactedInExceptionMessage() {
-        // 真实供应商常在 401 错误体中回显完整 key（"Incorrect API key provided: sk-…"）。
+    fun http401DoesNotExposeProviderErrorBody() {
+        // The provider can echo credentials and the user's schedule text.
         server.enqueue(
             MockResponse().setResponseCode(401)
-                .setBody("""{"error": "Incorrect API key provided: $API_KEY"}""")
+                .setBody("""{"error": "Incorrect API key provided: $API_KEY; input: $USER"}""")
         )
         try {
             runClient()
             fail("应当抛 LlmException，但调用成功了")
         } catch (expected: LlmException) {
-            // assertLlmException 语义合并到这里：消息含 401、不含密钥、且出现脱敏占位。
-            assertTrue(
-                "消息应包含 '401'，实际: ${expected.message}",
-                expected.message?.contains("401") == true
-            )
-            assertTrue(
-                "LlmException 消息不得泄露密钥，实际: ${expected.message}",
-                expected.message?.contains(API_KEY) != true
-            )
-            assertTrue(
-                "错误体片段应被脱敏（出现 «redacted»），实际: ${expected.message}",
-                expected.message?.contains("«redacted»") == true
-            )
+            assertEquals("LLM HTTP 401", expected.message)
         }
     }
 
@@ -204,11 +404,149 @@ class OpenAiCompatibleClientTest {
     }
 
     @Test
-    fun timeoutSurfacesLlmExceptionBeforeDelayedServerResponds() {
-        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse =
-                MockResponse().setBody("late").setBodyDelay(1500, TimeUnit.MILLISECONDS)
+    fun thinkingTokenDisablesFirstOutputDeadlineDuringIdleGapBeforeAnswer() = runBlocking {
+        val listener = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val thinkingEvent = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Let me think\"}}]}\n\n"
+        val answerEvents = "data: {\"choices\":[{\"delta\":{\"content\":\"Answer\"}}]}\n\ndata: [DONE]\n\n"
+        val fullBody = (thinkingEvent + answerEvents).toByteArray(Charsets.UTF_8)
+        val serverFailure = arrayOfNulls<Throwable>(1)
+        val serverThread = Thread {
+            try {
+                listener.accept().use { socket ->
+                    socket.soTimeout = 5_000
+                    val input = socket.getInputStream()
+                    fun readHttpLine(): String {
+                        val bytes = java.io.ByteArrayOutputStream()
+                        while (true) {
+                            val byte = input.read()
+                            if (byte < 0 || byte == '\n'.code) break
+                            if (byte != '\r'.code) bytes.write(byte)
+                        }
+                        return bytes.toString(Charsets.US_ASCII.name())
+                    }
+                    var requestBodyLength = 0
+                    while (true) {
+                        val line = readHttpLine()
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                            requestBodyLength = line.substringAfter(':').trim().toInt()
+                        }
+                    }
+                    var remaining = requestBodyLength
+                    val requestBuffer = ByteArray(4096)
+                    while (remaining > 0) {
+                        val read = input.read(requestBuffer, 0, minOf(remaining, requestBuffer.size))
+                        if (read < 0) error("Client closed before its request body was complete")
+                        remaining -= read
+                    }
+
+                    val output = socket.getOutputStream()
+                    output.write(
+                        ("HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: text/event-stream\r\n" +
+                            "Content-Length: ${fullBody.size}\r\n" +
+                            "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                    )
+                    output.flush()
+                    output.write(thinkingEvent.toByteArray(Charsets.UTF_8))
+                    output.flush()
+                    // Simulate a model that emits its first reasoning token, then thinks silently
+                    // for much longer than the first-output timeout before returning answer tokens.
+                    Thread.sleep(1_500)
+                    output.write(answerEvents.toByteArray(Charsets.UTF_8))
+                    output.flush()
+                }
+            } catch (failure: Throwable) {
+                serverFailure[0] = failure
+            }
+        }.apply { start() }
+
+        val sawThinking = AtomicBoolean(false)
+        val startedAt = System.nanoTime()
+        try {
+            val content = OpenAiCompatibleClient(
+                "http://127.0.0.1:${listener.localPort}/v1/chat/completions", API_KEY, MODEL
+            ).completeConversation(
+                SYSTEM,
+                listOf(LlmMessage("user", USER)),
+                timeoutMs = 300,
+                onThinking = { sawThinking.set(true) },
+            )
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+            assertEquals("Answer", content)
+            assertTrue("the first reasoning token should be surfaced", sawThinking.get())
+            assertTrue("an idle gap after the first token must not time out; elapsed=${elapsedMs}ms", elapsedMs > 300)
+        } finally {
+            listener.close()
+            serverThread.join(2_000)
         }
+        assertEquals(null, serverFailure[0])
+    }
+
+    @Test
+    fun firstResponseByteDisablesTheBudgetForLegacyNonStreamingResponses() {
+        val listener = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val responseBody = """{"choices":[{"message":{"content":"A delayed full answer"}}]}"""
+        val serverThread = Thread {
+            listener.accept().use { socket ->
+                val input = socket.getInputStream()
+                fun readHttpLine(): String {
+                    val bytes = java.io.ByteArrayOutputStream()
+                    while (true) {
+                        val byte = input.read()
+                        if (byte < 0 || byte == '\n'.code) break
+                        if (byte != '\r'.code) bytes.write(byte)
+                    }
+                    return bytes.toString(Charsets.US_ASCII.name())
+                }
+                var contentLength = 0
+                while (true) {
+                    val line = readHttpLine()
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                        contentLength = line.substringAfter(':').trim().toInt()
+                    }
+                }
+                repeat(contentLength) { if (input.read() < 0) error("incomplete test request") }
+                val output = socket.getOutputStream()
+                output.write(
+                    ("HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: application/json\r\n" +
+                        "Content-Length: ${responseBody.toByteArray().size}\r\n" +
+                        "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                )
+                output.flush()
+                output.write(responseBody.substring(0, 1).toByteArray())
+                output.flush()
+                Thread.sleep(1_500)
+                output.write(responseBody.substring(1).toByteArray())
+                output.flush()
+            }
+        }.apply { start() }
+
+        val startedAt = System.nanoTime()
+        try {
+            val result = runBlocking {
+                OpenAiCompatibleClient("http://127.0.0.1:${listener.localPort}/v1/chat/completions", API_KEY, MODEL)
+                    .complete(SYSTEM, USER, timeoutMs = 300)
+            }
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+            assertEquals("A delayed full answer", result)
+            assertTrue("body completion should exceed the first-byte budget", elapsedMs > 300)
+        } finally {
+            listener.close()
+            serverThread.join(2_000)
+        }
+    }
+
+    @Test
+    fun timeoutAppliesOnlyUntilTheFirstGeneratedStreamToken() {
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"late\"}}]}\n\n")
+                .setBodyDelay(1500, TimeUnit.MILLISECONDS)
+        )
 
         val startedAt = System.nanoTime()
         try {
@@ -219,9 +557,45 @@ class OpenAiCompatibleClientTest {
         }
         val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
         assertTrue(
-            "callTimeout 应在服务端 1500ms 延迟前提前失败，实际耗时 ${elapsedMs}ms",
+            "首个流式 token 等待超时应在服务端 1500ms 延迟前失败，实际耗时 ${elapsedMs}ms",
             elapsedMs < 1400
         )
+    }
+
+    @Test
+    fun cancellingCoroutineAbortsCallWhileReadingDelayedBody() {
+        server.enqueue(
+            MockResponse().setBody(cannedBody(contentJsonLiteral("late")))
+                // Keep the body delayed past the assertion deadline, but shorter than MockWebServer's shutdown wait.
+                .setBodyDelay(3, TimeUnit.SECONDS)
+        )
+        val responseHeadersReceived = CompletableDeferred<Unit>()
+        val callFailedWithCancellation = CompletableDeferred<Boolean>()
+        val client = OkHttpClient.Builder().eventListener(object : EventListener() {
+            override fun responseHeadersEnd(call: Call, response: Response) {
+                responseHeadersReceived.complete(Unit)
+            }
+
+            override fun callFailed(call: Call, ioe: IOException) {
+                callFailedWithCancellation.complete(call.isCanceled())
+            }
+        }).build()
+
+        runBlocking {
+            val request = launch {
+                OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, client)
+                    .complete(SYSTEM, USER, timeoutMs = 10_000)
+            }
+            withTimeout(5_000) { responseHeadersReceived.await() }
+
+            request.cancel()
+            val completedPromptly = withTimeoutOrNull(1_500) {
+                request.join()
+                true
+            }
+            assertEquals("Cancellation should release the caller before the delayed body arrives", true, completedPromptly)
+            assertTrue(withTimeout(1_500) { callFailedWithCancellation.await() })
+        }
     }
 
     @Test

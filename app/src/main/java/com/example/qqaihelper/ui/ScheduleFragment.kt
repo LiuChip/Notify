@@ -1,6 +1,7 @@
 package com.example.qqaihelper.ui
 
 import android.os.Bundle
+import android.content.Intent
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
@@ -14,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.qqaihelper.HomeActivity
+import com.example.qqaihelper.DraftInboxActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.data.AiUndoRepository
 import com.example.qqaihelper.data.AppGraph
@@ -55,7 +57,18 @@ class ScheduleFragment : Fragment() {
             startActivity(EventEditActivity.newIntent(requireContext(), eventId))
         }
         view.findViewById<MaterialButton>(R.id.scheduleCreateEvent).setOnClickListener {
-            startActivity(EventEditActivity.newIntent(requireContext()))
+            // "新建" on the schedule page creates a visible schedule item. An empty event
+            // container is intentionally not shown by the schedule list, which made the old
+            // event editor appear to do nothing after saving.
+            startActivity(ItemEditActivity.createIntent(requireContext(), 0L))
+        }
+        view.findViewById<MaterialButton>(R.id.scheduleDrafts).setOnClickListener {
+            startActivity(Intent(requireContext(), DraftInboxActivity::class.java))
+        }
+        view.findViewById<MaterialButton>(R.id.scheduleOrganize).apply {
+            isEnabled = true
+            setText(R.string.schedule_organize)
+            setOnClickListener { OrganizeDialogFragment.show(childFragmentManager) }
         }
         val resultsAdapter = ScheduleItemAdapter(viewModel::setDone, openItem)
         val list = view.findViewById<RecyclerView>(R.id.scheduleList).apply {

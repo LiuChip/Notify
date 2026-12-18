@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tools_health_action">Check built-in tools</string>
+    <string name="tools_health_summary">Tool health: %1$d healthy, %2$d stale, %3$d unknown</string>
+    <string name="tools_health_failed">Could not check built-in tools.</string>
+    <string name="tools_catalog_empty">No tools in the catalog yet.</string>
+    <string name="tools_catalog_read_error">Could not load the tool catalog.</string>
+    <string name="tools_repair_action">Repair manually</string>
+    <string name="tools_repair_save">Save for review</string>
+    <string name="tools_repair_failed">Could not read or save the repair. Check the tool status, third-party tool settings, and source size.</string>
+    <string name="tools_review_action">Review replacement</string>
+    <string name="tools_review_confirm">Approve replacement</string>
+    <string name="tools_review_details">Tool: %1$s (%2$s)\nPrevious: %3$s\nReplacement: %4$s\n\nApproval activates this replacement and records the local-device user and time. Reviewing and approving do not run the script.\n\nPrevious source:\n%5$s\n\nReplacement source:\n%6$s</string>
+    <string name="tools_review_previous_source_unavailable">The previous source is unavailable.</string>
+    <string name="tools_review_unavailable">This replacement cannot be reviewed. Its source may be unavailable or too large.</string>
+    <string name="tools_review_failed">Could not approve this replacement. Review it again.</string>
+    <string name="tools_review_success">Replacement approved.</string>
+    <string name="tools_replacement_unapproved">Replacement pending review</string>
+    <string name="tools_replacement_approved">Replacement approved · %1$s · %2$s</string>
+    <string name="tools_status_enable_action">Enable tool</string>
+    <string name="tools_status_disable_action">Disable tool</string>
+    <string name="tools_status_enabled">Tool enabled.</string>
+    <string name="tools_status_disabled">Tool disabled.</string>
+    <string name="tools_status_failed">Could not change tool status.</string>
+    <string name="tools_relearn_action">Relearn tool</string>
+    <string name="tools_relearn_success">A new version is ready for review.</string>
+    <string name="tools_relearn_failed">Relearning failed; the stale tool was preserved.</string>
+    <string name="tools_delete_action">Delete tool</string>
+    <string name="tools_delete_title">Permanently delete tool versions?</string>
+    <string name="tools_delete_message">This permanently deletes %1$d linked versions and their source files. This cannot be undone.</string>
+    <string name="tools_delete_confirm">Delete permanently</string>
+    <string name="tools_delete_success">Tool version lineage deleted.</string>
+    <string name="tools_delete_failed">Could not delete the tool lineage. Check the catalog and retry.</string>
+    <string name="tools_action_in_progress">Processing tool action…</string>
+    <dimen name="tools_review_max_height">320dp</dimen>
+    <string name="tools_pending_review_action">Review new tool</string>
+    <string name="tools_pending_review_title">Review pending tool</string>
+    <string name="tools_pending_review_details">Tool: %1$s (%2$s)
+Description: %3$s
+
+The complete source follows. Reviewing and approving do not run the script.</string>
+    <string name="tools_pending_review_acknowledgement">I reviewed the complete source and choose to approve it</string>
+    <string name="tools_pending_review_approve">Approve and enable</string>
+    <string name="tools_pending_review_reject">Reject</string>
+    <string name="tools_pending_review_approved">Tool reviewed and enabled.</string>
+    <string name="tools_pending_review_rejected">Tool rejected; its source record is retained.</string>
+    <string name="tools_pending_review_failed">Could not complete tool review. Reopen it and check the source.</string>
+    <string name="tools_pending_review_unavailable">Could not read the complete pending-tool source.</string>
+</resources>

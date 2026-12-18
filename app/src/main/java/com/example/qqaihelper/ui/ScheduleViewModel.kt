@@ -103,13 +103,19 @@ class ScheduleViewModel(
         val itemsByEvent = graph.items.queryEffective(now).groupBy { it.eventId }
         return buildList {
             graph.events.listWithSummary().forEach { summary ->
-                add(group(
-                    event = graph.events.get(summary.id),
-                    items = itemsByEvent[summary.id].orEmpty(),
-                    scheduleCount = summary.scheduleCount,
-                    taskCount = summary.taskCount,
-                    taskDoneCount = summary.taskDone
-                ))
+                // The summary view also contains empty event containers. Do not render
+                // those as schedule rows: after undoing the last item, an empty row
+                // would remain visible and contradict the empty-state indicator.
+                val items = itemsByEvent[summary.id].orEmpty()
+                if (items.isNotEmpty()) {
+                    add(group(
+                        event = graph.events.get(summary.id),
+                        items = items,
+                        scheduleCount = summary.scheduleCount,
+                        taskCount = summary.taskCount,
+                        taskDoneCount = summary.taskDone
+                    ))
+                }
             }
             itemsByEvent[null]?.let { add(group(event = null, items = it)) }
         }

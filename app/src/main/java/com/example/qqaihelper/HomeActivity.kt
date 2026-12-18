@@ -4,12 +4,17 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.app.ActivityCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.reminder.ReminderNotifier
-import com.example.qqaihelper.ui.InputFragment
+import com.example.qqaihelper.ui.ConversationFragment
 import com.example.qqaihelper.ui.ScheduleFragment
 import com.example.qqaihelper.ui.SettingsFragment
 import com.example.qqaihelper.ui.ToolsFragment
@@ -20,7 +25,7 @@ import kotlinx.coroutines.launch
  * 应用主入口：纯导航壳（任务 8，DESIGN.md:80-210 四栏结构）。
  *
  * 职责边界：
- * - 只负责四栏导航（schedule/input/tools/settings）与 fragment 容器切换，
+ * - 只负责四栏导航（日程/AI 对话/工具/设置）与 fragment 容器切换，
  *   不承载业务 UI；各栏内容由对应 Fragment 自行实现（当前为占位壳）；
  * - 生命周期注意（继承自批 0 任务 7）：
  *   - AppLogger 在此初始化（用户打开 App 后最先到达的页面）；
@@ -37,7 +42,18 @@ class HomeActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_home)
+        val root = findViewById<View>(R.id.homeRoot)
+        WindowInsetsControllerCompat(window, root).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            applySystemBarInsets(view, insets)
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
 
         // 恢复用户上次选择的语言（如果有）
         LocaleHelper.applyLanguageOnStartup(this)
@@ -104,13 +120,20 @@ class HomeActivity : BaseActivity() {
 
     private fun fragmentFor(itemId: Int): Fragment = when (itemId) {
         R.id.schedule -> ScheduleFragment()
-        R.id.input -> InputFragment()
+        R.id.chat -> ConversationFragment()
         R.id.tools -> ToolsFragment()
         R.id.settings -> SettingsFragment()
         else -> ScheduleFragment()
     }
 
     companion object {
+        internal fun applySystemBarInsets(view: View, insets: WindowInsetsCompat) {
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+        }
+
         private const val KEY_SELECTED_TAB = "home_selected_tab"
         private const val REQUEST_POST_NOTIFICATIONS = 1001
 

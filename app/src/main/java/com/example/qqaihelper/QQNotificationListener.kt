@@ -5,38 +5,44 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.example.qqaihelper.ai.DeferredLlmClient
+import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.data.AnalysisRequest
+import com.example.qqaihelper.filter.CapturedNotification
+import com.example.qqaihelper.filter.NotificationBatchProcessor
 import com.example.qqaihelper.data.InputSource
+import com.example.qqaihelper.data.RuleStats
+import android.database.sqlite.SQLiteException
+import java.time.LocalDate
+import com.example.qqaihelper.filter.BurstBatcher
+import com.example.qqaihelper.filter.FilterDecision
+import com.example.qqaihelper.filter.GenericFilter
+import com.example.qqaihelper.filter.NotificationDeduplicator
+import com.example.qqaihelper.filter.NotificationPipeline
 import com.example.qqaihelper.localllm.LocalLlmManager
 import fi.iki.elonen.NanoHTTPD
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlin.coroutines.coroutineContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * 核心服务：监听系统通知 → 关键词过滤 → 调用 AI 解析 → 写入日历或备忘录。
- *
- * 三档日程结合模式（由 AiOptionsActivity 配置）：
- * 1. MODE_NONE         不结合日程：AI 只生成智能建议
- * 2. MODE_CODE_CHECK   代码侧冲突检测：AI 生成建议后，代码查 ±30min 冲突追加警告
- * 3. MODE_AI_ANALYSIS  交给 AI 分析：把用户未来 N 天日程塞进 prompt，AI 自行判断冲突（仅云端）
+ * 核心服务：监听系统通知 → 关键词过滤 → AnalysisCoordinator 统一分析完整有效日程与画像 → 写入日历或备忘录。
  */
 class QQNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val PREFS_NAME = "app_settings"
-        private const val DEBOUNCE_WINDOW_MS = 10_000L
+        private const val WEBHOOK_DEDUPLICATION_KEY = "webhook"
         private const val AI_MAX_RETRIES = 3
         private const val AI_RETRY_DELAY_MS = 5_000L
     }
@@ -45,11 +51,33 @@ class QQNotificationListener : NotificationListenerService() {
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    private var lastMessage = ""
-    private var lastMessageTime = 0L
+    private val deduplicator = NotificationDeduplicator()
     private var webhookServer: WebhookServer? = null
     // I3 修复：SupervisorJob 防单子异常毒化整个 scope；onDestroy 显式 cancel。
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun recordRuleStats(packageName: String, day: LocalDate, delta: RuleStats) {
+        try {
+            HomeActivity.graphFor(this).ruleStats.record(packageName, day, delta)
+        } catch (_: SQLiteException) {
+            AppLogger.d("Notification statistics could not be recorded")
+        }
+    }
+
+    private val batchProcessor = NotificationBatchProcessor(
+        GenericFilter(DeferredLlmClient { OpenAiCompatibleClient.from(this) })
+    )
+    private val genericBatcher by lazy {
+        BurstBatcher<String, CapturedNotification>(serviceScope) { packageName, entries ->
+            if (!prefs.getBoolean("service_enabled", true) || !isWithinSchedule()) return@BurstBatcher
+            val current = HomeActivity.graphFor(this).captureRules.get(packageName)
+            batchProcessor.process(
+                current, entries,
+                record = { day, delta -> recordRuleStats(packageName, day, delta) },
+                deliver = { entry -> deliverMessage(entry.message, entry.app, entry.title) }
+            )
+        }
+    }
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "webhook_enabled" || key == "webhook_port" || key == "webhook_token") {
@@ -77,7 +105,7 @@ class QQNotificationListener : NotificationListenerService() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         webhookServer?.stop()
         webhookServer = null
-        LocalLlmManager.stopServer()
+        // 本地模型服务由进程内的所有分析入口共享，不随通知监听停止。
         // I3 修复：服务销毁取消在飞分析协程，杜绝孤儿协程迟到写库。
         serviceScope.cancel()
     }
@@ -120,7 +148,8 @@ class QQNotificationListener : NotificationListenerService() {
 
         try {
             webhookServer = WebhookServer(port, token) { msg ->
-                processIncomingMessage("外部插件", "外部消息", msg)
+                // Do not wait for FIFO capacity on NanoHTTPD's request thread.
+                tryDeliverWebhook(msg)
             }
             webhookServer?.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             AppLogger.d("✅ Webhook 服务器已启动，监听端口: $port")
@@ -138,87 +167,89 @@ class QQNotificationListener : NotificationListenerService() {
         if (!prefs.getBoolean("service_enabled", true)) return
         if (!isWithinSchedule()) return
 
-        val monitoredPackages = prefs.getString("monitored_packages", "")
-            ?.split(",")?.filter { it.isNotEmpty() } ?: emptyList()
-        if (!monitoredPackages.contains(packageName)) return
-
+        val day = LocalDate.now()
         val extras = sbn.notification.extras
         val title = extras.getString(Notification.EXTRA_TITLE) ?: "无标题"
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "无内容"
-        val sourceApp = resolveSourceApp(packageName)
-
-        AppLogger.d("========== 捕获到消息 ==========")
-        AppLogger.d("来源: $sourceApp | 标题: $title | 正文: $text")
-
-        processIncomingMessage(sourceApp, title, text)
+        serviceScope.launch {
+            val graph = HomeActivity.graphFor(this@QQNotificationListener)
+            val rule = graph.captureRules.get(packageName)
+            val message = "$title\n$text"
+            val route = NotificationPipeline.route(rule, message)
+            if (route == FilterDecision.DROP) return@launch
+            if (!deduplicator.accept(packageName, title, text, SystemClock.elapsedRealtime())) return@launch
+            val enabledRule = checkNotNull(rule)
+            val keywordHit = route == FilterDecision.ANALYZE && NotificationPipeline.matchesKeywords(enabledRule, message)
+            recordRuleStats(packageName, day, RuleStats(captured = 1, keywordHit = if (keywordHit) 1 else 0))
+            val sourceApp = resolveSourceApp(packageName)
+            when (route) {
+                FilterDecision.DROP -> Unit
+                FilterDecision.ANALYZE -> deliverMessage(message, sourceApp, title)
+                FilterDecision.GENERIC -> genericBatcher.enqueue(
+                    packageName, CapturedNotification(sourceApp, title, message, day)
+                )
+            }
+        }
     }
 
     // ==================== 消息处理主流程 ====================
 
-    private fun processIncomingMessage(sourceApp: String, title: String, text: String) {
+    private fun tryDeliverWebhook(text: String): Boolean {
+        val sourceApp = "外部插件"
+        val title = "外部消息"
         val fullMessage = "$title\n$text"
-
         if (!shouldProcessMessage(sourceApp, fullMessage)) {
             AppLogger.d("消息未通过关键词过滤，跳过")
-            return
+            return true
         }
 
-        val currentTime = System.currentTimeMillis()
-        if (fullMessage == lastMessage && (currentTime - lastMessageTime) <= DEBOUNCE_WINDOW_MS) {
-            AppLogger.d("重复通知，跳过 AI 请求")
-            return
+        val graph = HomeActivity.graphFor(this)
+        val request = AnalysisRequest(InputSource.NOTIFICATION, fullMessage, sourceApp, title, documentUri = null)
+        val owner = serviceScope.coroutineContext[Job]!!
+        var acceptedWork: kotlinx.coroutines.Deferred<List<Long>>? = null
+        return when (deduplicator.admit(WEBHOOK_DEDUPLICATION_KEY, title, text, SystemClock.elapsedRealtime()) {
+            acceptedWork = graph.tryEnqueueNotification(
+                request, owner, maxAttempts = AI_MAX_RETRIES, beforeAttempt = ::beforeAttempt
+            )
+            acceptedWork != null
+        }) {
+            NotificationDeduplicator.Admission.ACCEPTED -> {
+                checkNotNull(acceptedWork)
+                incrementProcessedCount()
+                true
+            }
+            NotificationDeduplicator.Admission.DUPLICATE -> {
+                AppLogger.d("重复通知，跳过 AI 请求")
+                true
+            }
+            NotificationDeduplicator.Admission.BUSY -> false
         }
-
-        lastMessage = fullMessage
-        lastMessageTime = currentTime
-
-        val count = prefs.getInt("processed_message_count", 0) + 1
-        prefs.edit().putInt("processed_message_count", count).apply()
-
-        analyzeMessage(fullMessage, sourceApp, title)
     }
 
-    // ==================== AI 调用 ====================
+    private suspend fun deliverMessage(message: String, sourceApp: String, title: String) {
+        val graph = HomeActivity.graphFor(this)
+        graph.enqueueNotification(
+            AnalysisRequest(InputSource.NOTIFICATION, message, sourceApp, title, documentUri = null),
+            owner = serviceScope.coroutineContext[Job]!!,
+            maxAttempts = AI_MAX_RETRIES,
+            beforeAttempt = ::beforeAttempt
+        )
+        incrementProcessedCount()
+    }
 
-    private fun analyzeMessage(message: String, sourceApp: String, sourceSender: String) {
-        serviceScope.launch {
-            var attempt = 0
-            var success = false
-            while (attempt < AI_MAX_RETRIES && !success) {
-                attempt++
-                val useLocal = prefs.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
-                if (!useLocal && !isNetworkAvailable()) {
-                    AppLogger.e("当前没有网络，跳过本次请求")
-                    return@launch
-                }
-                try {
-                    val graph = HomeActivity.graphFor(this@QQNotificationListener)
-                    val request = AnalysisRequest(
-                        source = InputSource.NOTIFICATION,
-                        rawContent = message,
-                        sourceApp = sourceApp,
-                        sourceSender = sourceSender,
-                        documentUri = null
-                    )
-                    val analysis = graph.analysisCoordinator.analyze(request)
-                    // analyze() 可能在服务销毁后才返回；同步 apply() 前必须再次检查，
-                    // 防止取消后的网络/模型结果迟到写入 SQLite 或注册提醒。
-                    coroutineContext.ensureActive()
-                    val result = graph.decisionApplier.apply(
-                        request, analysis.decision, graph.items.queryEffective(graph.clock.now())
-                    )
-                    AppLogger.d("统一分析完成：items=${result.itemIds.size}, draft=${result.draftId}")
-                    success = true
-                } catch (e: CancellationException) {
-                    // 取消不是失败：服务销毁时静默退出，不占重试计数。
-                    throw e
-                } catch (e: Exception) {
-                    AppLogger.e("第 $attempt 次统一分析失败: ${e.javaClass.simpleName}: ${e.message}")
-                    if (attempt < AI_MAX_RETRIES) delay(AI_RETRY_DELAY_MS)
-                }
-            }
-            if (!success) AppLogger.e("❌ 达到最大重试次数 ($AI_MAX_RETRIES)，放弃处理该消息。")
+    private suspend fun beforeAttempt(attempt: Int): Boolean {
+        if (attempt > 1) delay(AI_RETRY_DELAY_MS)
+        val useLocal = prefs.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
+        return (useLocal || isNetworkAvailable()).also { available ->
+            if (!available) AppLogger.e("当前没有网络，跳过本次请求")
         }
+    }
+
+
+    @Synchronized
+    private fun incrementProcessedCount() {
+        val count = prefs.getInt("processed_message_count", 0) + 1
+        prefs.edit().putInt("processed_message_count", count).apply()
     }
 
     // ==================== 辅助函数 ====================
