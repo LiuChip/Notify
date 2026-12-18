@@ -22,3 +22,10 @@ Please describe how you tested these changes and the results.
 - [ ] 我已经自行审查了我的代码 / I have performed a self-review of my own code
 - [ ] 我已添加必要的注释，特别是在难以理解的地方 / I have added necessary comments, especially in hard-to-understand areas
 - [ ] 我的更改没有产生新的编译警告 / My changes generate no new warnings
+
+
+## 文档与仓库卫生 / Documentation & Repository Hygiene
+- [ ] 未提交 API Key、签名、真实用户数据、设备日志或主机绝对路径
+- [ ] 未提交 build/、SDK、模拟器镜像、Docker 镜像、APK/AAB 或临时截图
+- [ ] 详细实施计划和一次性验收记录已放在关联 Issue/PR，而不是新增长期内部文档
+- [ ] 如修改了公开行为，已同步更新 README、SECURITY 或 CHANGELOG 中的稳定说明

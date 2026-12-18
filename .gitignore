@@ -17,3 +17,13 @@ local.properties
 /外源分支项目/
 # Host Python test bytecode
 __pycache__/
+# Generated Android/Gradle/native outputs and local acceptance material
+**/build/
+**/.cxx/
+**/.externalNativeBuild/
+*.apk
+*.aab
+*.log
+/test-results/
+/qa/
+/acceptance/
