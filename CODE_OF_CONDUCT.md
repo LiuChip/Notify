@@ -1,6 +1,6 @@
 # 贡献指南 (Contributing Guide)
 
-感谢您对 `messageAIHelper` 的关注！我们欢迎任何形式的贡献，无论是提交 Bug、提出新功能建议，还是直接提交代码。
+感谢您对 `Notify` 的关注！我们欢迎任何形式的贡献，无论是提交 Bug、提出新功能建议，还是直接提交代码。
 Thank you for your interest in `messageAIHelper`! We welcome any form of contribution, whether reporting a bug, suggesting a new feature, or submitting code.
 
 ## 🐛 报告 Bug / Reporting Bugs
