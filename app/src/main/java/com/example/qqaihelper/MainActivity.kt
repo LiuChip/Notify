@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.qqaihelper.ui.RuleEditorDialog
 import com.example.qqaihelper.ai.CloudModelSettings
+import com.example.qqaihelper.security.CapabilityPolicy
+import com.example.qqaihelper.security.SystemAccess
 import com.example.qqaihelper.localllm.LocalLlmManager
 
 /**
@@ -187,11 +189,7 @@ class MainActivity : BaseActivity() {
         // 弹窗正在显示时不重复弹出（onCreate 与 onResume 可能连续触发）
         if (notificationPromptShowing) return
 
-        val pkgName = packageName
-        val flat = android.provider.Settings.Secure.getString(
-            contentResolver, "enabled_notification_listeners"
-        )
-        val isEnabled = flat != null && flat.contains(pkgName)
+        val isEnabled = CapabilityPolicy.android(this).system(SystemAccess.LISTENER)
 
         if (!isEnabled) {
             notificationPromptShowing = true

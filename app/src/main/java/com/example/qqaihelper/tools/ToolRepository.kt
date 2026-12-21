@@ -34,13 +34,11 @@ class ToolRepository(
         val db = helper.writableDatabase
         db.beginTransaction()
         try {
-            val eligible = db.rawQuery(
-                "SELECT status, builtin FROM tool WHERE id=?",
-                arrayOf(id.toString()),
-            ).use { cursor ->
-                cursor.moveToFirst() && cursor.getString(0) == STATUS_NORMAL && cursor.getInt(1) == 0
+            val tool = get(id)
+            if (tool == null || tool.builtin || tool.status != STATUS_NORMAL ||
+                extension !in tool.extensions || approvalFor(id) == null) {
+                throw DocumentToolUnavailableException(extension)
             }
-            if (!eligible) throw DocumentToolUnavailableException(extension)
             val result = start()
             db.setTransactionSuccessful()
             return result

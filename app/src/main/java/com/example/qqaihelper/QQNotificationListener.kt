@@ -1,5 +1,7 @@
 package com.example.qqaihelper
 
+import com.example.qqaihelper.security.CapabilityPolicy
+
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
@@ -50,6 +52,7 @@ class QQNotificationListener : NotificationListenerService() {
     }
 
     private val deduplicator = NotificationDeduplicator()
+    private val capabilities by lazy { CapabilityPolicy.android(this) }
     // I3 修复：SupervisorJob 防单子异常毒化整个 scope；onDestroy 显式 cancel。
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -66,12 +69,12 @@ class QQNotificationListener : NotificationListenerService() {
     )
     private val genericBatcher by lazy {
         BurstBatcher<String, CapturedNotification>(serviceScope) { packageName, entries ->
-            if (!prefs.getBoolean("service_enabled", true) || !isWithinSchedule()) return@BurstBatcher
+            if (!capabilities.captureAllowed() || !isWithinSchedule()) return@BurstBatcher
             val current = HomeActivity.graphFor(this).captureRules.get(packageName)
             batchProcessor.process(
                 current, entries,
                 record = { day, delta -> recordRuleStats(packageName, day, delta) },
-                deliver = ::deliverMessage
+                deliver = { deliverMessage(packageName, it) }
             )
         }
     }
@@ -128,7 +131,7 @@ class QQNotificationListener : NotificationListenerService() {
         super.onNotificationPosted(sbn)
         val packageName = sbn?.packageName ?: return
 
-        if (!prefs.getBoolean("service_enabled", true)) return
+        if (!capabilities.captureAllowed()) return
         if (!isWithinSchedule()) return
 
         val day = LocalDate.now()
@@ -144,7 +147,7 @@ class QQNotificationListener : NotificationListenerService() {
             recordRuleStats(packageName, day, RuleStats(captured = 1, keywordHit = if (keywordHit) 1 else 0))
             when (route) {
                 FilterDecision.DROP -> Unit
-                FilterDecision.ANALYZE -> deliverMessage(entry)
+                FilterDecision.ANALYZE -> deliverMessage(packageName, entry)
                 FilterDecision.GENERIC -> genericBatcher.enqueue(packageName, entry)
             }
         }
@@ -152,19 +155,21 @@ class QQNotificationListener : NotificationListenerService() {
 
     // ==================== 消息处理主流程 ====================
 
-    private suspend fun deliverMessage(entry: CapturedNotification) {
+    private suspend fun deliverMessage(sourcePackage: String, entry: CapturedNotification) {
         val graph = HomeActivity.graphFor(this)
         graph.enqueueNotification(
             AnalysisRequest(InputSource.NOTIFICATION, entry.message, entry.app, entry.sender, documentUri = null),
             owner = serviceScope.coroutineContext[Job]!!,
             maxAttempts = AI_MAX_RETRIES,
-            beforeAttempt = ::beforeAttempt
+            beforeAttempt = { attempt -> beforeAttempt(attempt, sourcePackage) }
         )
         incrementProcessedCount()
     }
 
-    private suspend fun beforeAttempt(attempt: Int): Boolean {
+    private suspend fun beforeAttempt(attempt: Int, source: String): Boolean {
         if (attempt > 1) delay(AI_RETRY_DELAY_MS)
+        if (!capabilities.captureAllowed() || !isWithinSchedule() ||
+            HomeActivity.graphFor(this).captureRules.get(source)?.enabled != true) return false
         val useLocal = prefs.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
         return (useLocal || isNetworkAvailable()).also { available ->
             if (!available) AppLogger.e("当前没有网络，跳过本次请求")

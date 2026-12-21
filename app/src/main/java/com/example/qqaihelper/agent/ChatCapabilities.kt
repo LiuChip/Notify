@@ -1,6 +1,7 @@
 package com.example.qqaihelper.agent
 
 import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.security.CapabilityPolicy
 import java.time.DateTimeException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -15,11 +16,18 @@ internal class ChatCapabilities(
     private val requestApproval: suspend (String, String) -> Boolean,
 ) {
     private val declined = mutableSetOf<String>()
+    private val declinedFiles = mutableSetOf<String>()
 
-    suspend fun approve(name: String, title: String, summary: String): Boolean {
+    fun fileDeclined(name: String) = name in declinedFiles
+    fun writeDeclined() = "write_file" in declined
+
+    suspend fun approve(name: String, title: String, summary: String, inputFile: String? = null): Boolean {
         policy.require(name, RunPhase.CHAT)
-        if (name in declined || !requestApproval(title, summary)) {
-            declined.add(name)
+        if (name in declined || (inputFile != null && fileDeclined(inputFile))) return false
+        if (!requestApproval(title, summary)) {
+            if (name in CapabilityPolicy.PACKAGE_CHANGES) declined.addAll(CapabilityPolicy.PACKAGE_CHANGES)
+            else declined.add(name)
+            if (inputFile != null) declinedFiles.add(inputFile)
             return false
         }
         currentCoroutineContext().ensureActive()
@@ -37,6 +45,7 @@ internal class ChatCapabilities(
         },
         function("read_file", "读取当前对话工作区的 UTF-8 文字文件（最多 8 KiB），文档请使用 run_tool。", field("name")) {
             val name = it.getString("name")
+            if (fileDeclined(name)) return@function declined()
             receipt("ok", "已读取：$name。").put("text", space.text(name))
         },
         function("write_file", "经用户确认后在当前对话工作区创建或覆盖一个 UTF-8 文件。", field("name"), field("content")) {

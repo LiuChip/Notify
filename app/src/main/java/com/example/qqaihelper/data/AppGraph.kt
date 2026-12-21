@@ -3,6 +3,7 @@ package com.example.qqaihelper.data
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import com.example.qqaihelper.AppLogger
+import com.example.qqaihelper.security.CapabilityPolicy
 import com.example.qqaihelper.agent.ChangeTransactionStore
 import com.example.qqaihelper.agent.PackagedPythonRuntime
 import com.example.qqaihelper.agent.PipPackages
@@ -83,6 +84,7 @@ class AppGraph(
 
     /** 组合根持有的应用上下文（撤销入口等需要 Context 的组件复用）。 */
     val appContextValue: Context get() = appContext
+    internal val capabilities by lazy { CapabilityPolicy.android(appContext) }
 
     /** 单一数据库助手：全应用共享，避免多连接 WAL 竞争。 */
     val helper: ScheduleDbHelper = ScheduleDbHelper(appContext)
@@ -159,6 +161,14 @@ class AppGraph(
             ).route(extension) ?: throw DocumentToolUnavailableException(extension)
         }
         val script = File(tool.scriptPath)
+        fun requireCurrentTool() {
+            val live = toolRepository.get(tool.id)
+            if (live == null || live.builtin != tool.builtin || live.scriptPath != tool.scriptPath ||
+                extension !in live.extensions || !capabilities.documentAllowed(live) { toolRepository.approvalFor(it) != null }) {
+                throw DocumentToolUnavailableException(extension)
+            }
+        }
+        requireCurrentTool()
         val processStartGuard: ((() -> Process) -> Process)? = if (tool.builtin) null else { start ->
             if (toolRepository.get(tool.id)?.status != ToolRepository.STATUS_NORMAL) {
                 throw DocumentToolUnavailableException(extension)
@@ -167,8 +177,8 @@ class AppGraph(
                 toolRepository.startIfNormal(tool.id, extension, start)
             }
         }
-        val guardedStart: ((() -> Process) -> Process)? = if (chatGuard == null) processStartGuard else { start ->
-            val checked = { chatGuard(); start() }
+        val guardedStart: (() -> Process) -> Process = { start ->
+            val checked = { chatGuard?.invoke(); requireCurrentTool(); start() }
             processStartGuard?.invoke(checked) ?: checked()
         }
         val runner = openDocumentRuntime(script, tool.builtin, guardedStart)
@@ -183,10 +193,7 @@ class AppGraph(
             recovery = if (tool.builtin) null else ToolRecovery(toolRepository),
             ensureExecutionAllowed = {
                 chatGuard?.invoke()
-                if (!tool.builtin && (!thirdPartyToolPolicy.isEnabled() ||
-                        toolRepository.get(tool.id)?.status != ToolRepository.STATUS_NORMAL)) {
-                    throw DocumentToolUnavailableException(extension)
-                }
+                requireCurrentTool()
             },
         )
     }

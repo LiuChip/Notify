@@ -92,6 +92,41 @@ class ChatCapabilitiesTest {
         assertEquals(ToolRepository.STATUS_PENDING, graph.toolRepository.get(id)?.status)
     }
 
+    @Test fun declinedFileCannotBeReadThroughAnotherToolInTheSameTurn() = runBlocking {
+        space.save("sample.txt", "fixture".byteInputStream())
+        allow = false
+        assertEquals("declined", call("execute_shell", "command" to "cat sample.txt").getString("status"))
+        allow = true
+        assertEquals("declined", call("read_file", "name" to "sample.txt").getString("status"))
+        assertEquals("declined", call("run_python", "code" to "print(data)", "input_file" to "sample.txt").getString("status"))
+        assertEquals(1, prompts.size)
+        val next = ToolCatalog.chat(ChatCapabilities(graph, space, policy) { _, _ -> true }.tools(), policy)
+        assertEquals("fixture", next.dispatch("read_file", JSONObject().put("name", "sample.txt")).getString("text"))
+    }
+
+    @Test fun decliningAPackageBlocksOtherSubmissionRoutes() = runBlocking {
+        space.save("package.zip", "fixture".byteInputStream())
+        allow = false
+        assertEquals("declined", call("import_tool", "name" to "package.zip").getString("status"))
+        allow = true
+        assertEquals("declined", call("create_tool", "name" to "Reader", "extension" to "abc",
+            "description" to "Example", "source" to "print('fixture')").getString("status"))
+        assertTrue(graph.toolRepository.listByName("Reader").isEmpty())
+        assertEquals(1, prompts.size)
+    }
+
+    @Test fun toolDisabledDuringApprovalCannotOpenRuntime() = runBlocking {
+        val repo = graph.toolRepository
+        val tool = repo.create("Fixture", listOf("abc"), "test", "print('fixture')", builtin = false)
+        com.example.qqaihelper.tools.approvePendingToolForTest(repo, tool.id)
+        space.save("data.abc", "fixture".byteInputStream())
+        beforeApproval = { repo.setStatus(tool.id, ToolRepository.STATUS_STALE) }
+        graph.documentRuntimeOpenerForTests = { error("runtime must not be opened") }
+        assertEquals("unavailable", call("run_tool", "tool_id" to tool.id, "name" to "data.abc").getString("status"))
+        assertEquals(1, prompts.size)
+        assertEquals(0, repo.get(tool.id)?.useCount)
+    }
+
     @Test fun pipOnlyAcceptsRequirementsAndCannotRetryAfterDeclineViaTerminal() = runBlocking {
         for (spec in listOf("-r foo", "../local", "x@y", "https://example.org/x", "hello.whl",
             "x;date", "x[extra]", "a --index-url x", "x\nfoo", "pip", "six==1a/2", "abc ABC")) {

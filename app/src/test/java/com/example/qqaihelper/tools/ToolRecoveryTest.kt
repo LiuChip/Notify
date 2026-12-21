@@ -41,8 +41,21 @@ class ToolRecoveryTest {
         scripts.deleteRecursively()
     }
 
+    @Test fun `status alone cannot replace approval and extension checks`() {
+        val legacy = activeThirdPartyTool()
+        assertThrows(DocumentToolUnavailableException::class.java) {
+            repository.startIfNormal(legacy.id, "txt") { error("unexpected start") }
+        }
+        val tool = repository.create("reviewed", listOf("docx"), "Parse text", "source", builtin = false)
+        approvePendingToolForTest(repository, tool.id)
+        assertThrows(DocumentToolUnavailableException::class.java) {
+            repository.startIfNormal(tool.id, "pdf") { error("unexpected start") }
+        }
+    }
+
     @Test fun `stale transition is serialized with the process start boundary`() {
-        val tool = activeThirdPartyTool()
+        val tool = repository.create("reviewed", listOf("docx"), "Parse text", "source", builtin = false)
+        approvePendingToolForTest(repository, tool.id)
         val executor = Executors.newFixedThreadPool(2)
         val startEntered = CountDownLatch(1)
         val releaseStart = CountDownLatch(1)

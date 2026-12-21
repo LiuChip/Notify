@@ -1,25 +1,23 @@
 package com.example.qqaihelper.ui
 
 import android.Manifest
-import android.app.AlarmManager
-import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import com.example.qqaihelper.BaseActivity
-import com.example.qqaihelper.QQNotificationListener
+import com.example.qqaihelper.security.CapabilityPolicy
+import com.example.qqaihelper.security.SystemAccess
 import com.example.qqaihelper.R
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.snackbar.Snackbar
 
 /** Explicit permission requests and deep links for Android-only special access controls. */
 class PermissionCenterActivity : BaseActivity() {
+    private val access by lazy { CapabilityPolicy.android(this) }
     private val runtimePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         renderStatuses()
         if (result.values.any { !it }) showDeniedHint()
@@ -84,24 +82,13 @@ class PermissionCenterActivity : BaseActivity() {
         listenerStatus = findViewById(R.id.notificationListenerStatus)
         alarmStatus = findViewById(R.id.exactAlarmStatus)
         overlayStatus = findViewById(R.id.overlayPermissionStatus)
-        setRuntimeStatus(notificationStatus, R.string.permission_notification_label,
-            Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS))
-        setRuntimeStatus(microphoneStatus, R.string.permission_microphone_label, granted(Manifest.permission.RECORD_AUDIO))
-        setRuntimeStatus(calendarStatus, R.string.permission_calendar_label,
-            granted(Manifest.permission.READ_CALENDAR) && granted(Manifest.permission.WRITE_CALENDAR))
-
-        val component = ComponentName(this, QQNotificationListener::class.java).flattenToString()
-        val enabledListeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
-        setSpecialStatus(listenerStatus, R.string.permission_listener_label, component in enabledListeners)
-        val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            (getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true)
-        setSpecialStatus(alarmStatus, R.string.permission_alarm_label, exactAllowed)
-        setSpecialStatus(overlayStatus, R.string.permission_overlay_label,
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this))
+        setRuntimeStatus(notificationStatus, R.string.permission_notification_label, access.system(SystemAccess.POST_NOTIFICATIONS))
+        setRuntimeStatus(microphoneStatus, R.string.permission_microphone_label, access.system(SystemAccess.MICROPHONE))
+        setRuntimeStatus(calendarStatus, R.string.permission_calendar_label, access.system(SystemAccess.CALENDAR))
+        setSpecialStatus(listenerStatus, R.string.permission_listener_label, access.system(SystemAccess.LISTENER))
+        setSpecialStatus(alarmStatus, R.string.permission_alarm_label, access.system(SystemAccess.EXACT_ALARM))
+        setSpecialStatus(overlayStatus, R.string.permission_overlay_label, access.system(SystemAccess.OVERLAY))
     }
-
-    private fun granted(permission: String): Boolean =
-        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     private fun setRuntimeStatus(view: TextView, label: Int, granted: Boolean) {
         view.text = getString(if (granted) R.string.permission_status_granted else R.string.permission_status_missing, getString(label))
