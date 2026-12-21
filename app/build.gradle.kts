@@ -84,6 +84,7 @@ android {
     }
 
     namespace = "com.example.qqaihelper"
+    buildFeatures { buildConfig = true }
     compileSdk {
         version = release(37)
     }

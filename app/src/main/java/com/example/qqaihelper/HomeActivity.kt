@@ -68,7 +68,7 @@ class HomeActivity : BaseActivity() {
                 appGraph.ensureColdStart()
             } catch (e: Exception) {
                 // 迁移失败不崩溃：LegacyMemoMigrator 已清理半成品 DB，下次启动重试。
-                AppLogger.e("冷启动初始化失败: ${e.message}")
+                AppLogger.e("冷启动初始化失败", e)
             }
         }
 

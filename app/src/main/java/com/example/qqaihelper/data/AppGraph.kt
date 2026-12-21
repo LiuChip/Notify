@@ -501,7 +501,7 @@ class AppGraph(
                 MaintenanceScheduler.schedule(appContext)
             } catch (error: Exception) {
                 // 调度失败不阻断启动：WorkManager 会随下次冷启动重试。
-                AppLogger.e("每日维护调度失败: ${error.message}")
+                AppLogger.e("每日维护调度失败", error)
             }
             if (isDebugBuild) {
                 try {

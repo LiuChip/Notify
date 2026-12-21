@@ -18,7 +18,7 @@ internal class ModelProvider(
                 ?.toIntOrNull()?.takeIf { it in 1024..65535 }
                 ?: LocalLlmManager.DEFAULT_PORT
             if (!localRuntime.start(port)) throw LlmException("本地模型服务启动失败", kind = LlmException.Kind.CONFIGURATION)
-            return OpenAiCompatibleClient(localRuntime.endpoint(port), LOCAL_API_KEY, pluginId)
+            return OpenAiCompatibleClient(localRuntime.endpoint(port), LOCAL_API_KEY, pluginId, localModel = true)
         }
 
         // Stop the local server as soon as the saved selection is cloud, not on a later request.

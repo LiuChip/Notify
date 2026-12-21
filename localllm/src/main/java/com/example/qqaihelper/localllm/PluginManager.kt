@@ -101,7 +101,7 @@ object PluginManager {
                 dir = dir,
             )
         } catch (t: Throwable) {
-            Log.e(TAG, "解析 plugin.json 失败: ${dir.name} / ${t.message}")
+            Log.e(TAG, "解析 plugin.json 失败: " + t.javaClass.simpleName)
             null
         }
     }
@@ -124,7 +124,7 @@ object PluginManager {
         val tmp = File(root, ".tmp_${System.currentTimeMillis()}")
         tmp.deleteRecursively()
         if (!tmp.mkdirs()) {
-            Log.e(TAG, "无法创建临时目录: ${tmp.absolutePath}")
+            Log.e(TAG, "无法创建临时目录")
             return null
         }
 
@@ -142,7 +142,7 @@ object PluginManager {
                     // 防路径穿越
                     if (!out.canonicalPath.startsWith(tmp.canonicalPath + File.separator)
                         && out.canonicalPath != tmp.canonicalPath) {
-                        Log.w(TAG, "跳过可疑 zip 条目: $name")
+                        Log.w(TAG, "跳过可疑 zip 条目")
                         zis.closeEntry()
                         entry = zis.nextEntry
                         continue
@@ -182,7 +182,7 @@ object PluginManager {
                 return null
             }
             if (!meta.configFile.exists()) {
-                Log.e(TAG, "entry 指向的文件不存在: ${meta.entry}")
+                Log.e(TAG, "entry 指向的文件不存在")
                 tmp.deleteRecursively()
                 return null
             }
@@ -201,10 +201,10 @@ object PluginManager {
             } ?: return null
 
             onProgress("完成", written, zipSizeBytes)
-            Log.d(TAG, "插件安装成功: ${finalMeta.id} (${finalMeta.name})")
+            Log.d(TAG, "插件安装成功")
             finalMeta
         } catch (t: Throwable) {
-            Log.e(TAG, "安装插件失败: ${t.message}", t)
+            Log.e(TAG, "安装插件失败: " + t.javaClass.simpleName)
             tmp.deleteRecursively()
             null
         }
@@ -286,7 +286,7 @@ object PluginManager {
                 )
             }
         } catch (t: Throwable) {
-            Log.w(TAG, "读取插件包失败: " + zip.name + " / " + t.message)
+            Log.w(TAG, "读取插件包失败: " + t.javaClass.simpleName)
             null
         }
     }
@@ -303,7 +303,7 @@ object PluginManager {
                 installFromZip(context, input, zip.length(), onProgress)
             }
         } catch (t: Throwable) {
-            Log.e(TAG, "从文件安装插件失败: " + t.message, t)
+            Log.e(TAG, "从文件安装插件失败: " + t.javaClass.simpleName)
             null
         }
     }

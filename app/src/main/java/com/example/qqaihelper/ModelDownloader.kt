@@ -85,6 +85,11 @@ object ModelDownloader {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val client = OkHttpClient.Builder()
+        .followSslRedirects(false)
+        .addInterceptor { chain ->
+            if (!chain.request().url.isHttps) throw java.io.IOException("HTTPS required")
+            chain.proceed(chain.request())
+        }
         .connectTimeout(30, TimeUnit.SECONDS)
         // 高并发 + 移动网络下，60s 无数据易误判超时；放宽到 120s
         .readTimeout(120, TimeUnit.SECONDS)
@@ -310,7 +315,7 @@ object ModelDownloader {
             postFinished(dest)
         } catch (t: Throwable) {
             if (cancelled) { state = State.PAUSED; notifyProgress() }
-            else fail(t.message ?: "未知错误")
+            else fail("下载失败：" + t.javaClass.simpleName)
         }
     }
 
@@ -405,7 +410,7 @@ object ModelDownloader {
                 attempt++
             } catch (t: Throwable) {
                 attempt++
-                AppLogger.e("段 " + index + " 第 " + attempt + " 次失败: " + t.javaClass.simpleName + ": " + t.message)
+                AppLogger.e("段 " + index + " 第 " + attempt + " 次失败", t)
                 if (attempt < MAX_RETRY) delay(1000L * attempt)
             }
         }
@@ -442,7 +447,7 @@ object ModelDownloader {
             }
             true
         } catch (t: Throwable) {
-            AppLogger.e("单线程下载失败: " + t.javaClass.simpleName + ": " + t.message)
+            AppLogger.e("单线程下载失败", t)
             false
         }
     }
@@ -457,7 +462,7 @@ object ModelDownloader {
                 .build()
             client.newCall(req).execute().use { resp -> resp.code == 206 }
         } catch (t: Throwable) {
-            AppLogger.e("探测分段支持失败: ${t.message}")
+            AppLogger.e("探测分段支持失败", t)
             false
         }
     }

@@ -111,12 +111,12 @@ object ModelCatalog {
                     lastError = null
                     saveCache(context, text)
                     prefs.edit().putLong(KEY_LAST_FETCH, now).apply()
-                    Log.i(TAG, "清单已更新，共 " + list.size + " 个模型（来源: " + url.substringBefore("/resolve") + "）")
+                    Log.i(TAG, "清单已更新，共 " + list.size + " 个模型")
                     return true
                 }
             } catch (t: Throwable) {
-                lastError = t.message
-                Log.w(TAG, "清单源失败: " + t.message)
+                lastError = t.javaClass.simpleName
+                Log.w(TAG, "清单源失败: " + lastError)
             }
         }
         return cached != null
@@ -174,7 +174,7 @@ object ModelCatalog {
             if (!f.exists()) return null
             parseManifest(f.readText()).takeIf { it.isNotEmpty() }
         } catch (t: Throwable) {
-            Log.w(TAG, "读取清单缓存失败: " + t.message)
+            Log.w(TAG, "读取清单缓存失败: " + t.javaClass.simpleName)
             null
         }
     }
@@ -183,7 +183,7 @@ object ModelCatalog {
         try {
             cacheFile(context).writeText(text)
         } catch (t: Throwable) {
-            Log.w(TAG, "写入清单缓存失败: " + t.message)
+            Log.w(TAG, "写入清单缓存失败: " + t.javaClass.simpleName)
         }
     }
 

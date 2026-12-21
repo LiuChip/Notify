@@ -30,7 +30,7 @@ class BootReceiver : BroadcastReceiver() {
             com.example.qqaihelper.data.MaintenanceScheduler.schedule(context)
             AppLogger.d("✅ 开机自启：每日维护任务已重新调度")
         } catch (e: Exception) {
-            AppLogger.e("开机重排每日维护失败: ${e.message}")
+            AppLogger.e("开机重排每日维护失败", e)
         }
 
         // 0b. 开机后按数据库现状重建未来任务提醒（旧提醒不跨重启保留）。
@@ -44,7 +44,7 @@ class BootReceiver : BroadcastReceiver() {
                 .forEach(scheduler::sync)
             AppLogger.d("✅ 开机自启：未来任务提醒已重建")
         } catch (e: Exception) {
-            AppLogger.e("开机重建任务提醒失败: ${e.message}")
+            AppLogger.e("开机重建任务提醒失败", e)
         }
 
         // 1. 恢复前台服务
@@ -58,7 +58,7 @@ class BootReceiver : BroadcastReceiver() {
                 }
                 AppLogger.d("✅ 开机自启：前台服务已恢复")
             } catch (e: Exception) {
-                AppLogger.e("开机自启前台服务失败: ${e.message}")
+                AppLogger.e("开机自启前台服务失败", e)
             }
         }
 

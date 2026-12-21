@@ -114,7 +114,7 @@ class QQNotificationListener : NotificationListenerService() {
             val port = localModelPort()
             val ok = LocalLlmManager.startServer(applicationContext, port)
             AppLogger.d(
-                if (ok) "✅ 本地模型服务已启动：${LocalLlmManager.localEndpoint(port)}"
+                if (ok) "✅ 本地模型服务已启动"
                 else "❌ 本地模型服务启动失败（端口 $port 可能被占用）"
             )
         } else {

@@ -420,7 +420,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w("ToolsFragment", "Could not read tool catalog", e)
+                    Log.w("ToolsFragment", "Could not read tool catalog: ${e.javaClass.simpleName}")
                     showMessage(R.string.tools_catalog_read_error)
                     return@launch
                 }

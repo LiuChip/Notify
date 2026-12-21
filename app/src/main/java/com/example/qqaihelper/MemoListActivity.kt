@@ -190,7 +190,7 @@ class MemoListActivity : BaseActivity(), MemoAdapter.Listener {
             memoFile.writeText(content)
             AppLogger.d("✅ 备忘录已更新，剩余 " + memos.size + " 条")
         } catch (e: Exception) {
-            AppLogger.e("写入备忘录失败: " + e.message)
+            AppLogger.e("写入备忘录失败", e)
             Toast.makeText(this, getString(R.string.memo_deleted_toast, 0), Toast.LENGTH_SHORT).show()
         }
     }

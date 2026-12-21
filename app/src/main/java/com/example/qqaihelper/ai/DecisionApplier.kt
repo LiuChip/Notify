@@ -229,7 +229,7 @@ class DecisionApplier(
         // AlarmManager IPC runs only after commit; lookup/sync failure cannot replay committed work.
         result.itemIds.forEach { id ->
             runCatching { itemRepository.get(id)?.let(reminderSync) }
-                .onFailure { android.util.Log.e(TAG, "已提交条目的提醒同步失败，保留分析结果 itemId=$id", it) }
+                .onFailure { android.util.Log.e(TAG, "已提交条目的提醒同步失败，保留分析结果 itemId=$id: ${it.javaClass.simpleName}") }
         }
     }
 

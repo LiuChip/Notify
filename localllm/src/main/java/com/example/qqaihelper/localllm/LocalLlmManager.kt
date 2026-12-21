@@ -70,11 +70,11 @@ object LocalLlmManager {
             return true
         }
         if (LocalLlmEngine.get().isLoaded && loadedPluginId != plugin.id) {
-            Log.d(TAG, "切换插件: " + loadedPluginId + " -> " + plugin.id + "，释放旧引擎")
+            Log.d(TAG, "切换插件，释放旧引擎")
             LocalLlmEngine.get().release()
             loadedPluginId = null
         }
-        Log.d(TAG, "开始加载本地模型: " + plugin.id + " @ " + plugin.configFile.absolutePath)
+        Log.d(TAG, "开始加载本地模型")
         state = State.LOADING
         val start = System.currentTimeMillis()
         val ok = try {
@@ -119,10 +119,10 @@ object LocalLlmManager {
             s.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             stopServer()
             server = s
-            Log.d(TAG, "本地模型服务已启动: http://127.0.0.1:" + port + "/v1/chat/completions")
+            Log.d(TAG, "本地模型服务已启动")
             true
         } catch (t: Throwable) {
-            Log.e(TAG, "本地模型服务启动失败: " + t.message, t)
+            Log.e(TAG, "本地模型服务启动失败: " + t.javaClass.simpleName)
             false
         }
     }
@@ -132,7 +132,7 @@ object LocalLlmManager {
         try {
             server?.stop()
         } catch (t: Throwable) {
-            Log.w(TAG, "停止本地模型服务异常: " + t.message)
+            Log.w(TAG, "停止本地模型服务异常: " + t.javaClass.simpleName)
         }
         server = null
     }

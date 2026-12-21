@@ -32,7 +32,7 @@ class LocalLlmServer(
 
     override fun serve(session: IHTTPSession): Response {
         val uri = session.uri ?: "/"
-        Log.d(TAG, "本地服务收到请求: " + session.method + " " + uri)
+        Log.d(TAG, "本地服务收到请求: " + session.method)
         return try {
             when {
                 session.method == Method.POST && uri.endsWith("/chat/completions") -> handleChatCompletion(session)
@@ -40,8 +40,8 @@ class LocalLlmServer(
                 else -> json(Response.Status.NOT_FOUND, error("未知接口: " + uri))
             }
         } catch (t: Throwable) {
-            Log.e(TAG, "本地服务处理异常: " + t.message, t)
-            json(Response.Status.INTERNAL_ERROR, error(t.message ?: "internal error"))
+            Log.e(TAG, "本地服务处理异常: " + t.javaClass.simpleName)
+            json(Response.Status.INTERNAL_ERROR, error("internal error"))
         }
     }
 

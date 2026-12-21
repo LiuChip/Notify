@@ -40,7 +40,7 @@ class MaintenanceWorker(
                 helper.close()
             }
         } catch (error: Exception) {
-            AppLogger.e("每日维护失败，稍后重试: ${error.message}")
+            AppLogger.e("每日维护失败，稍后重试", error)
             Result.retry()
         }
     }

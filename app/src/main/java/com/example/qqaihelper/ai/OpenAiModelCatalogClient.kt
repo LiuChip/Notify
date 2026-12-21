@@ -40,8 +40,8 @@ class OpenAiModelCatalogClient(
     suspend fun testConnection(endpoint: String, apiKey: String): ModelEndpointResponse = request(endpoint, apiKey)
 
     private suspend fun request(endpoint: String, apiKey: String): ModelEndpointResponse {
-        val url = modelsUrl(endpoint) ?: throw ModelEndpointException("API 端点地址无效")
-        if (apiKey.isBlank()) throw ModelEndpointException("请先填写 API Key")
+        val url = modelsUrl(endpoint) ?: throw ModelEndpointException("API 端点无效，请使用 HTTPS")
+        if (apiKey.isBlank() || apiKey.trim().any { it !in '!'..'~' }) throw ModelEndpointException("请检查 API Key")
         val request = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer ${apiKey.trim()}")
@@ -49,6 +49,8 @@ class OpenAiModelCatalogClient(
             .get()
             .build()
         val client = baseClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .callTimeout(15, TimeUnit.SECONDS)
@@ -84,7 +86,7 @@ class OpenAiModelCatalogClient(
         val root = try {
             JSONObject(body)
         } catch (error: JSONException) {
-            throw ModelEndpointException("连接成功，但模型列表不是有效 JSON", error)
+            throw ModelEndpointException("连接成功，但模型列表不是有效 JSON")
         }
         val rows = root.optJSONArray("data")
             ?: throw ModelEndpointException("连接成功，但响应中没有 OpenAI 兼容的 data 模型列表")

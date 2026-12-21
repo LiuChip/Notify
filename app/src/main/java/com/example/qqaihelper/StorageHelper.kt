@@ -87,9 +87,9 @@ object StorageHelper {
             if (!privateFile.exists()) return
 
             externalFile.writeText(privateFile.readText())
-            AppLogger.d("✅ 备忘录已迁移到外部目录: ${externalFile.absolutePath}")
+            AppLogger.d("✅ 备忘录已迁移到外部目录")
         } catch (e: Exception) {
-            AppLogger.e("备忘录迁移失败: ${e.message}")
+            AppLogger.e("备忘录迁移失败", e)
         }
     }
 }

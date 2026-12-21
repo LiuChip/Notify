@@ -41,6 +41,7 @@ class OpenAiCompatibleClient(
     private val apiKey: String,
     private val model: String,
     private val baseClient: OkHttpClient = DEFAULT_CLIENT,
+    private val localModel: Boolean = false,
 ) : LlmClient {
 
     override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
@@ -92,7 +93,7 @@ class OpenAiCompatibleClient(
         }
         val request = try {
             Request.Builder()
-                .url(requireNotNull(OpenAiEndpoints.chat(endpoint)))
+                .url(requireNotNull(OpenAiEndpoints.chat(endpoint, localModel)))
                 .header("Authorization", "Bearer $apiKey")
                 .header("Accept", "text/event-stream, application/json")
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
@@ -101,6 +102,8 @@ class OpenAiCompatibleClient(
             throw LlmException("LLM 端点 URL 无效", kind = LlmException.Kind.CONFIGURATION)
         }
         val client = baseClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -221,7 +224,7 @@ class OpenAiCompatibleClient(
             val root = try {
                 JSONObject(data)
             } catch (error: JSONException) {
-                throw LlmException("LLM 流式响应不是合法 JSON", error)
+                throw LlmException("LLM 流式响应不是合法 JSON")
             }
             val choices = root.optJSONArray(KEY_CHOICES) ?: return false
             for (index in 0 until choices.length()) {
@@ -288,7 +291,7 @@ class OpenAiCompatibleClient(
         val root = try {
             JSONObject(bodyText)
         } catch (error: JSONException) {
-            throw LlmException("LLM 响应不是合法 JSON", error)
+            throw LlmException("LLM 响应不是合法 JSON")
         }
         val choices = root.optJSONArray(KEY_CHOICES)
             ?: throw LlmException("LLM 响应缺少 $KEY_CHOICES")
