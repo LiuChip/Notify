@@ -62,6 +62,7 @@ Run tests affected by a change during normal development. Broader regression run
 | --- | --- |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Toolchain, builds, and release preparation |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution process and code requirements |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community discussion and collaboration standards |
 | [SECURITY.md](SECURITY.md) | Security boundaries and vulnerability reporting |
 | [../../../docs/ACCEPTANCE-MATRIX.md](../../../docs/ACCEPTANCE-MATRIX.md) | Host, emulator, device, and release acceptance |
 | [GitHub Issues](https://github.com/LiuChip/Notify/issues) | Product requirements and task status |

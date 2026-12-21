@@ -62,6 +62,7 @@ API Key、エンドポイント秘密情報、個人データをソース、テ�
 | --- | --- |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | ツールチェーン、ビルド、リリース準備 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | コントリビューション手順とコード要件 |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | コミュニティでの議論と協力に関する規範 |
 | [SECURITY.md](SECURITY.md) | セキュリティ境界と脆弱性報告 |
 | [受け入れテスト表](../../../docs/ACCEPTANCE-MATRIX.md) | ホスト、エミュレーター、実機、リリース確認 |
 | [GitHub Issues](https://github.com/LiuChip/Notify/issues) | 製品要件とタスク状況 |

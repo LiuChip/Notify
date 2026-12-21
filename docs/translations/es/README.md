@@ -62,6 +62,7 @@ Durante el desarrollo normal, ejecuta solo las pruebas afectadas por el cambio. 
 | --- | --- |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Herramientas, compilación y preparación de Release |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Proceso de contribución y requisitos de código |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Normas de convivencia y colaboración |
 | [SECURITY.md](SECURITY.md) | Límites de seguridad e informes de vulnerabilidades |
 | [Matriz de aceptación](../../../docs/ACCEPTANCE-MATRIX.md) | Comprobaciones en host, emulador, dispositivo y Release |
 | [GitHub Issues](https://github.com/LiuChip/Notify/issues) | Requisitos y estado de las tareas |

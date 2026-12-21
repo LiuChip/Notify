@@ -83,6 +83,7 @@ docs/            # 稳定的验收矩阵与主要文档译文
 | --- | --- |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 工具链、构建和发布准备 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献流程与代码要求 |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | 社区讨论与协作行为准则 |
 | [SECURITY.md](SECURITY.md) | 安全边界与漏洞报告 |
 | [CHANGELOG.md](CHANGELOG.md) | 面向用户的版本记录 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | AppGraph 与能力图的职责边界 |

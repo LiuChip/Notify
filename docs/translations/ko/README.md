@@ -62,6 +62,7 @@ API Key, 엔드포인트 비밀 정보, 개인 앱 데이터를 소스 코드, �
 | --- | --- |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 도구 체인, 빌드, 릴리스 준비 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 기여 절차와 코드 요구 사항 |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | 커뮤니티 토론 및 협업 행동 기준 |
 | [SECURITY.md](SECURITY.md) | 보안 경계와 취약점 보고 |
 | [인수 테스트 매트릭스](../../../docs/ACCEPTANCE-MATRIX.md) | 호스트, 에뮬레이터, 실제 기기, 릴리스 검사 |
 | [GitHub Issues](https://github.com/LiuChip/Notify/issues) | 제품 요구 사항과 작업 상태 |

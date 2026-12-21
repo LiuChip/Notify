@@ -1,39 +1,22 @@
-# 贡献指南 (Contributing Guide)
+# 社区行为准则
 
-感谢您对 `Notify` 的关注！我们欢迎任何形式的贡献，无论是提交 Bug、提出新功能建议，还是直接提交代码。
-Thank you for your interest in `Notify`! We welcome any form of contribution, whether reporting a bug, suggesting a new feature, or submitting code.
+Notify 项目希望为所有参与者提供友善、尊重且有建设性的协作环境。本准则适用于 Issue、Pull Request、代码审查及项目相关讨论。
 
-## 🐛 报告 Bug / Reporting Bugs
-在提交 Bug 之前，请先搜索 [Issues](issues) 列表，确认该问题是否已被报告。如果没有，请新建一个 Issue，并尽量详细地描述：
-Before submitting a bug, please search the [Issues](issues) list to confirm if it has already been reported. If not, please create a new Issue and describe in detail:
-- 您的手机型号与 Android 版本 / Your phone model and Android version
-- 您使用的 App 版本（如 v1.0.0） / App version (e.g., v1.0.0)
-- 复现该问题的具体步骤 / Steps to reproduce the issue
-- 预期的行为与实际的行为 / Expected behavior and actual behavior
+## 我们期待的行为
 
-## 💡 提出功能建议 / Feature Requests
-我们非常欢迎新想法！请新建一个 Issue，并详细描述您希望增加的功能及其使用场景。
-We welcome new ideas! Please create a new Issue and describe in detail the feature you would like to add and its use cases.
+- 尊重不同背景、经验和观点的参与者；
+- 讨论代码、设计和证据，避免针对个人；
+- 提供清晰、诚实且便于核实的反馈；
+- 保护他人的隐私，不公开其个人信息或私下通信。
 
-## 💻 代码贡献流程 / Code Contribution Process
-我们采用标准的 GitHub Flow 协作流程 / We use the standard GitHub Flow:
-1. **Fork** 本仓库到您的账号下 / Fork this repository to your account.
-2. 从 `master` 分支创建一个新的功能分支 / Create a new feature branch from `master`.
-3. 在您的分支上进行修改，并确保代码可以正常编译 / Make changes and ensure the code compiles.
-4. 提交您的修改，并撰写清晰的 Commit Message / Commit your changes with clear messages.
-5. 将您的分支推送到您的 GitHub 仓库 / Push to your GitHub repository.
-6. 向本仓库的 `master` 分支发起 **Pull Request (PR)** / Submit a Pull Request (PR) to the `master` branch.
-7. 等待维护者 Review，并根据反馈进行修改 / Wait for review and make changes based on feedback.
+## 不可接受的行为
 
-## 🛠️ 开发环境 / Development Environment
-- Android Studio (最新稳定版 / Latest Stable)
-- Kotlin 1.9+
-- Gradle 8.0+
-- Android SDK API 26 (Android 8.0) 及以上 / and above
+- 骚扰、歧视、威胁、侮辱或持续进行不受欢迎的联系；
+- 未经同意发布个人信息、私人通信或其他敏感资料；
+- 以恶意破坏、刷屏或其他方式干扰协作。
 
-## 📜 代码规范 / Code Style
-- 请遵循 Kotlin 官方代码风格 / Follow Kotlin official code style.
-- 保持代码简洁，添加必要的注释 / Keep code clean and add necessary comments.
-- 提交前请确保没有明显的编译警告或错误 / Ensure no significant warnings or errors before committing.
+## 报告与处理
 
-再次感谢您的贡献！/ Thanks again for your contribution!
+如遇到行为问题，请使用 GitHub 提供的举报渠道联系维护者。一般缺陷和功能建议请使用项目 Issue 模板。安全漏洞请遵循 [SECURITY.md](SECURITY.md)，不要在公开 Issue 中发布可利用细节或秘密。
+
+维护者可根据情况隐藏或删除不当内容、限制讨论或停止参与权限，并会尽量说明处理原因。
