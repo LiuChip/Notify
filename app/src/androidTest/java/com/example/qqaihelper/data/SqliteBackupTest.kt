@@ -330,7 +330,7 @@ class SqliteBackupTest {
     }
 
     @Test
-    fun restoresMissingReminderRowsButDoesNotRecreateArchivedEventAlarms() {
+    fun restoresMissingReminderRowsWhilePreservingCancellationAndSkippingArchivedAlarms() {
         val eventId = insertEvent("Active")
         val archivedId = insertEvent("Archived")
         db.execSQL("UPDATE event SET status = 'archived' WHERE id = ?", arrayOf(archivedId))
@@ -344,13 +344,13 @@ class SqliteBackupTest {
         val bytes = ByteArrayOutputStream().also { SqliteBackup(context, helper).export(it) }.toByteArray()
         val result = SqliteBackup(context, helper).restore(ByteArrayInputStream(bytes))
         assertEquals(setOf(archivedItem, canceledItem), result.previousReminderItemIds)
-        assertEquals(setOf(activeItem, canceledItem), result.restoredReminderItemIds)
+        assertEquals(setOf(activeItem), result.restoredReminderItemIds)
         val persistedIds = db.rawQuery("SELECT item_id FROM reminder", null).use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getLong(0)) }
         }
         assertEquals(setOf(activeItem, canceledItem), persistedIds)
         assertEquals(2L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM reminder", null))
-        assertEquals(1L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM reminder WHERE item_id = $canceledItem AND status = 'scheduled'", null))
+        assertEquals(0L, DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM reminder WHERE item_id = $canceledItem AND status = 'scheduled'", null))
     }
 
     @Test
@@ -373,7 +373,8 @@ class SqliteBackupTest {
         put("event_id", eventId)
         put("type", "task")
         put("title", title)
-        put("due", "2099-01-01T00:00:00.000Z")
+        put("due", "")
+        put("due_at", "2099-01-01T00:00:00.000Z")
         put("created_at", "2027-01-01T00:00:00Z")
     })
 
