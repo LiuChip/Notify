@@ -148,7 +148,7 @@ class TextInputIntegrationTest {
                 )
                 for (entry in retained) {
                     expected += graph.analyzeNotification(
-                        AnalysisRequest(InputSource.NOTIFICATION, entry.message, entry.app, entry.title, null), coordinator
+                        AnalysisRequest(InputSource.NOTIFICATION, entry.message, entry.app, entry.sender, null), coordinator
                     ).single()
                 }
             }

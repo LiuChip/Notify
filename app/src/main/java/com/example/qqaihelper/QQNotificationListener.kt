@@ -1,6 +1,5 @@
 package com.example.qqaihelper
 
-import android.app.Notification
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
@@ -13,6 +12,7 @@ import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.filter.CapturedNotification
 import com.example.qqaihelper.filter.NotificationBatchProcessor
+import com.example.qqaihelper.filter.NotificationContent
 import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.RuleStats
 import android.database.sqlite.SQLiteException
@@ -74,7 +74,7 @@ class QQNotificationListener : NotificationListenerService() {
             batchProcessor.process(
                 current, entries,
                 record = { day, delta -> recordRuleStats(packageName, day, delta) },
-                deliver = { entry -> deliverMessage(entry.message, entry.app, entry.title) }
+                deliver = ::deliverMessage
             )
         }
     }
@@ -168,26 +168,20 @@ class QQNotificationListener : NotificationListenerService() {
         if (!isWithinSchedule()) return
 
         val day = LocalDate.now()
-        val extras = sbn.notification.extras
-        val title = extras.getString(Notification.EXTRA_TITLE) ?: "无标题"
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "无内容"
         serviceScope.launch {
             val graph = HomeActivity.graphFor(this@QQNotificationListener)
-            val rule = graph.captureRules.get(packageName)
-            val message = "$title\n$text"
+            val rule = graph.captureRules.get(packageName)?.takeIf { it.enabled } ?: return@launch
+            val entry = NotificationContent.extract(sbn.notification, packageName, day) ?: return@launch
+            val message = entry.message
             val route = NotificationPipeline.route(rule, message)
             if (route == FilterDecision.DROP) return@launch
-            if (!deduplicator.accept(packageName, title, text, SystemClock.elapsedRealtime())) return@launch
-            val enabledRule = checkNotNull(rule)
-            val keywordHit = route == FilterDecision.ANALYZE && NotificationPipeline.matchesKeywords(enabledRule, message)
+            if (!deduplicator.accept(packageName, entry.sender.orEmpty(), message, SystemClock.elapsedRealtime())) return@launch
+            val keywordHit = route == FilterDecision.ANALYZE && NotificationPipeline.matchesKeywords(rule, message)
             recordRuleStats(packageName, day, RuleStats(captured = 1, keywordHit = if (keywordHit) 1 else 0))
-            val sourceApp = resolveSourceApp(packageName)
             when (route) {
                 FilterDecision.DROP -> Unit
-                FilterDecision.ANALYZE -> deliverMessage(message, sourceApp, title)
-                FilterDecision.GENERIC -> genericBatcher.enqueue(
-                    packageName, CapturedNotification(sourceApp, title, message, day)
-                )
+                FilterDecision.ANALYZE -> deliverMessage(entry)
+                FilterDecision.GENERIC -> genericBatcher.enqueue(packageName, entry)
             }
         }
     }
@@ -226,10 +220,10 @@ class QQNotificationListener : NotificationListenerService() {
         }
     }
 
-    private suspend fun deliverMessage(message: String, sourceApp: String, title: String) {
+    private suspend fun deliverMessage(entry: CapturedNotification) {
         val graph = HomeActivity.graphFor(this)
         graph.enqueueNotification(
-            AnalysisRequest(InputSource.NOTIFICATION, message, sourceApp, title, documentUri = null),
+            AnalysisRequest(InputSource.NOTIFICATION, entry.message, entry.app, entry.sender, documentUri = null),
             owner = serviceScope.coroutineContext[Job]!!,
             maxAttempts = AI_MAX_RETRIES,
             beforeAttempt = ::beforeAttempt
@@ -275,9 +269,6 @@ class QQNotificationListener : NotificationListenerService() {
 
         return ScheduleWindow.isWithin(formatNow("HH:mm"), startTimeStr, endTimeStr)
     }
-
-    private fun resolveSourceApp(packageName: String): String =
-        MessageFilter.resolveSourceApp(packageName)
 
     private fun formatNow(pattern: String): String =
         SimpleDateFormat(pattern, Locale.getDefault()).format(Date())

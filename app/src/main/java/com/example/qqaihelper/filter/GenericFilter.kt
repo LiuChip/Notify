@@ -13,7 +13,7 @@ internal class GenericFilter(private val client: LlmClient) {
         val entries = JSONArray()
         messages.forEachIndexed { index, message ->
             entries.put(JSONObject().put("i", index).put("app_name", message.app)
-                .put("sender", message.title).put("content", message.message))
+                .put("sender", message.sender ?: JSONObject.NULL).put("content", message.message))
         }
         val body = JSONObject().put("rule", rule.genericPrompt.orEmpty()).put("messages", entries)
         val reply = try {

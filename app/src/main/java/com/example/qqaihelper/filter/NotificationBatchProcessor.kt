@@ -6,7 +6,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal data class CapturedNotification(val app: String, val title: String, val message: String, val day: LocalDate)
+internal data class CapturedNotification(val app: String, val sender: String?, val message: String, val day: LocalDate)
 
 internal class NotificationBatchProcessor(private val genericFilter: GenericFilter) {
     suspend fun process(

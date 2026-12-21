@@ -36,7 +36,7 @@ class NotificationBatchProcessorTest {
                     val row = messages.getJSONObject(index)
                     assertEquals(index, row.getInt("i"))
                     assertEquals(entry.app, row.getString("app_name"))
-                    assertEquals(entry.title, row.getString("sender"))
+                    assertEquals(entry.sender, row.getString("sender"))
                     assertEquals(entry.message, row.getString("content"))
                 }
                 org.junit.Assert.assertTrue(system.contains("bind {{app_name}}, {{sender}}, and {{content}}"))

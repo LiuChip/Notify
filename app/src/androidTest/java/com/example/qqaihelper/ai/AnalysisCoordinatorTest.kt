@@ -144,7 +144,7 @@ class AnalysisCoordinatorTest {
         assertEquals(listOf(mixed[0], mixed[2], malformed), delivered)
         assertTrue(profiles.listForManagement(NOW).all { it.useCount == 0L && it.lastUsed == null })
         for (entry in delivered) {
-            coordinator.analyze(request(InputSource.NOTIFICATION, entry.message, entry.app, entry.title))
+            coordinator.analyze(request(InputSource.NOTIFICATION, entry.message, entry.app, entry.sender))
         }
         assertEquals(delivered.size, fakeLlm.calls.size)
         fakeLlm.calls.zip(delivered).forEach { (call, entry) ->
