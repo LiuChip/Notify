@@ -330,7 +330,12 @@ class OpenAiImageRecognizerTest {
                 setEndDate(Time(Date(timestamp + 3_600_000)))
                 setSubjectPublicKeyInfo(SubjectPublicKeyInfo.getInstance(pair.public.encoded))
                 setExtensions(ExtensionsGenerator().apply {
-                    addExtension(Extension.subjectAlternativeName, false, GeneralNames(GeneralName(GeneralName.dNSName, "localhost")))
+                    // MockWebServer may advertise a loopback IP instead of the DNS name on Windows.
+                    addExtension(Extension.subjectAlternativeName, false, GeneralNames(arrayOf(
+                        GeneralName(GeneralName.dNSName, "localhost"),
+                        GeneralName(GeneralName.iPAddress, "127.0.0.1"),
+                        GeneralName(GeneralName.iPAddress, "::1"),
+                    )))
                 }.generate())
             }.generateTBSCertificate()
             val signature = Signature.getInstance("SHA256withECDSA").run {
