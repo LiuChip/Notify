@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 移除局域网 Webhook 消息接收和相关设置。应用启动时清理旧开关、端口和令牌。本地模型服务仍仅在本机回环地址运行。
 
 ### 文档与仓库整理 / Documentation & Repository Hygiene
+- 将本地模型模块说明和构建脚本中的产品名称更新为 Notify，并标注旧版公共存储路径的兼容用途。
 - 重写 `README.md`，按项目定位、能力、权限与数据边界、构建、仓库结构、协作规则和路线图重新编排，删除与当前实现不一致的旧说明。
 - 修正 `SECURITY.md`：补充漏洞报告、API Key、附件、工具包、Python、网络和发布安全边界；原文件中的误复制贡献指南已移除。
 - 扩充 `CONTRIBUTING.md`：明确 Issue/PR 与长期文档的分工，并记录 Android SDK、模拟器、Docker、Gradle 缓存、ADB 日志和构建产物不入库的清理原则。

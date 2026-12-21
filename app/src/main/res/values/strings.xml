@@ -245,7 +245,7 @@
 
     <!-- 存储位置提示 -->
     <string name="settings_card_storage">📁 存储位置</string>
-    <string name="storage_external_ok">✅ 正在使用外部存储（Download/messageAIHelper/），数据不会因卸载而丢失</string>
+    <string name="storage_external_ok">✅ 正在使用旧版兼容的外部存储目录 Download/messageAIHelper/，数据不会因卸载而丢失</string>
     <string name="storage_private_warn">⚠️ 当前使用私有目录，卸载 App 会丢失数据。建议点击下方按钮授予存储权限。</string>
     <string name="storage_grant">🔓 授予存储权限</string>
     <string name="storage_granted_toast">✅ 存储权限已授予</string>

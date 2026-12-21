@@ -282,7 +282,7 @@ class AppPickerDialogTest {
 
     @Test
     fun excludesSelfPackage() {
-        installApp(context.packageName, "messageAIHelper")
+        installApp(context.packageName, "Notify")
         installApp("com.tencent.mm", "微信")
 
         val dialog = AppPickerDialog(context)

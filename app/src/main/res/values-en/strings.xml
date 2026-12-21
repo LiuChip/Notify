@@ -245,7 +245,7 @@
 
     <!-- Storage location -->
     <string name="settings_card_storage">📁 Storage Location</string>
-    <string name="storage_external_ok">✅ Using external storage (Download/messageAIHelper/). Data survives uninstallation.</string>
+    <string name="storage_external_ok">✅ Using the legacy-compatible folder Download/messageAIHelper/ so data survives uninstallation.</string>
     <string name="storage_private_warn">⚠️ Currently using private directory. Data will be lost if the app is uninstalled. Tap below to grant storage permission.</string>
     <string name="storage_grant">🔓 Grant Storage Permission</string>
     <string name="storage_granted_toast">✅ Storage permission granted</string>
