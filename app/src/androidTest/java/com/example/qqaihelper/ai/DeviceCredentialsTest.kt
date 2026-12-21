@@ -2,6 +2,8 @@ package com.example.qqaihelper.ai
 
 import android.content.Context
 import android.security.NetworkSecurityPolicy
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.qqaihelper.ai.ModelCredentials.Slot
@@ -11,6 +13,15 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DeviceCredentialsTest {
+    @Test fun privateLogsAndModelFilesHaveNoShareableUri() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        for (name in listOf("app_log.txt", "model_manifest.json")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(app.filesDir, name))
+            }
+        }
+    }
+
     @Test fun actualDeviceKeySurvivesReopeningAndBothSlotsMigrate() {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val prefs = app.getSharedPreferences("model_credentials_instrumentation", Context.MODE_PRIVATE)

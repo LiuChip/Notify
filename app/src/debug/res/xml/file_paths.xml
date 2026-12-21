@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="diagnostics" path="diagnostics/" />
+    <cache-path name="image_captures" path="image-captures/" />
+    <cache-path name="audio_recordings" path="audio-recordings/" />
+    <files-path name="qa_fixtures" path="qa-fixtures/" />
+</paths>

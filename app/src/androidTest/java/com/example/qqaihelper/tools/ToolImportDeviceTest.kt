@@ -86,7 +86,8 @@ class ToolImportDeviceTest {
         HomeActivity.resetGraphForTests()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
         val graph = AppGraph(context)
-        val file = File.createTempFile("import-fixture-", ".zip", context.filesDir)
+        val fixtures = File(context.filesDir, "qa-fixtures").apply { mkdirs() }
+        val file = File.createTempFile("import-fixture-", ".zip", fixtures)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val outside = File(context.dataDir, "qa-${UUID.randomUUID()}.py")
         fun archive(script: String) {

@@ -48,7 +48,8 @@ class BackupAndBootDeviceTest {
 
     @Test fun privateUriRoundTripReplacesAlarmsAndIsRepeatable() {
         val original = task("导出前")
-        val archive = File.createTempFile("qa-backup-", ".zip", context.filesDir)
+        val fixtures = File(context.filesDir, "qa-fixtures").apply { mkdirs() }
+        val archive = File.createTempFile("qa-backup-", ".zip", fixtures)
         try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", archive)
             assertTrue(DataExporter.export(context, uri))
