@@ -245,7 +245,7 @@ class AppGraph(
         )
     }
 
-    /** 延迟到第一次分析才读取 AI 配置，冷启动和无配置测试不触网。 */
+    /** 每次分析时读取当前 AI 配置，冷启动和无配置测试不触网。 */
     val analysisCoordinator: AnalysisCoordinator by lazy {
         AnalysisCoordinator(
             items, profiles,

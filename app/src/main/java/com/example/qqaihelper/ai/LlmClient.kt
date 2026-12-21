@@ -9,8 +9,10 @@ class LlmException(
     cause: Throwable? = null,
     val kind: Kind = Kind.RESPONSE,
     val httpCode: Int? = null,
+    val timeoutStage: TimeoutStage? = null,
 ) : Exception(message, cause) {
-    enum class Kind { CONFIGURATION, NETWORK, TIMEOUT, RESPONSE }
+    enum class Kind { CONFIGURATION, NETWORK, TIMEOUT, RESPONSE, LIMIT }
+    enum class TimeoutStage { CONNECTION, FIRST_OUTPUT, IDLE, TOTAL }
 }
 
 data class LlmMessage(

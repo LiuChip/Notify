@@ -56,9 +56,9 @@ internal class ToolCallBuffer {
     }
 
     fun finish(content: String, completed: Boolean): LlmMessage {
+        if (!completed && finishReason == null) throw LlmException("模型输出中途断开")
+        if (finishReason !in setOf(null, "stop", "tool_calls")) throw LlmException("模型未完整生成响应")
         if (finishReason == "tool_calls" && byIndex.isEmpty()) invalid()
-        if (byIndex.isNotEmpty() && ((!completed && finishReason == null) ||
-            finishReason !in setOf(null, "tool_calls", "stop"))) invalid()
         val calls = byIndex.values.mapIndexed { i, parts ->
             if (i !in byIndex || parts.id.isBlank() || parts.name.isBlank()) invalid()
             ToolCall(parts.id.toString(), parts.name.toString(), parts.args.toString())

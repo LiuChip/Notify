@@ -369,7 +369,13 @@ internal fun scheduleFailureMessage(error: Exception): String = when (error) {
     is DecisionParseException -> "模型返回的日程格式不正确，未写入。请重新发送或切换模型。"
     is LlmException -> when (error.kind) {
         LlmException.Kind.CONFIGURATION -> "模型配置不可用，未写入日程。请在设置中检查端点、密钥和所选模型。"
-        LlmException.Kind.TIMEOUT -> "等待模型首个输出超时，未写入日程。请稍后重试或切换模型。"
+        LlmException.Kind.TIMEOUT -> when (error.timeoutStage) {
+            LlmException.TimeoutStage.CONNECTION -> "连接模型服务超时，未写入日程。请检查网络和端点地址。"
+            LlmException.TimeoutStage.IDLE -> "模型输出中断，等待后续内容超时，未写入日程。请稍后重试。"
+            LlmException.TimeoutStage.TOTAL -> "模型请求总时间超限，未写入日程。请缩短请求或切换模型。"
+            LlmException.TimeoutStage.FIRST_OUTPUT, null -> "等待模型首个输出超时，未写入日程。请稍后重试或切换模型。"
+        }
+        LlmException.Kind.LIMIT -> "模型请求或响应超过大小限制，未写入日程。请缩短对话或减小附件。"
         LlmException.Kind.NETWORK -> "模型连接失败，未写入日程。请检查网络和端点地址。"
         LlmException.Kind.RESPONSE -> when (val code = error.httpCode) {
             null -> "模型响应无法读取，未写入日程。请检查接口兼容性或切换模型。"
