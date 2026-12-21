@@ -5,6 +5,9 @@ import com.example.qqaihelper.data.Event
 import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ProfileFact
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONObject.NULL
@@ -70,6 +73,14 @@ type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词�
         profile: List<ProfileFact>,
         containers: List<Event>?,
         currentMillis: Long? = null,
+    ): String = user(request, modelData(effective, profile, containers),
+        currentMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) })
+
+    /** Only the ordered fields sent to the model participate in notification revalidation. */
+    internal fun modelData(
+        effective: List<Item>,
+        profile: List<ProfileFact>,
+        containers: List<Event>?
     ): String = buildString {
         append(EFFECTIVE_SECTION)
         append("共 ${effective.size} 条（全量，无筛选）\n")
@@ -93,11 +104,14 @@ type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词�
         append("共 ${profile.size} 条（最多 $PROFILE_LIMIT 条，最近接触优先）\n")
         append(profileJsonArray(profile))
         append('\n')
-        currentMillis?.let {
+    }
+
+    internal fun user(request: AnalysisRequest, data: String, time: ZonedDateTime?): String = buildString {
+        append(data)
+        time?.let {
             append("【当前时间与时区】\n")
-            val zone = java.time.ZoneId.systemDefault()
-            append("当前时间：").append(java.time.Instant.ofEpochMilli(it).atZone(zone)).append('\n')
-            append("时区：").append(zone.id).append('\n')
+            append("当前时间：").append(it).append('\n')
+            append("时区：").append(it.zone.id).append('\n')
         }
         append(INPUT_SECTION)
         append('\n')

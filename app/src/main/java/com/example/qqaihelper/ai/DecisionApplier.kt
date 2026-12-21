@@ -173,9 +173,9 @@ class DecisionApplier(
             val now = clock.now()
             val current = readContext(now)
             ensureActive()
-            // Compare the exact model-visible fields in their original order, not row revisions
-            // or exposure counters. Use the same writer transaction for validation and all writes.
-            val outcome = if (current.prompt == attempt.context.prompt) {
+            // Re-query at commit time so expired items or facts still invalidate the plan.
+            // A newly proposed deadline that has passed is rejected by applyWriting using now.
+            val outcome = if (current.matches(attempt.context)) {
                 applyInTransaction(request, attempt.decision, current.effective, current.containerIds, db, now)
             } else if (allowReplan) {
                 null

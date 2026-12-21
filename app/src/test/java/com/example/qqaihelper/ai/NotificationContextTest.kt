@@ -1,0 +1,122 @@
+package com.example.qqaihelper.ai
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.qqaihelper.data.AnalysisRequest
+import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.Clock
+import com.example.qqaihelper.data.InputSource
+import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.ScheduleTime
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class NotificationContextTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private var now = 1_800_000_000_000L
+    private val clock = object : Clock {
+        override fun now() = this@NotificationContextTest.now
+    }
+    private lateinit var graph: AppGraph
+
+    @Before fun setUp() {
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        graph = AppGraph(context, clock)
+    }
+
+    @After fun tearDown() {
+        graph.close()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+    }
+
+    @Test fun modelLatencyAloneCommitsOnceUsingTheWriteTime() {
+        val fact = graph.profiles.insert("Stable preference", 0.8, null, null, now)
+        var calls = 0
+        val ids = analyze { prompt ->
+            calls++
+            assertTrue(prompt.contains("【当前时间与时区】"))
+            assertTrue(prompt.contains("Stable preference"))
+            now += 5_000
+            graph.profiles.markUsed(fact, now)
+            create("Result")
+        }
+        assertEquals(1, calls)
+        val item = checkNotNull(graph.items.get(ids.single()))
+        assertEquals("Result", item.title)
+        assertEquals(ScheduleTime.iso(now), item.createdAt)
+        assertTrue(graph.drafts.listPending().isEmpty())
+    }
+
+    @Test fun crossingAnExistingDeadlineReplansWithTheNewEffectiveSet() {
+        analyze { create("Expiring", now + 1_000) }
+        var calls = 0
+        val ids = analyze { prompt ->
+            now += 2_000
+            if (++calls == 1) {
+                assertTrue(prompt.contains("Expiring"))
+                create("Stale")
+            } else {
+                assertFalse(prompt.contains("Expiring"))
+                create("Fresh")
+            }
+        }
+        assertEquals(2, calls)
+        assertEquals("Fresh", graph.items.get(ids.single())?.title)
+        assertTrue(graph.items.search("Stale").isEmpty())
+    }
+
+    @Test fun newDeadlineAlreadyPastAtCommitCannotBeWritten() {
+        var calls = 0
+        val ids = analyze {
+            calls++
+            val deadline = now + 1_000
+            now += 2_000
+            create("Too late", deadline)
+        }
+        assertEquals(1, calls)
+        assertTrue(ids.isEmpty())
+        assertTrue(graph.items.search("").isEmpty())
+        assertTrue(graph.drafts.listPending().isEmpty())
+    }
+
+    @Test fun profileChangesOnBothAttemptsLeaveOnlyAnUntargetedDraft() {
+        var calls = 0
+        val ids = analyze {
+            now += 100
+            graph.profiles.insert("New fact ${++calls}", 0.8, null, null, now)
+            """{"action":"update","target_event_id":42,"title":"Stale","confidence":0.9,"reason":"test"}"""
+        }
+        assertEquals(2, calls)
+        assertTrue(ids.isEmpty())
+        assertTrue(graph.items.search("").isEmpty())
+        val draft = graph.drafts.listPending().single()
+        assertTrue(JSONObject(draft.proposedJson).isNull("target_event_id"))
+        assertTrue(draft.reason.contains("重新确认"))
+    }
+
+    private fun analyze(reply: (String) -> String): List<Long> = runBlocking {
+        val client = object : LlmClient {
+            override suspend fun complete(system: String, user: String, timeoutMs: Long) = reply(user)
+        }
+        graph.analyzeNotification(
+            AnalysisRequest(InputSource.NOTIFICATION, "Synthetic", "test.app", null, null),
+            AnalysisCoordinator(graph.items, graph.profiles, client, clock)
+        )
+    }
+
+    private fun create(title: String, deadline: Long? = null) = JSONObject()
+        .put("action", "create").put("title", title).put("type", "schedule")
+        .put("confidence", 0.9).put("reason", "test")
+        .put("due_text", deadline?.let(ScheduleTime::iso)).toString()
+}

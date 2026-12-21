@@ -9,6 +9,9 @@ import com.example.qqaihelper.data.EventRepository
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemRepository
 import com.example.qqaihelper.data.ProfileRepository
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -85,12 +88,19 @@ class AnalysisCoordinator(
         val context: NotificationContext
     )
 
-    internal data class NotificationContext(
-        val prompt: String,
+    internal class NotificationContext(
+        val request: AnalysisRequest,
+        val modelData: String,
+        val time: ZonedDateTime,
         val effective: List<Item>,
         val containerIds: Set<Long>,
         val exposedProfileIds: List<Long>
-    )
+    ) {
+        // The same queued input is used throughout. Relative times refer to the planning
+        // instant, but a zone change can alter their interpretation.
+        fun matches(other: NotificationContext): Boolean =
+            time.zone == other.time.zone && modelData == other.modelData
+    }
 
     internal fun notificationContext(
         request: AnalysisRequest,
@@ -101,7 +111,8 @@ class AnalysisCoordinator(
         val containers = effective.mapNotNull { it.eventId }.distinct().sorted().mapNotNull(eventRepository::get)
         val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
         return NotificationContext(
-            AnalysisPrompt.user(request, effective, profile, containers, now), effective,
+            request, AnalysisPrompt.modelData(effective, profile, containers),
+            Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()), effective,
             containers.map { it.id }.toSet(), profile.map { it.id }
         )
     }
@@ -111,7 +122,8 @@ class AnalysisCoordinator(
         onModelReply: (List<Long>) -> Unit
     ): NotificationAttempt {
         AppLogger.d("Analyze[NOTIFICATION] 注入日程 ${context.effective.size} 条 + 画像 ${context.exposedProfileIds.size} 条")
-        val raw = llmClient.complete(AnalysisPrompt.NOTIFICATION_SYSTEM, context.prompt, FIRST_CONTENT_TIMEOUT_MS)
+        val prompt = AnalysisPrompt.user(context.request, context.modelData, context.time)
+        val raw = llmClient.complete(AnalysisPrompt.NOTIFICATION_SYSTEM, prompt, FIRST_CONTENT_TIMEOUT_MS)
         onModelReply(context.exposedProfileIds)
         return NotificationAttempt(DecisionParser.parse(raw), context)
     }
