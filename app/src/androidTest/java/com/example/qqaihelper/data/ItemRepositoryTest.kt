@@ -313,8 +313,9 @@ class ItemRepositoryTest {
     }
 
     @Test
-    fun pastDueTaskDoesNotPersistReminder() {
+    fun pastDueTaskRemainsVisibleWithoutPersistingANewReminder() {
         val id = items.create(item(type = ItemType.TASK, due = iso(NOW - 1)), NOW)
+        assertEquals(listOf(id), items.queryEffective(NOW).map { it.id })
         assertNull(reminderTrigger(id))
     }
 

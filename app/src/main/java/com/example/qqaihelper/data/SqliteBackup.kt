@@ -99,6 +99,7 @@ class SqliteBackup(
                         deleteExistingRows(target)
                         copyRows(source, target, restoring = true)
                         assertNoForeignKeyViolations(target)
+                        if (version < 6) EventArchiveRefresher.reviveOverdueTasks(target, System.currentTimeMillis())
                         restoredReminderIds = rebuildReminders(target)
                         ReminderRecoveryStore.recordRestore(target, previousReminderIds + restoredReminderIds)
                         copySequences(source, target, preserveCurrent = true)
@@ -301,7 +302,7 @@ class SqliteBackup(
         val version = manifest.optInt("databaseVersion", -1)
         if (manifest.optString("format") != FORMAT_NAME ||
             manifest.optInt("formatVersion", -1) != FORMAT_VERSION ||
-            version !in setOf(2, 3, ScheduleDbHelper.DATABASE_VERSION)
+            version !in setOf(2, 3, 5, ScheduleDbHelper.DATABASE_VERSION)
         ) {
             throw IOException("备份格式或数据库版本不受支持。")
         }
@@ -384,7 +385,8 @@ class SqliteBackup(
         val eligible = linkedMapOf<Long, String>()
         database.rawQuery(
             """SELECT id, COALESCE(next_occurrence, due) FROM v_joined_item
-               WHERE type = 'task' AND ${ItemRepository.ValidityWhere}
+               WHERE type = 'task' AND ${ItemRepository.OpenWhere}
+                 AND COALESCE(next_occurrence, due) >= ?
                  AND (event_status IS NULL OR event_status != 'archived')
                ORDER BY id""",
             arrayOf(now)

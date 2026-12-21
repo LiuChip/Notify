@@ -10,6 +10,7 @@ import com.example.qqaihelper.data.Event
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleTime
+import com.example.qqaihelper.data.isOverdueTask
 import com.example.qqaihelper.reminder.ReminderScheduler
 import java.time.Instant
 import java.time.ZoneId
@@ -34,7 +35,8 @@ data class EventGroup(
     val items: List<Item>,
     val scheduleCount: Int,
     val taskCount: Int,
-    val taskDoneCount: Int
+    val taskDoneCount: Int,
+    val overdue: Boolean = false
 )
 
 data class TodayAudit(
@@ -100,8 +102,15 @@ class ScheduleViewModel(
     }
 
     private fun loadGroups(now: Long): List<EventGroup> {
-        val itemsByEvent = graph.items.queryEffective(now).groupBy { it.eventId }
+        val nowIso = ScheduleTime.iso(now)
+        val (overdue, upcoming) = graph.items.queryEffective(now).partition { it.isOverdueTask(nowIso) }
+        val itemsByEvent = upcoming.groupBy { it.eventId }
+        val lateByEvent = overdue.groupBy { it.eventId }
         return buildList {
+            // Preserve the original event link and editing actions in both sections.
+            lateByEvent.forEach { (id, items) ->
+                add(group(id?.let(graph.events::get), items).copy(overdue = true))
+            }
             graph.events.listWithSummary().forEach { summary ->
                 // The summary view also contains empty event containers. Do not render
                 // those as schedule rows: after undoing the last item, an empty row
@@ -112,7 +121,7 @@ class ScheduleViewModel(
                         event = graph.events.get(summary.id),
                         items = items,
                         scheduleCount = summary.scheduleCount,
-                        taskCount = summary.taskCount,
+                        taskCount = summary.taskCount - lateByEvent[summary.id].orEmpty().size,
                         taskDoneCount = summary.taskDone
                     ))
                 }
@@ -122,9 +131,12 @@ class ScheduleViewModel(
     }
 
     fun setDone(id: Long, done: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            graph.items.setDone(id, done, graph.clock.now())
-            graph.items.get(id)?.let { scheduler?.sync(it) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                graph.items.setDone(id, done, graph.clock.now())
+                graph.items.get(id)?.let { scheduler?.sync(it) }
+            }
+            loadSchedule()
         }
     }
 

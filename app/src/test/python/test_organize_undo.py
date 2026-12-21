@@ -115,12 +115,18 @@ class OrganizerUndoTest(unittest.TestCase):
         self.assertEqual([(2, UNDONE, 2, 'scheduled')], self.db.execute('SELECT * FROM reminder').fetchall())
         self.assertEqual([(2,), (3,)], self.db.execute('SELECT item_id FROM reminder_recovery ORDER BY item_id').fetchall())
 
-    def test_undo_recomputes_archive_at_undo_time(self):
+    def test_undo_keeps_event_with_overdue_task_active(self):
         self.db.execute('UPDATE item SET due=? WHERE id=2', (APPLIED,))
+        self.commit({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new title'})
+        self.assertEqual({2}, self.undo())
+        self.assertEqual('active', self.row('event', 1)['status'])
+
+    def test_undo_recomputes_archive_for_finished_schedule_at_undo_time(self):
+        self.db.execute("UPDATE item SET type='schedule', due=? WHERE id=2", (APPLIED,))
         self.commit({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new title'})
         self.assertEqual('active', self.row('event', 1)['status'])
 
-        self.assertEqual({2}, self.undo())
+        self.assertEqual(set(), self.undo())  # No task reminders to reconcile.
         self.assertEqual('old event', self.row('event', 1)['title'])
         self.assertEqual('archived', self.row('event', 1)['status'])
 

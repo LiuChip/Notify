@@ -18,6 +18,7 @@ import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.data.inTransaction
+import com.example.qqaihelper.data.isOverdueTask
 import java.time.format.DateTimeParseException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -213,7 +214,10 @@ class DecisionApplier(
             audit(db, ACTION_IGNORE, null, transactionId, decision.reason, now)
             AnalysisResult(decision, emptyList(), null)
         } else {
-            applyWriting(request, decision, effectiveSnapshot, seenContainers, db, transactionId, now)
+            // An overdue task remains visible but its elapsed deadline no longer blocks new appointments.
+            val nowIso = ScheduleTime.iso(now)
+            val conflictCandidates = effectiveSnapshot.filterNot { it.isOverdueTask(nowIso) }
+            applyWriting(request, decision, conflictCandidates, seenContainers, db, transactionId, now)
         }
     }
 

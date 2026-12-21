@@ -89,6 +89,7 @@
     <string name="schedule_today_audit">Today: %1$d created · %2$d ignored · %3$d updated</string>
     <string name="schedule_today_audit_zero">Today: 0 created · 0 ignored · 0 updated</string>
     <string name="schedule_uncategorized">Uncategorized</string>
+    <string name="schedule_overdue_group">Overdue tasks · %1$s</string>
     <string name="schedule_event_active">Active</string>
     <string name="schedule_event_archived">Archived</string>
     <string name="schedule_event_summary">%1$d schedule · %2$d tasks (%3$d done)</string>

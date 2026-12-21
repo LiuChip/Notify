@@ -111,7 +111,7 @@ class AnalysisCoordinator(
         val containers = effective.mapNotNull { it.eventId }.distinct().sorted().mapNotNull(eventRepository::get)
         val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
         return NotificationContext(
-            request, AnalysisPrompt.modelData(effective, profile, containers),
+            request, AnalysisPrompt.modelData(effective, profile, containers, now),
             Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()), effective,
             containers.map { it.id }.toSet(), profile.map { it.id }
         )

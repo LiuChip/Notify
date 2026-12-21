@@ -89,6 +89,7 @@
     <string name="schedule_today_audit">今日新增 %1$d 条 · 忽略 %2$d 条 · 修改 %3$d 条</string>
     <string name="schedule_today_audit_zero">今日新增 0 条 · 忽略 0 条 · 修改 0 条</string>
     <string name="schedule_uncategorized">未归类</string>
+    <string name="schedule_overdue_group">逾期待办 · %1$s</string>
     <string name="schedule_event_active">进行中</string>
     <string name="schedule_event_archived">已归档</string>
     <string name="schedule_event_summary">%1$d 个日程 · %2$d 个任务（已完成 %3$d）</string>

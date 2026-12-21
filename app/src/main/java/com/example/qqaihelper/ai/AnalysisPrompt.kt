@@ -5,6 +5,8 @@ import com.example.qqaihelper.data.Event
 import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ProfileFact
+import com.example.qqaihelper.data.ScheduleTime
+import com.example.qqaihelper.data.isOverdueTask
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -73,18 +75,21 @@ type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词�
         profile: List<ProfileFact>,
         containers: List<Event>?,
         currentMillis: Long? = null,
-    ): String = user(request, modelData(effective, profile, containers),
-        currentMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) })
+    ): String = user(
+        request, modelData(effective, profile, containers, currentMillis),
+        currentMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) }
+    )
 
     /** Only the ordered fields sent to the model participate in notification revalidation. */
     internal fun modelData(
         effective: List<Item>,
         profile: List<ProfileFact>,
-        containers: List<Event>?
+        containers: List<Event>?,
+        currentMillis: Long?
     ): String = buildString {
         append(EFFECTIVE_SECTION)
         append("共 ${effective.size} 条（全量，无筛选）\n")
-        append(itemJsonArray(effective, containers != null))
+        append(itemJsonArray(effective, containers != null, currentMillis?.let(ScheduleTime::iso)))
         append('\n')
         if (containers != null) {
             append(CONTAINER_SECTION).append('\n')
@@ -126,7 +131,7 @@ type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词�
     }
 
     /** 有效日程 JSON 数组：id/type/title/due/next_occurrence/rrule/event_id。 */
-    private fun itemJsonArray(items: List<Item>, notification: Boolean): String = JSONArray().apply {
+    private fun itemJsonArray(items: List<Item>, notification: Boolean, nowIso: String?): String = JSONArray().apply {
         items.forEach { item ->
             put(
                 JSONObject().apply {
@@ -137,6 +142,8 @@ type 取 schedule、task、memo 或 null。due_raw 摘录原文中的时间词�
                     put("next_occurrence", item.nextOccurrence ?: NULL)
                     put("rrule", item.rrule ?: NULL)
                     put("event_id", item.eventId ?: NULL)
+                    // Crossing a task deadline changes the decision context even though the row stays visible.
+                    if (nowIso != null && item.isOverdueTask(nowIso)) put("overdue", true)
                     if (notification) {
                         put("content", item.content ?: NULL)
                         put("due_inferred", item.dueInferred)

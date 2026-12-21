@@ -68,3 +68,7 @@ data class Item(
     val createdAt: String,
     val updatedAt: String?
 )
+
+/** UTC timestamps have fixed width. A recurring task uses its next occurrence. */
+internal fun Item.isOverdueTask(nowIso: String): Boolean =
+    type == ItemType.TASK && !done && !dueInferred && (nextOccurrence ?: due) < nowIso

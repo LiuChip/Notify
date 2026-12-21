@@ -27,9 +27,9 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
          * [EffectiveSql] 与 [EventArchiveRefresher] 都从这里构建，避免谓词漂移。
          * `?` 绑定 epoch `now` 转换后的规范化 ISO-8601 UTC 字符串。
          */
-        internal const val ValidityWhere: String =
-            "deleted_at IS NULL AND merged_into IS NULL AND done = 0 " +
-                "AND COALESCE(next_occurrence, due) >= ?"
+        internal const val OpenWhere = "deleted_at IS NULL AND merged_into IS NULL AND done = 0"
+        internal const val ValidityWhere =
+            "$OpenWhere AND (type = 'task' OR COALESCE(next_occurrence, due) >= ?)"
 
         /**
          * 唯一有效集 SQL（design-notes:96-100 / DESIGN.md:1274-1279）。
@@ -42,7 +42,7 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
                 " ORDER BY COALESCE(next_occurrence, due), id"
     }
 
-    /** 全部有效条目（未过期、未完成、未软删、未合并、事件未归档），无截断。 */
+    /** 逾期待办保留到完成或移除。已结束的日程和备忘只在历史查询中返回。 */
     fun queryEffective(now: Long): List<Item> {
         val nowIso = ScheduleTime.iso(now)
         return helper.readableDatabase.rawQuery(EffectiveSql, arrayOf(nowIso)).use { cursor ->

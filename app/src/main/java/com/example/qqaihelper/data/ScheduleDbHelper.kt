@@ -195,7 +195,7 @@ class ScheduleDbHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..4 && newVersion == DATABASE_VERSION) {
+        require(oldVersion in 1 until DATABASE_VERSION && newVersion == DATABASE_VERSION) {
             "Unsupported schedule database upgrade: $oldVersion -> $newVersion"
         }
         if (oldVersion < 3) upgradeOrganizerMetadata(db)
@@ -208,6 +208,7 @@ class ScheduleDbHelper(
             }
         }
         if (oldVersion < 5) db.execSQL("ALTER TABLE tool ADD COLUMN recovery_reason TEXT")
+        if (oldVersion in 2..5) EventArchiveRefresher.reviveOverdueTasks(db, System.currentTimeMillis())
     }
 
     private fun upgradeOrganizerMetadata(db: SQLiteDatabase) {
@@ -304,6 +305,6 @@ class ScheduleDbHelper(
 
     companion object {
         const val DATABASE_NAME = "schedule.db"
-        const val DATABASE_VERSION = 5
+        const val DATABASE_VERSION = 6
     }
 }

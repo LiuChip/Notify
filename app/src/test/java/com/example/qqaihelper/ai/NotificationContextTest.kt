@@ -36,6 +36,7 @@ class NotificationContextTest {
     }
 
     @After fun tearDown() {
+        com.example.qqaihelper.HomeActivity.resetGraphForTests()
         graph.close()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
     }
@@ -90,6 +91,27 @@ class NotificationContextTest {
         assertTrue(graph.drafts.listPending().isEmpty())
     }
 
+    @Test fun overdueTaskRemainsInContextButCrossingItsDeadlineReplansOnce() {
+        val due = now + 1_000
+        val task = analyze { create("Submit", due, "task") }.single()
+        var calls = 0
+        val ids = analyze { prompt ->
+            assertTrue(prompt.contains("Submit"))
+            now += 2_000
+            if (++calls == 1) {
+                assertFalse(prompt.contains("\"overdue\":true"))
+                create("Stale")
+            } else {
+                assertTrue(prompt.contains("\"overdue\":true"))
+                // An elapsed task deadline should not block a meeting in the next hour.
+                create("Fresh", now + 60_000)
+            }
+        }
+        assertEquals(2, calls)
+        assertEquals("Fresh", graph.items.get(ids.single())?.title)
+        assertEquals(listOf(task, ids.single()), graph.items.queryEffective(now).map { it.id })
+    }
+
     @Test fun profileChangesOnBothAttemptsLeaveOnlyAnUntargetedDraft() {
         var calls = 0
         val ids = analyze {
@@ -115,8 +137,8 @@ class NotificationContextTest {
         )
     }
 
-    private fun create(title: String, deadline: Long? = null) = JSONObject()
-        .put("action", "create").put("title", title).put("type", "schedule")
+    private fun create(title: String, deadline: Long? = null, type: String = "schedule") = JSONObject()
+        .put("action", "create").put("title", title).put("type", type)
         .put("confidence", 0.9).put("reason", "test")
         .put("due_text", deadline?.let(ScheduleTime::iso)).toString()
 }

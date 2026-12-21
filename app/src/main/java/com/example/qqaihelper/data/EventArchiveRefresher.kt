@@ -30,6 +30,18 @@ internal object EventArchiveRefresher {
         ) != '$EVENT_ARCHIVE_ACTION'
     """.trimIndent()
 
+    /** Repair pre-v6 automatic archives once, including when restoring an older backup. */
+    fun reviveOverdueTasks(db: SQLiteDatabase, now: Long) {
+        db.execSQL(
+            """UPDATE event SET status = 'active'
+               WHERE status = 'archived' AND id IN (
+                 SELECT event_id FROM item WHERE type = 'task' AND ${ItemRepository.OpenWhere}
+                   AND COALESCE(next_occurrence, due) < ?
+               ) AND ${notManuallyArchived("event.id")}""",
+            arrayOf(ScheduleTime.iso(now))
+        )
+    }
+
     fun refresh(db: SQLiteDatabase, eventId: Long?, nowMillis: Long): Boolean {
         if (eventId == null) return false
         val nowIso = ScheduleTime.iso(nowMillis)

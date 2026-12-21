@@ -37,8 +37,10 @@ class BootReceiver : BroadcastReceiver() {
         try {
             val graph = HomeActivity.graphFor(context)
             val scheduler = com.example.qqaihelper.reminder.ReminderScheduler(context)
-            graph.items.queryEffective(System.currentTimeMillis())
-                .filter { it.type == com.example.qqaihelper.data.ItemType.TASK }
+            val now = System.currentTimeMillis()
+            val nowIso = com.example.qqaihelper.data.ScheduleTime.iso(now)
+            graph.items.queryEffective(now)
+                .filter { it.type == com.example.qqaihelper.data.ItemType.TASK && (it.nextOccurrence ?: it.due) > nowIso }
                 .forEach(scheduler::sync)
             AppLogger.d("✅ 开机自启：未来任务提醒已重建")
         } catch (e: Exception) {

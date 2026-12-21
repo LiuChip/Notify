@@ -76,8 +76,7 @@ class MaintenanceRepository(
            AND id IN (SELECT DISTINCT event_id FROM item WHERE event_id IS NOT NULL)
            AND id NOT IN (
                SELECT DISTINCT event_id FROM item
-               WHERE event_id IS NOT NULL AND deleted_at IS NULL AND merged_into IS NULL
-                 AND done = 0 AND COALESCE(next_occurrence, due) >= ?
+               WHERE event_id IS NOT NULL AND ${ItemRepository.ValidityWhere}
            )""", arrayOf(nowIso)
     )
 
@@ -87,8 +86,7 @@ class MaintenanceRepository(
            AND ${EventArchiveRefresher.notManuallyArchived("event.id")}
            AND id IN (
                SELECT DISTINCT event_id FROM item
-               WHERE event_id IS NOT NULL AND deleted_at IS NULL AND merged_into IS NULL
-                 AND done = 0 AND COALESCE(next_occurrence, due) >= ?
+               WHERE event_id IS NOT NULL AND ${ItemRepository.ValidityWhere}
            )""", arrayOf(nowIso)
     )
 

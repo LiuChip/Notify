@@ -35,7 +35,7 @@ class OrganizeEffectiveItemsTest(unittest.TestCase):
                 (1, "Future", 1, LATER, None, "task", 0, None, None),
                 (2, "Repeating", 1, EARLIER, NOW, "schedule", 0, None, None),
                 (3, "At cutoff", None, NOW, None, "memo", 0, None, None),
-                (4, "Expired", 1, EARLIER, None, "task", 0, None, None),
+                (4, "Overdue", 1, EARLIER, None, "task", 0, None, None),
                 (5, "Older next occurrence", 1, LATER, EARLIER, "schedule", 0, None, None),
                 (6, "Archived", 2, LATER, None, "task", 0, None, None),
                 (7, "Done", 1, LATER, None, "task", 1, None, None),
@@ -57,8 +57,8 @@ class OrganizeEffectiveItemsTest(unittest.TestCase):
         reply = self.run_tool(NOW)
         self.assertIs(reply["ok"], True)
         items = reply["items"]
-        self.assertEqual([row["id"] for row in items], [2, 3, 1, *range(10, 90)])
-        self.assertEqual(items[0], {"id": 2, "title": "Repeating", "event_id": 1,
+        self.assertEqual([row["id"] for row in items], [4, 2, 3, 1, *range(10, 90)])
+        self.assertEqual(items[1], {"id": 2, "title": "Repeating", "event_id": 1,
                                     "due": EARLIER, "next_occurrence": NOW,
                                     "rrule": "FREQ=DAILY", "type": "SCHEDULE", "done": False})
 
