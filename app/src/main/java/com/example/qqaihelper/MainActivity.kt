@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.qqaihelper.ui.RuleEditorDialog
+import com.example.qqaihelper.ai.CloudModelSettings
 import com.example.qqaihelper.localllm.LocalLlmManager
 
 /**
@@ -41,7 +42,8 @@ class MainActivity : BaseActivity() {
     private var isPasswordVisible = false
 
     private lateinit var initialApiUrl: String
-    private lateinit var initialApiKey: String
+    private val cloud by lazy { CloudModelSettings(prefs) }
+    private lateinit var clearKey: CheckBox
     private lateinit var initialModel: String
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,11 +58,10 @@ class MainActivity : BaseActivity() {
         prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
 
         etApiUrl.setText(prefs.getString("api_url", ""))
-        etApiKey.setText(prefs.getString("api_key", ""))
+        clearKey = bindModelKeyOptions(cloud, etApiKey)
         etModel.setText(prefs.getString("model_name", ""))
 
         initialApiUrl = etApiUrl.text.toString()
-        initialApiKey = etApiKey.text.toString()
         initialModel = etModel.text.toString()
 
         findViewById<ImageButton>(R.id.btnToggleApiKey).setOnClickListener {
@@ -74,8 +75,7 @@ class MainActivity : BaseActivity() {
         }
 
         findViewById<Button>(R.id.btnSave).setOnClickListener {
-            saveConfig()
-            tvStatus.text = getString(R.string.config_saved_toast)
+            if (saveConfig()) tvStatus.text = getString(R.string.config_saved_toast)
         }
 
         val switchService = findViewById<Switch>(R.id.switchService)
@@ -121,7 +121,7 @@ class MainActivity : BaseActivity() {
 
     private fun hasUnsavedChanges(): Boolean {
         return etApiUrl.text.toString() != initialApiUrl ||
-                etApiKey.text.toString() != initialApiKey ||
+                etApiKey.text.isNotEmpty() || clearKey.isChecked ||
                 etModel.text.toString() != initialModel
     }
 
@@ -130,8 +130,7 @@ class MainActivity : BaseActivity() {
             .setTitle(R.string.unsaved_title)
             .setMessage(R.string.unsaved_msg_config)
             .setPositiveButton(R.string.unsaved_save) { _, _ ->
-                saveConfig()
-                finish()
+                if (saveConfig()) finish()
             }
             .setNegativeButton(R.string.unsaved_discard) { _, _ ->
                 finish()
@@ -140,15 +139,18 @@ class MainActivity : BaseActivity() {
             .show()
     }
 
-    private fun saveConfig() {
-        prefs.edit()
-            .putString("api_url", etApiUrl.text.toString().trim())
-            .putString("api_key", etApiKey.text.toString().trim())
-            .putString("model_name", etModel.text.toString().trim())
-            .apply()
+    private fun saveConfig(): Boolean {
+        if (!cloud.save(etApiUrl.text.toString().trim(), etApiKey.text.toString().trim(),
+                etModel.text.toString().trim(), clearKey.isChecked)) {
+            tvStatus.setText(R.string.config_key_error)
+            Toast.makeText(this, R.string.config_key_error, Toast.LENGTH_LONG).show()
+            return false
+        }
+        etApiKey.text.clear()
+        clearKey = bindModelKeyOptions(cloud, etApiKey)
         initialApiUrl = etApiUrl.text.toString()
-        initialApiKey = etApiKey.text.toString()
         initialModel = etModel.text.toString()
+        return true
     }
 
     private fun checkAndRequestPermissions() {

@@ -14,6 +14,7 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.ai.DiscoveredModel
+import com.example.qqaihelper.ai.CloudModelSettings
 import com.example.qqaihelper.ai.ModelEndpointException
 import com.example.qqaihelper.ai.OpenAiModelCatalogClient
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -27,6 +28,8 @@ import kotlinx.coroutines.launch
 class ModelEndpointActivity : BaseActivity() {
     private val preferences by lazy { getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE) }
     private val catalogClient by lazy { OpenAiModelCatalogClient() }
+    private val cloud by lazy { CloudModelSettings(preferences) }
+    private lateinit var clearKey: android.widget.CheckBox
     private lateinit var endpointInput: TextInputEditText
     private lateinit var keyInput: TextInputEditText
     private lateinit var modelInput: TextInputEditText
@@ -53,14 +56,14 @@ class ModelEndpointActivity : BaseActivity() {
 
         val loaded = readValues()
         endpointInput.setText(loaded.endpoint)
-        keyInput.setText(loaded.apiKey)
+        clearKey = bindModelKeyOptions(cloud, keyInput)
         modelInput.setText(loaded.model)
         initialValues = loaded
 
         connectionButton.setOnClickListener { runEndpointRequest(discover = false) }
         discoveryButton.setOnClickListener { runEndpointRequest(discover = true) }
         findViewById<View>(R.id.modelEndpointSave).setOnClickListener {
-            saveValues()
+            if (!saveValues()) return@setOnClickListener
             Snackbar.make(findViewById(R.id.modelEndpointSave), "模型设置已保存", Snackbar.LENGTH_SHORT).show()
             finish()
         }
@@ -77,7 +80,7 @@ class ModelEndpointActivity : BaseActivity() {
 
     private fun readValues() = EndpointValues(
         preferences.getString(AiOptionsActivity.KEY_API_URL, "").orEmpty(),
-        preferences.getString(AiOptionsActivity.KEY_API_KEY, "").orEmpty(),
+        "",
         preferences.getString(AiOptionsActivity.KEY_MODEL_NAME, "").orEmpty(),
     )
 
@@ -87,25 +90,24 @@ class ModelEndpointActivity : BaseActivity() {
         modelInput.text?.toString()?.trim().orEmpty(),
     )
 
-    private fun saveValues() {
+    private fun saveValues(): Boolean {
         val values = currentValues()
-        preferences.edit()
-            .putString(AiOptionsActivity.KEY_API_URL, values.endpoint)
-            .putString(AiOptionsActivity.KEY_API_KEY, values.apiKey)
-            .putString(AiOptionsActivity.KEY_MODEL_NAME, values.model)
-            .apply()
-        initialValues = values
+        if (!cloud.save(values.endpoint, values.apiKey, values.model, clearKey.isChecked)) {
+            Snackbar.make(findViewById(R.id.modelEndpointSave), R.string.config_key_error, Snackbar.LENGTH_LONG).show()
+            return false
+        }
+        return true
     }
 
     private fun handleBack() {
-        if (currentValues() == initialValues) {
+        if (currentValues() == initialValues && !clearKey.isChecked) {
             finish()
             return
         }
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.unsaved_title)
             .setMessage(R.string.unsaved_msg_config)
-            .setPositiveButton(R.string.unsaved_save) { _, _ -> saveValues(); finish() }
+            .setPositiveButton(R.string.unsaved_save) { _, _ -> if (saveValues()) finish() }
             .setNegativeButton(R.string.unsaved_discard) { _, _ -> finish() }
             .setNeutralButton(R.string.unsaved_cancel, null)
             .show()
@@ -119,8 +121,9 @@ class ModelEndpointActivity : BaseActivity() {
             endpointInput.requestFocus()
             return
         }
-        if (values.apiKey.isBlank()) {
-            statusText.text = "请填写 API Key"
+        val key = if (clearKey.isChecked) null else cloud.resolve(values.endpoint, values.apiKey)
+        if (key == null) {
+            statusText.text = "请检查 HTTPS 地址和 API Key，更换站点时请重新输入密钥"
             keyInput.requestFocus()
             return
         }
@@ -130,7 +133,7 @@ class ModelEndpointActivity : BaseActivity() {
         statusText.text = if (discover) "正在读取模型列表…" else "正在测试连接…"
         requestJob = lifecycleScope.launch {
             try {
-                val result = catalogClient.testConnection(values.endpoint, values.apiKey)
+                val result = catalogClient.testConnection(values.endpoint, key)
                 if (discover) {
                     if (result.models.isEmpty()) {
                         statusText.text = "连接成功，但没有发现可用模型"
@@ -247,5 +250,7 @@ class ModelEndpointActivity : BaseActivity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private data class EndpointValues(val endpoint: String, val apiKey: String, val model: String)
+    private data class EndpointValues(val endpoint: String, val apiKey: String, val model: String) {
+        override fun toString() = "EndpointValues([redacted])"
+    }
 }

@@ -77,7 +77,10 @@ internal object ImageModelSettingsDialog {
             .show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (!explicit.isChecked) {
-                settings.saveInherit()
+                if (!settings.saveInherit()) {
+                    explicit.error = labels.invalid
+                    return@setOnClickListener
+                }
             } else if (!settings.saveExplicit(endpoint.text.toString(), key.text.toString(), model.text.toString())) {
                 endpoint.error = labels.invalid
                 return@setOnClickListener

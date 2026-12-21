@@ -63,6 +63,8 @@
 
                     <EditText
                         android:id="@+id/etApiUrl"
+                        android:saveEnabled="false"
+                        android:importantForAutofill="no"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:minHeight="48dp"
@@ -90,6 +92,8 @@
 
                         <EditText
                             android:id="@+id/etApiKey"
+                            android:saveEnabled="false"
+                            android:importantForAutofill="no"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
@@ -110,6 +114,8 @@
                             android:contentDescription="@string/config_toggle_key_visibility"
                             app:tint="#1976D2" />
                     </LinearLayout>
+
+                    <include layout="@layout/model_key_options" />
 
                     <TextView
                         android:layout_width="wrap_content"

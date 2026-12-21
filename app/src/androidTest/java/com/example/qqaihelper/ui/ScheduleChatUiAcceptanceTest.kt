@@ -15,6 +15,7 @@ import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.qqaihelper.AiOptionsActivity
+import com.example.qqaihelper.ai.ModelCredentials
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.data.ScheduleDbHelper
@@ -52,9 +53,9 @@ class ScheduleChatUiAcceptanceTest {
         server = MockWebServer().also { it.start() }
         prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
         listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME,
-            AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED)
+            AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, ModelCredentials.SEALED)
             .forEach { key -> original[key] = prefs.all[key] }
-        prefs.edit()
+        prefs.edit().remove(ModelCredentials.SEALED)
             .putString(AiOptionsActivity.KEY_API_URL, server.url("/v1").toString())
             .putString(AiOptionsActivity.KEY_API_KEY, "test-only-not-a-real-secret")
             .putString(AiOptionsActivity.KEY_MODEL_NAME, "test-model")

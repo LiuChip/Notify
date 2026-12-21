@@ -429,7 +429,8 @@ class TextInputIntegrationTest {
     fun failedCloudTurnRemainsInConversationForEditing() {
         org.junit.Assume.assumeTrue(context.packageName == "com.example.qqaihelper.automation")
         val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
-        val keys = listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME)
+        val keys = listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME,
+            ModelCredentials.SEALED)
         val local = AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED
         val saved = prefs.all.filterKeys { it in keys || it == local }
         val text = "近期交周报"
@@ -442,6 +443,7 @@ class TextInputIntegrationTest {
                     check(prefs.edit().putBoolean(local, false)
                         .putString(AiOptionsActivity.KEY_API_URL, "http://127.0.0.1:${server.localPort}/qa")
                         .putString(AiOptionsActivity.KEY_API_KEY, "qa-only")
+                        .remove(ModelCredentials.SEALED)
                         .putString(AiOptionsActivity.KEY_MODEL_NAME, "qa").commit())
                     ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
                         scenario.onActivity { activity ->

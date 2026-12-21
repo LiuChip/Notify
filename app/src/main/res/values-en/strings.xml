@@ -167,6 +167,9 @@
     <string name="config_model_name">Model Name</string>
     <string name="config_api_url_hint">https://api.siliconflow.cn/v1/chat/completions</string>
     <string name="config_api_key_hint">sk-xxxxxxxx</string>
+    <string name="config_clear_api_key">Remove saved key on save</string>
+    <string name="config_key_error">Could not save securely. Check the HTTPS address and key. Enter the key again if changing sites.</string>
+    <string name="config_key_pending">The old key is still unencrypted. Migration will retry on the next launch. You can also enter the key again and save.</string>
     <string name="config_model_hint">deepseek-ai/DeepSeek-V3</string>
     <string name="config_toggle_key_visibility">Show or hide password</string>
     <string name="config_enable_service">Enable Message Monitoring</string>

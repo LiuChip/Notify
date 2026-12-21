@@ -9,12 +9,14 @@ import com.example.qqaihelper.localllm.LocalLlmManager
 internal class ModelProvider(
     private val preferences: SharedPreferences,
     private val localRuntime: LocalRuntime,
+    private val credentials: ModelCredentials = ModelCredentials(),
 ) {
     fun createClient(): OpenAiCompatibleClient {
-        if (preferences.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)) {
+        val values = preferences.all
+        if (values[AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED] == true) {
             val pluginId = localRuntime.currentPluginId()
                 ?: throw LlmException("本地模型已启用但未选择插件", kind = LlmException.Kind.CONFIGURATION)
-            val port = preferences.getString(AiOptionsActivity.KEY_LOCAL_MODEL_PORT, null)
+            val port = (values[AiOptionsActivity.KEY_LOCAL_MODEL_PORT] as? String)
                 ?.toIntOrNull()?.takeIf { it in 1024..65535 }
                 ?: LocalLlmManager.DEFAULT_PORT
             if (!localRuntime.start(port)) throw LlmException("本地模型服务启动失败", kind = LlmException.Kind.CONFIGURATION)
@@ -23,15 +25,18 @@ internal class ModelProvider(
 
         // Stop the local server as soon as the saved selection is cloud, not on a later request.
         localRuntime.stop()
-        val endpoint = required(AiOptionsActivity.KEY_API_URL, "云端 API 缺少配置：${AiOptionsActivity.KEY_API_URL}")
-        val apiKey = required(AiOptionsActivity.KEY_API_KEY, "云端 API 缺少配置：${AiOptionsActivity.KEY_API_KEY}")
-        val model = required(AiOptionsActivity.KEY_MODEL_NAME, "云端 API 缺少配置：${AiOptionsActivity.KEY_MODEL_NAME}")
+        fun required(key: String): String = (values[key] as? String)?.trim()?.takeIf(String::isNotEmpty)
+            ?: throw LlmException("云端 API 缺少配置：$key", kind = LlmException.Kind.CONFIGURATION)
+        val endpoint = required(AiOptionsActivity.KEY_API_URL)
+        val apiKey = credentials.read(values, ModelCredentials.Slot.TEXT)
+            ?: throw LlmException(
+                if (ModelCredentials.SEALED in values) "无法读取已保存的密钥，请解锁设备或重新配置"
+                else "云端 API 缺少配置：${AiOptionsActivity.KEY_API_KEY}",
+                kind = LlmException.Kind.CONFIGURATION,
+            )
+        val model = required(AiOptionsActivity.KEY_MODEL_NAME)
         return OpenAiCompatibleClient(endpoint, apiKey, model)
     }
-
-    private fun required(key: String, error: String): String =
-        preferences.getString(key, null)?.trim()?.takeIf(String::isNotEmpty)
-            ?: throw LlmException(error, kind = LlmException.Kind.CONFIGURATION)
 
     companion object {
         private const val LOCAL_API_KEY = "sk-local"

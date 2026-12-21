@@ -69,11 +69,12 @@
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/modelEndpointUrl"
+                            android:saveEnabled="false"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="textUri"
                             android:maxLines="2"
-                            android:autofillHints="url" />
+                            android:importantForAutofill="no" />
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <com.google.android.material.textfield.TextInputLayout
@@ -89,9 +90,12 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="textPassword"
-                            android:autofillHints="password"
+                            android:saveEnabled="false"
+                            android:importantForAutofill="no"
                             android:singleLine="true" />
                     </com.google.android.material.textfield.TextInputLayout>
+
+                    <include layout="@layout/model_key_options" />
 
                     <com.google.android.material.textfield.TextInputLayout
                         android:layout_width="match_parent"

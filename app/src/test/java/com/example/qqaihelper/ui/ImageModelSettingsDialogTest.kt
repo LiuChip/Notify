@@ -8,6 +8,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.CheckBox
 import com.example.qqaihelper.ai.ImageModelSettings
+import com.example.qqaihelper.ai.testCredentials
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -27,7 +28,7 @@ class ImageModelSettingsDialogTest {
 
     @Before fun init() {
         activity = Robolectric.buildActivity(Activity::class.java).setup()
-        settings = ImageModelSettings(activity.get())
+        settings = ImageModelSettings(activity.get(), testCredentials())
         settings.saveInherit()
     }
 
