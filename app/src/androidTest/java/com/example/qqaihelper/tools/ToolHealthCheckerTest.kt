@@ -39,6 +39,12 @@ class ToolHealthCheckerTest {
                         )
                     }
                     val invoked = mutableListOf<Long>()
+                    val before = repository.get(valid.id)
+                    repeat(3) {
+                        val skipped = ToolHealthChecker(repository).checkStoredSamples { _, _ -> null }
+                        assertEquals(ToolHealthChecker.Status.UNKNOWN, skipped[valid.id])
+                    }
+                    assertEquals(before, repository.get(valid.id))
                     val result = ToolHealthChecker(repository).checkStoredSamples { tool, file ->
                         invoked += tool.id
                         assertEquals("sample", file.readText())

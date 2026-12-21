@@ -472,10 +472,9 @@ class AppGraph(
                 ) return@checkStoredSamples PythonResult.Unavailable
                 try {
                     if (appContext.applicationInfo.nativeLibraryDir.isNullOrEmpty()) {
-                        return@checkStoredSamples PythonResult.Unavailable
+                        return@checkStoredSamples null
                     }
-                    val runner = packagedPythonRuntime.open(listOf(script))
-                        ?: return@checkStoredSamples PythonResult.Unavailable
+                    val runner = packagedPythonRuntime.open(listOf(script)) ?: return@checkStoredSamples null
                     BuiltInDocxHealthSample.run(appContext.cacheDir, script, sample, runner)
                 } catch (_: java.io.IOException) {
                     PythonResult.Unavailable

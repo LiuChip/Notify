@@ -18,10 +18,12 @@ internal class ToolHealthChecker(private val repository: ToolRepository) {
         val storedSample: ToolRepository.HealthSample? = null,
     )
 
-    suspend fun checkStoredSamples(run: suspend (ToolRepository.Tool, File) -> PythonResult): Map<Long, Status> =
+    /** A null result means the optional runtime was absent and no check was attempted. */
+    suspend fun checkStoredSamples(run: suspend (ToolRepository.Tool, File) -> PythonResult?): Map<Long, Status> =
         check { tool ->
             val sample = repository.builtInHealthSample(tool.id) ?: return@check null
-            Observation(sample.expectedSha256, run(tool, sample.file), sample)
+            val result = run(tool, sample.file) ?: return@check null
+            Observation(sample.expectedSha256, result, sample)
         }
 
     suspend fun check(observe: suspend (ToolRepository.Tool) -> Observation?): Map<Long, Status> =
