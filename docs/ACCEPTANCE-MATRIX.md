@@ -29,6 +29,24 @@ POSIX subprocess fixtures use shell utilities and skip explicitly on Windows. Ru
 | #26–#30 Profile, model routing, usage, subtasks, and availability | Confirmed-profile filtering, binding invalidation, key redaction, usage accounting, subtask hierarchy/backup, interval math, and time-zone behavior | Edit profile/model bindings, inspect usage, confirm subtasks, and query availability without writing | Permission and time-zone changes during use; provider-specific capability behavior |
 | #31–#35 Recovery, exchange, budget, and branding | Trash restore/expiry, backup integrity/rollback, iCalendar UID/DST, byte budget boundaries, app-ID migration contracts | Restore preview, conflict handling, file picker import/export, install/upgrade identity, and storage display | Export/import legacy installation data, re-enable permissions, verify signed upgrade path and actual disk use |
 
+## Physical-device checklist
+
+No physical device has been selected for this batch. Every row below remains pending until the maintainer designates a device. Emulator and host results do not change these states.
+
+| Issue | Physical-device case | State |
+| --- | --- | --- |
+| #12 | Status-bar cutout, gesture navigation, and app content insets | Pending device selection |
+| #12 | Large font scaling, narrow display, and TalkBack traversal of the five destinations | Pending device selection |
+| #8 | Process/background kill during a model request, tool call, and pending approval | Pending device selection |
+| #16 | Lock-screen transitions and network changes during model/tool work | Pending device selection |
+| #21–#23 | Real notification payload expansion, grouping, retry, and partial candidate review | Pending device selection |
+| #24 | Reminder delivery after reboot, time-zone change, and notification permission revocation/re-enable | Pending device selection |
+| #9, #15 | Tool execution while backgrounded, permission revocation, and constrained storage/network | Pending device selection |
+| #10, #25 | Share text, multiple images, and files from source apps, including expired URI access | Pending device selection |
+| #33 | System document-picker import/export behavior across the device's file providers | Pending device selection |
+| #34 | Installed storage breakdown and cleanup behavior under real device storage pressure | Pending device selection |
+| #35 | Signed legacy-install export, new-ID import, data verification, and permission re-enable path | Pending signed device setup |
+
 ## Targeted command examples
 
 From the repository root on Windows, use the wrapper and run only the affected class names. The JDK and Gradle cache should remain outside the repository.
