@@ -15,7 +15,7 @@ class OrganizeListEventsTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.database = Path(temporary.name) / "schedule #?.db"
+        self.database = Path(temporary.name) / ("schedule #%3F.db" if sys.platform == "win32" else "schedule #?.db")
 
     def run_tool(self):
         result = subprocess.run([sys.executable, str(SCRIPT), str(self.database)],

@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -64,7 +65,7 @@ class OrganizerUndoTest(unittest.TestCase):
         self.commit({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new title'})
         with tempfile.TemporaryDirectory() as root:
             database = Path(root) / 'schedule.db'
-            with sqlite3.connect(database) as copy:
+            with closing(sqlite3.connect(database)) as copy:
                 self.db.backup(copy)
             request = Path(root) / 'request.json'
             request.write_text(json.dumps(dict(transaction_id='tx', token=TOKEN, now=UNDONE)), encoding='utf-8')

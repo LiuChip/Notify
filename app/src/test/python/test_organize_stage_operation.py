@@ -15,7 +15,7 @@ class StageOperationTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.path = Path(temp.name) / 'schedule #1?.db'
+        self.path = Path(temp.name) / ('schedule #1%3F.db' if sys.platform == 'win32' else 'schedule #1?.db')
         self.db = sqlite3.connect(self.path)
         self.addCleanup(self.db.close)
         self.db.executescript('''
