@@ -42,7 +42,8 @@ internal fun ChatCapabilities.scheduleTools(): List<AgentTool> {
 }
 
 private fun date(value: String) = LocalDate.parse(value).also { require(it.year in 1..9998) }
-private fun Item.timeLabel(zone: ZoneId) = allDayLabel(zone) ?: Instant.parse(due).atZone(zone).toLocalDateTime().toString()
+private fun Item.timeLabel(zone: ZoneId) =
+    allDayLabel(zone) ?: Instant.parse(nextOccurrence ?: due).atZone(zone).toLocalDateTime().toString()
 private fun Item.preview(zone: ZoneId) = "#$id $title\n${timeLabel(zone)} · ${if (done) "已完成" else "未完成"}\n${content.orEmpty()}"
 
 private suspend fun ChatCapabilities.edit(args: JSONObject, zone: ZoneId, delete: Boolean): JSONObject {

@@ -4,8 +4,11 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.tools.ToolRepository
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -191,6 +194,51 @@ class ChatCapabilitiesTest {
         assertEquals("2099-12-14 至 2099-12-30", graph.items.get(id)?.dueRaw)
         assertEquals("invalid_arguments", call("update_schedule", "item_id" to id, "end_date" to "2099-12-01").getString("status"))
         assertEquals(1, prompts.size)
+    }
+
+    @Test fun scheduleQueryFiltersAndOrdersByTheDisplayedOccurrence() = runBlocking {
+        val create = CreateScheduleTool(graph.decisionApplier, graph.clock, "日程")
+        val recurringId = create.execute(JSONObject(
+            """{"title":"重复检查","start_date":"2099-12-10","start_time":"00:00"}"""
+        )).getLong("item_id")
+        val nextDate = LocalDate.parse("2099-12-17")
+        val next = nextDate.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val recurring = checkNotNull(graph.items.get(recurringId))
+        graph.items.update(
+            recurring.copy(nextOccurrence = ScheduleTime.iso(next), rrule = "FREQ=DAILY;INTERVAL=7"), graph.clock.now()
+        )
+        val earlierId = create.execute(JSONObject(
+            """{"title":"提前检查","start_date":"2099-12-16","start_time":"12:00"}"""
+        )).getLong("item_id")
+        val laterId = create.execute(JSONObject(
+            """{"title":"普通检查","start_date":"2099-12-17","start_time":"12:00"}"""
+        )).getLong("item_id")
+
+        val original = call("query_schedule", "start_date" to "2099-12-10", "end_date" to "2099-12-16").getJSONArray("items")
+        assertEquals(1, original.length())
+        assertEquals(earlierId, original.getJSONObject(0).getLong("item_id"))
+
+        val matching = call("query_schedule", "start_date" to nextDate.toString(), "end_date" to nextDate.toString())
+        val items = matching.getJSONArray("items")
+        assertEquals(2, items.length())
+        assertEquals(recurringId, items.getJSONObject(0).getLong("item_id"))
+        assertEquals("2099-12-17T00:00", items.getJSONObject(0).getString("time"))
+        assertEquals(laterId, items.getJSONObject(1).getLong("item_id"))
+
+        val sorted = call("query_schedule").getJSONArray("items")
+        assertEquals(listOf(earlierId, recurringId, laterId), (0 until sorted.length()).map {
+            sorted.getJSONObject(it).getLong("item_id")
+        })
+    }
+
+    @Test fun scheduleQueryFindsAllDayWindowWhenItsEndIsOutsideTheSelectedDates() = runBlocking {
+        val result = CreateScheduleTool(graph.decisionApplier, graph.clock, "假期").execute(
+            JSONObject("""{"title":"假期","start_date":"2099-12-14","end_date":"2099-12-31"}"""))
+        val matching = call("query_schedule", "start_date" to "2099-12-17", "end_date" to "2099-12-17")
+        val items = matching.getJSONArray("items")
+        assertEquals(1, items.length())
+        assertEquals(result.getLong("item_id"), items.getJSONObject(0).getLong("item_id"))
+        assertEquals("2099-12-14 至 2099-12-31", items.getJSONObject(0).getString("time"))
     }
 
     @Test fun confirmedChangesHaveFreshnessChecksAndSoftDelete() = runBlocking {
