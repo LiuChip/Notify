@@ -66,6 +66,7 @@ java -version
 
 ```bash
 python3 -B -m unittest discover -s tools/termux -p 'test_packaging.py'
+PYTHONPATH="$PWD/app/src/main/assets/python-dependencies.zip" python3 -B -m unittest discover -s app/src/test/python
 python3 -B -m unittest discover -s tools -p 'test_check_no_bundled_ocr.py'
 python3 tools/check_no_bundled_ocr.py app/build/outputs/apk/debug/app-debug.apk
 python3 tools/check_no_bundled_ocr.py app/build/outputs/apk/release/app-release-unsigned.apk
