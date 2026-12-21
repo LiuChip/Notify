@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="schedule_organize">Organize schedule</string>
+    <string name="schedule_organize">Organize</string>
     <string name="organize_title">Organize schedule</string>
     <string name="organize_prompt_hint">For example, group items for the same trip</string>
     <string name="organize_undo">Undo last organization</string>

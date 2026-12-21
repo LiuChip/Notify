@@ -50,6 +50,7 @@ class ScheduleFragment : Fragment() {
     ): View = inflater.inflate(R.layout.fragment_schedule, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        ScheduleLargeFontLayout.apply(view, resources.configuration.fontScale)
         val openItem: (Long, Boolean) -> Unit = { itemId, confirmInferred ->
             startActivity(ItemEditActivity.createIntent(requireContext(), itemId, confirmInferred))
         }
