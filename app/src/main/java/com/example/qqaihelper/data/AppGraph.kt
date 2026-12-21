@@ -344,29 +344,6 @@ class AppGraph(
         return work.result
     }
 
-    /**
-     * Non-suspending webhook admission into the same FIFO. Returns null when
-     * the bounded queue is full or already closed; callers must return 503 and
-     * may retry without reserving a deduplication key.
-     */
-    internal fun tryEnqueueNotification(
-        request: AnalysisRequest,
-        owner: Job,
-        coordinator: AnalysisCoordinator = analysisCoordinator,
-        maxAttempts: Int = 1,
-        beforeAttempt: suspend (Int) -> Boolean = { true }
-    ): kotlinx.coroutines.Deferred<List<Long>>? {
-        require(request.source == InputSource.NOTIFICATION && maxAttempts >= 1)
-        if (!owner.isActive) return null
-        val work = newNotificationWork(request, owner, coordinator, maxAttempts, beforeAttempt)
-        notificationWorker.start()
-        val result = notifications.trySend(work)
-        if (result.isSuccess) return work.result
-        work.result.cancel()
-        work.lifetime.complete()
-        return null
-    }
-
     internal suspend fun analyzeNotification(
         request: AnalysisRequest,
         coordinator: AnalysisCoordinator = analysisCoordinator

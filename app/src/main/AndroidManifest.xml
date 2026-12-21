@@ -28,6 +28,7 @@
         android:maxSdkVersion="28" />
 
     <application
+        android:name=".MessageAssistantApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"

@@ -216,13 +216,6 @@
     <string name="settings_enable_schedule">启用定时控制</string>
     <string name="settings_enable_schedule_desc">仅在指定时段内处理消息</string>
     <string name="settings_time_to">至</string>
-    <string name="settings_card_webhook">🔌 Webhook 端口配置</string>
-    <string name="settings_enable_webhook">启用 Webhook 服务</string>
-    <string name="settings_enable_webhook_desc">允许局域网设备通过 HTTP 请求投递消息</string>
-    <string name="settings_webhook_port_label">监听端口</string>
-    <string name="settings_webhook_port_hint">8080</string>
-    <string name="settings_webhook_token_label">通信密钥 Token</string>
-    <string name="settings_webhook_token_hint">建议设置复杂一些，如 my_secret_2026</string>
     <string name="settings_card_language">🌐 语言 / Language</string>
     <string name="settings_language_label">语言 / Language</string>
     <string name="settings_save">保存设置</string>

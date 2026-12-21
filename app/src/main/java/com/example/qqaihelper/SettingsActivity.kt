@@ -33,13 +33,12 @@ import kotlinx.coroutines.withContext
  * 包含以下功能板块：
  * 1. 优化设置（弹窗）：电池优化白名单 + 前台服务保活 + 1 像素悬浮窗
  * 2. 定时开关
- * 3. Webhook 端口配置
- * 4. 语言切换
- * 5. 数据备份（导出/导入 ZIP）
- * 6. 日志查看入口
+ * 3. 语言切换
+ * 4. 数据备份（导出/导入 ZIP）
+ * 5. 日志查看入口
  *
  * 未保存更改保护：
- * 定时开关/Webhook 的输入若修改后未保存直接返回，会弹窗询问是否保存。
+ * 修改定时开关后直接返回，会弹窗询问是否保存。
  */
 class SettingsActivity : BaseActivity() {
 
@@ -49,17 +48,11 @@ class SettingsActivity : BaseActivity() {
     private var initialScheduleEnabled = false
     private var initialScheduleStart = ""
     private var initialScheduleEnd = ""
-    private var initialWebhookEnabled = false
-    private var initialWebhookPort = ""
-    private var initialWebhookToken = ""
 
     // 控件引用
     private lateinit var switchSchedule: Switch
     private lateinit var etStartTime: EditText
     private lateinit var etEndTime: EditText
-    private lateinit var switchWebhook: Switch
-    private lateinit var etWebhookPort: EditText
-    private lateinit var etWebhookToken: EditText
 
     /** 优化设置弹窗中的「前台服务保活」开关（供权限回调回滚用，弹窗关闭后置空） */
     private var dialogKeepAliveSwitch: Switch? = null
@@ -152,18 +145,12 @@ class SettingsActivity : BaseActivity() {
         switchSchedule = findViewById(R.id.switchSchedule)
         etStartTime = findViewById(R.id.etStartTime)
         etEndTime = findViewById(R.id.etEndTime)
-        etWebhookPort = findViewById(R.id.etWebhookPort)
-        switchWebhook = findViewById(R.id.switchWebhook)
-        etWebhookToken = findViewById(R.id.etWebhookToken)
         val btnSaveSettings = findViewById<Button>(R.id.btnSaveSettings)
 
         // ---------- 2. 加载已有配置 ----------
         switchSchedule.isChecked = prefs.getBoolean("schedule_enabled", false)
         etStartTime.setText(prefs.getString("schedule_start", ""))
         etEndTime.setText(prefs.getString("schedule_end", ""))
-        etWebhookPort.setText(prefs.getString("webhook_port", ""))
-        switchWebhook.isChecked = prefs.getBoolean("webhook_enabled", false)
-        etWebhookToken.setText(prefs.getString("webhook_token", ""))
 
         snapshotCurrentState()
 
@@ -175,7 +162,7 @@ class SettingsActivity : BaseActivity() {
         // ---------- 4. 语言切换 ----------
         setupLanguageRadio()
 
-        // ---------- 6. 导出 / 导入 ----------
+        // ---------- 5. 导出 / 导入 ----------
         findViewById<Button>(R.id.btnExportData).setOnClickListener {
             exportLauncher.launch(DataExporter.suggestFileName())
         }
@@ -186,19 +173,19 @@ class SettingsActivity : BaseActivity() {
             legacyMemosLauncher.launch(arrayOf("text/plain", "application/zip", "application/octet-stream"))
         }
 
-        // ---------- 7. 保存所有设置 ----------
+        // ---------- 6. 保存所有设置 ----------
         btnSaveSettings.setOnClickListener {
             saveSettings()
             Toast.makeText(this, getString(R.string.settings_saved_toast), Toast.LENGTH_SHORT).show()
             finish()
         }
 
-        // ---------- 8. 日志查看入口 ----------
+        // ---------- 7. 日志查看入口 ----------
         findViewById<Button>(R.id.btnViewLogs).setOnClickListener {
             startActivity(Intent(this, LogViewerActivity::class.java))
         }
 
-        // ---------- 9. 返回键拦截 ----------
+        // ---------- 8. 返回键拦截 ----------
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (hasUnsavedChanges()) {
@@ -243,18 +230,12 @@ class SettingsActivity : BaseActivity() {
         initialScheduleEnabled = switchSchedule.isChecked
         initialScheduleStart = etStartTime.text.toString()
         initialScheduleEnd = etEndTime.text.toString()
-        initialWebhookEnabled = switchWebhook.isChecked
-        initialWebhookPort = etWebhookPort.text.toString()
-        initialWebhookToken = etWebhookToken.text.toString()
     }
 
     private fun hasUnsavedChanges(): Boolean {
         return switchSchedule.isChecked != initialScheduleEnabled ||
                 etStartTime.text.toString() != initialScheduleStart ||
-                etEndTime.text.toString() != initialScheduleEnd ||
-                switchWebhook.isChecked != initialWebhookEnabled ||
-                etWebhookPort.text.toString() != initialWebhookPort ||
-                etWebhookToken.text.toString() != initialWebhookToken
+                etEndTime.text.toString() != initialScheduleEnd
     }
 
     private fun showUnsavedChangesDialog() {
@@ -277,9 +258,6 @@ class SettingsActivity : BaseActivity() {
             .putBoolean("schedule_enabled", switchSchedule.isChecked)
             .putString("schedule_start", etStartTime.text.toString().trim())
             .putString("schedule_end", etEndTime.text.toString().trim())
-            .putString("webhook_port", etWebhookPort.text.toString().trim())
-            .putBoolean("webhook_enabled", switchWebhook.isChecked)
-            .putString("webhook_token", etWebhookToken.text.toString().trim())
             .apply()
         snapshotCurrentState()
     }

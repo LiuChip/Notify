@@ -216,13 +216,6 @@
     <string name="settings_enable_schedule">Enable Schedule</string>
     <string name="settings_enable_schedule_desc">Only process messages within the specified period</string>
     <string name="settings_time_to">to</string>
-    <string name="settings_card_webhook">🔌 Webhook Port Configuration</string>
-    <string name="settings_enable_webhook">Enable Webhook Service</string>
-    <string name="settings_enable_webhook_desc">Allow LAN devices to POST messages via HTTP</string>
-    <string name="settings_webhook_port_label">Listen Port</string>
-    <string name="settings_webhook_port_hint">8080</string>
-    <string name="settings_webhook_token_label">Auth Token</string>
-    <string name="settings_webhook_token_hint">Use a complex one, e.g. my_secret_2026</string>
     <string name="settings_card_language">🌐 Language / 语言</string>
     <string name="settings_language_label">Language / 语言</string>
     <string name="settings_save">Save</string>

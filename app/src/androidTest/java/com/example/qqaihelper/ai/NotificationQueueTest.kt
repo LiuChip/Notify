@@ -8,15 +8,15 @@ import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.InputSource
 import com.example.qqaihelper.data.ScheduleDbHelper
-import com.example.qqaihelper.filter.NotificationDeduplicator
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -25,7 +25,7 @@ import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
-class WebhookNotificationAdmissionTest {
+class NotificationQueueTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private lateinit var graph: AppGraph
 
@@ -42,11 +42,11 @@ class WebhookNotificationAdmissionTest {
     }
 
     @Test
-    fun fullQueueRejectsWebhookWithoutDedupAndSameTextCanRetry() = runBlocking {
+    fun fullQueueSuspendsAndCancellingAWaiterAllowsRetry() = runBlocking {
         withTimeout(20_000) {
             val firstStarted = CompletableDeferred<Unit>()
             val releaseFirst = CompletableDeferred<Unit>()
-            val webhookCalls = AtomicInteger()
+            val retryCalls = AtomicInteger()
             val model = object : LlmClient {
                 override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
                     when (user.substringAfter("正文：\n")) {
@@ -54,49 +54,39 @@ class WebhookNotificationAdmissionTest {
                             firstStarted.complete(Unit)
                             releaseFirst.await()
                         }
-                        "webhook" -> webhookCalls.incrementAndGet()
+                        "retry" -> retryCalls.incrementAndGet()
                     }
                     return """{"action":"ignore","confidence":0.9,"reason":"test"}"""
                 }
             }
             val owner = checkNotNull(coroutineContext[Job])
-            val first = graph.tryEnqueueNotification(request("hold"), owner, coordinator(model))
-            assertNotNull(first)
+            val first = graph.enqueueNotification(request("hold"), owner, coordinator(model))
             firstStarted.await()
 
             val buffered = (0 until 64).map { index ->
-                checkNotNull(graph.tryEnqueueNotification(request("buffer-$index"), owner, coordinator(model)))
+                graph.enqueueNotification(request("buffer-$index"), owner, coordinator(model))
             }
-            val deduplicator = NotificationDeduplicator()
-            val busy = deduplicator.admit("webhook", "title", "webhook", 0) {
-                graph.tryEnqueueNotification(request("webhook"), owner, coordinator(model)) != null
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                graph.enqueueNotification(request("retry"), owner, coordinator(model))
             }
-            assertEquals(NotificationDeduplicator.Admission.BUSY, busy)
-            assertEquals(0, webhookCalls.get())
+            assertFalse(waiting.isCompleted)
+            waiting.cancelAndJoin()
+            assertEquals(0, retryCalls.get())
 
+            val retry = async(start = CoroutineStart.UNDISPATCHED) {
+                graph.enqueueNotification(request("retry"), owner, coordinator(model))
+            }
+            assertFalse(retry.isCompleted)
             releaseFirst.complete(Unit)
-            checkNotNull(first).await()
+            first.await()
             buffered.forEach { it.await() }
-
-            var retry: Deferred<List<Long>>? = null
-            val accepted = deduplicator.admit("webhook", "title", "webhook", 1) {
-                retry = graph.tryEnqueueNotification(request("webhook"), owner, coordinator(model))
-                retry != null
-            }
-            assertEquals(NotificationDeduplicator.Admission.ACCEPTED, accepted)
-            checkNotNull(retry).await()
-            assertEquals(1, webhookCalls.get())
-            assertEquals(
-                NotificationDeduplicator.Admission.DUPLICATE,
-                deduplicator.admit("webhook", "title", "webhook", 2) {
-                    graph.tryEnqueueNotification(request("webhook"), owner, coordinator(model)) != null
-                }
-            )
+            retry.await().await()
+            assertEquals(1, retryCalls.get())
         }
     }
 
     @Test
-    fun mixedSystemAndWebhookWorkRetainsOneFifoOrder() = runBlocking {
+    fun queuedNotificationsRetainFifoOrder() = runBlocking {
         withTimeout(20_000) {
             val firstStarted = CompletableDeferred<Unit>()
             val releaseFirst = CompletableDeferred<Unit>()
@@ -116,19 +106,32 @@ class WebhookNotificationAdmissionTest {
             val first = graph.enqueueNotification(request("system-first"), owner, coordinator(model))
             firstStarted.await()
             val second = graph.enqueueNotification(request("system-second"), owner, coordinator(model))
-            var webhook: Deferred<List<Long>>? = null
-            assertEquals(
-                NotificationDeduplicator.Admission.ACCEPTED,
-                NotificationDeduplicator().admit("webhook", "title", "webhook-third", 0) {
-                    webhook = graph.tryEnqueueNotification(request("webhook-third"), owner, coordinator(model))
-                    webhook != null
-                }
-            )
+            val third = graph.enqueueNotification(request("system-third"), owner, coordinator(model))
             releaseFirst.complete(Unit)
             first.await()
             second.await()
-            checkNotNull(webhook).await()
-            assertEquals(listOf("system-first", "system-second", "webhook-third"), observed)
+            third.await()
+            assertEquals(listOf("system-first", "system-second", "system-third"), observed)
+        }
+    }
+
+    @Test
+    fun transientModelFailureRetriesBeforeProcessingTheNextNotification() = runBlocking {
+        withTimeout(20_000) {
+            val calls = mutableListOf<String>()
+            val model = object : LlmClient {
+                override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
+                    calls += user.substringAfter("正文：\n")
+                    if (calls.size == 1) throw java.io.IOException("simulated outage")
+                    return """{"action":"ignore","confidence":0.9,"reason":"test"}"""
+                }
+            }
+            val owner = checkNotNull(coroutineContext[Job])
+            val first = graph.enqueueNotification(request("first"), owner, coordinator(model), maxAttempts = 2)
+            val second = graph.enqueueNotification(request("second"), owner, coordinator(model))
+            first.await()
+            second.await()
+            assertEquals(listOf("first", "first", "second"), calls)
         }
     }
 
@@ -143,22 +146,22 @@ class WebhookNotificationAdmissionTest {
                     """{"action":"ignore","confidence":0.9,"reason":"test"}"""
             }
             val coordinator = coordinator(model)
-            assertNotNull(graph.tryEnqueueNotification(request(secret), owner, coordinator) {
-                throw WebhookTestFailure(secret)
-            })
+            graph.enqueueNotification(request(secret), owner, coordinator) {
+                throw QueueTestFailure(secret)
+            }
             // Single FIFO consumer finishes the first work (including its logging) before this result.
-            checkNotNull(graph.tryEnqueueNotification(request("sentinel"), owner, coordinator)).await()
+            graph.enqueueNotification(request("sentinel"), owner, coordinator).await()
             val log = AppLogger.getLogFile().readText()
-            assertTrue(log.contains("Notification processing failed: WebhookTestFailure"))
+            assertTrue(log.contains("Notification processing failed: QueueTestFailure"))
             assertFalse(log.contains(secret))
         }
     }
 
-    private class WebhookTestFailure(message: String) : RuntimeException(message)
+    private class QueueTestFailure(message: String) : RuntimeException(message)
 
     private fun coordinator(model: LlmClient) =
         AnalysisCoordinator(graph.items, graph.profiles, model, AppGraph.SystemClock)
 
     private fun request(text: String) =
-        AnalysisRequest(InputSource.NOTIFICATION, text, "webhook.test", "Webhook", null)
+        AnalysisRequest(InputSource.NOTIFICATION, text, "test.app", "Sender", null)
 }

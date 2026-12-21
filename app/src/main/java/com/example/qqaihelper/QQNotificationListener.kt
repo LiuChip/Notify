@@ -23,7 +23,6 @@ import com.example.qqaihelper.filter.GenericFilter
 import com.example.qqaihelper.filter.NotificationDeduplicator
 import com.example.qqaihelper.filter.NotificationPipeline
 import com.example.qqaihelper.localllm.LocalLlmManager
-import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,7 +41,6 @@ class QQNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val PREFS_NAME = "app_settings"
-        private const val WEBHOOK_DEDUPLICATION_KEY = "webhook"
         private const val AI_MAX_RETRIES = 3
         private const val AI_RETRY_DELAY_MS = 5_000L
     }
@@ -52,7 +50,6 @@ class QQNotificationListener : NotificationListenerService() {
     }
 
     private val deduplicator = NotificationDeduplicator()
-    private var webhookServer: WebhookServer? = null
     // I3 修复：SupervisorJob 防单子异常毒化整个 scope；onDestroy 显式 cancel。
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -80,10 +77,6 @@ class QQNotificationListener : NotificationListenerService() {
     }
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "webhook_enabled" || key == "webhook_port" || key == "webhook_token") {
-            AppLogger.d("检测到 Webhook 配置变更，正在重启服务...")
-            restartWebhookServer()
-        }
         if (key == AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED || key == AiOptionsActivity.KEY_LOCAL_MODEL_PORT) {
             AppLogger.d("检测到本地模型配置变更，正在同步本地服务...")
             applyLocalModelServer()
@@ -96,15 +89,12 @@ class QQNotificationListener : NotificationListenerService() {
         super.onCreate()
         AppLogger.init(applicationContext)
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
-        restartWebhookServer()
         applyLocalModelServer()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
-        webhookServer?.stop()
-        webhookServer = null
         // 本地模型服务由进程内的所有分析入口共享，不随通知监听停止。
         // I3 修复：服务销毁取消在飞分析协程，杜绝孤儿协程迟到写库。
         serviceScope.cancel()
@@ -129,32 +119,6 @@ class QQNotificationListener : NotificationListenerService() {
             )
         } else {
             LocalLlmManager.stopServer()
-        }
-    }
-
-    // ==================== Webhook 管理 ====================
-
-    private fun restartWebhookServer() {
-        webhookServer?.stop()
-        webhookServer = null
-
-        if (!prefs.getBoolean("webhook_enabled", false)) {
-            AppLogger.d("⏸️ Webhook 服务未启用")
-            return
-        }
-
-        val port = prefs.getString("webhook_port", "8080")?.toIntOrNull() ?: 8080
-        val token = prefs.getString("webhook_token", "my_secret_123") ?: "my_secret_123"
-
-        try {
-            webhookServer = WebhookServer(port, token) { msg ->
-                // Do not wait for FIFO capacity on NanoHTTPD's request thread.
-                tryDeliverWebhook(msg)
-            }
-            webhookServer?.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
-            AppLogger.d("✅ Webhook 服务器已启动，监听端口: $port")
-        } catch (e: Exception) {
-            AppLogger.e("❌ Webhook 启动失败: ${e.message}")
         }
     }
 
@@ -188,38 +152,6 @@ class QQNotificationListener : NotificationListenerService() {
 
     // ==================== 消息处理主流程 ====================
 
-    private fun tryDeliverWebhook(text: String): Boolean {
-        val sourceApp = "外部插件"
-        val title = "外部消息"
-        val fullMessage = "$title\n$text"
-        if (!shouldProcessMessage(sourceApp, fullMessage)) {
-            AppLogger.d("消息未通过关键词过滤，跳过")
-            return true
-        }
-
-        val graph = HomeActivity.graphFor(this)
-        val request = AnalysisRequest(InputSource.NOTIFICATION, fullMessage, sourceApp, title, documentUri = null)
-        val owner = serviceScope.coroutineContext[Job]!!
-        var acceptedWork: kotlinx.coroutines.Deferred<List<Long>>? = null
-        return when (deduplicator.admit(WEBHOOK_DEDUPLICATION_KEY, title, text, SystemClock.elapsedRealtime()) {
-            acceptedWork = graph.tryEnqueueNotification(
-                request, owner, maxAttempts = AI_MAX_RETRIES, beforeAttempt = ::beforeAttempt
-            )
-            acceptedWork != null
-        }) {
-            NotificationDeduplicator.Admission.ACCEPTED -> {
-                checkNotNull(acceptedWork)
-                incrementProcessedCount()
-                true
-            }
-            NotificationDeduplicator.Admission.DUPLICATE -> {
-                AppLogger.d("重复通知，跳过 AI 请求")
-                true
-            }
-            NotificationDeduplicator.Admission.BUSY -> false
-        }
-    }
-
     private suspend fun deliverMessage(entry: CapturedNotification) {
         val graph = HomeActivity.graphFor(this)
         graph.enqueueNotification(
@@ -247,12 +179,6 @@ class QQNotificationListener : NotificationListenerService() {
     }
 
     // ==================== 辅助函数 ====================
-
-    /** 关键词过滤（支持 AND / OR）；规则解析委托给纯逻辑 MessageFilter */
-    private fun shouldProcessMessage(sourceApp: String, messageText: String): Boolean {
-        val rulesString = prefs.getString("filter_rules", "") ?: ""
-        return MessageFilter.shouldProcess(sourceApp, messageText, rulesString)
-    }
 
     private fun isNetworkAvailable(): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

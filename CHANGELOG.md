@@ -12,6 +12,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [未发布 / Unreleased]
 
+### 修复 / Fixed
+- 通知分析期间仅有时间流逝时不再重复请求模型。跨过截止时间或相关数据变化时，仍会重新核对上下文。
+- 读取 Android 系统通知提供的展开文本、多条消息和可用的发送者信息。
+- 逾期未完成待办仍可在日程、搜索和 AI 整理中找到。升级时恢复旧版本自动归档的逾期待办，保留手动归档。
+
+### 移除 / Removed
+- 移除局域网 Webhook 消息接收和相关设置。应用启动时清理旧开关、端口和令牌。本地模型服务仍仅在本机回环地址运行。
+
 ### 文档与仓库整理 / Documentation & Repository Hygiene
 - 重写 `README.md`，按项目定位、能力、权限与数据边界、构建、仓库结构、协作规则和路线图重新编排，删除与当前实现不一致的旧说明。
 - 修正 `SECURITY.md`：补充漏洞报告、API Key、附件、工具包、Python、网络和发布安全边界；原文件中的误复制贡献指南已移除。
