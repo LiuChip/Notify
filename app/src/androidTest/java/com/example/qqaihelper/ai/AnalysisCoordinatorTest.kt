@@ -43,7 +43,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 统一分析入口的铁律测试（DESIGN.md:1789-1913、1936-1956；任务 10）。
+ * 统一分析入口测试，确保通知、文字和文档路径均注入完整有效日程。
  *
  * 铁律「所有分析路径都必须附上有效日程」由代码强制：
  * - 三条输入路径（NOTIFICATION / TEXT / DOCUMENT）共用同一个 [AnalysisCoordinator]，

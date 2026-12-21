@@ -17,8 +17,8 @@ import org.junit.runner.RunWith
 
 /**
  * Instrumented tests for [MaintenanceRepository.maintain]: the daily background
- * pass that advances `next_occurrence` for repeating schedules (DESIGN.md:1085-1099)
- * and archives events whose children all became invalid (DESIGN.md:1282-1305).
+ * pass advances `next_occurrence` for repeating schedules and archives events
+ * whose children are no longer valid.
  */
 @RunWith(AndroidJUnit4::class)
 class MaintenanceRepositoryTest {

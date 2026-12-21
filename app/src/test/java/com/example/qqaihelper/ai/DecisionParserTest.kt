@@ -14,18 +14,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 任务 9：严格决策 JSON 解析（DESIGN.md 决策输出契约 2500-2518 的解析侧）。
+ * 严格决策 JSON 解析。
  *
  * 解析器只负责 JSON→Decision 映射与结构校验：
  * - 输入必须是单个 JSON object（额外正文 / Markdown 围栏 / 数组根一律拒绝）；
  * - 字段白名单：action / target_event_id / target_item_id / change_kind / confidence / reason
- *   + title / due_text / type / content / due_raw（snake_case，与
- *   DESIGN 的 target_event_id 命名约定一致）；未知字段拒绝；
+ *   + title / due_text / type / content / due_raw（snake_case）；未知字段拒绝；
  * - action 只接受 create / update / ignore（小写精确匹配，link 不在最终契约内）；
  * - confidence 必须是 0..1 内的数值；reason 必填。
  *
  * confidence<0.7 人工确认、target_event_id 不存在降级 create、过去时间拒绝、重叠标冲突
- * 等 DESIGN.md:2511-2518 判定规则属于后续任务的仓库侧 Enforcement，不在本类断言范围。
+ * 等写入规则由仓库侧处理，不在本类断言范围。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])

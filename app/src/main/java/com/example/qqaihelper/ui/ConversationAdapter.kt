@@ -14,6 +14,7 @@ import com.example.qqaihelper.ai.ToolHistory
 import com.example.qqaihelper.data.ConversationMessage
 import com.example.qqaihelper.data.ConversationStore
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.tables.TablePlugin
 
@@ -91,7 +92,7 @@ class ConversationAdapter(
         init {
             root.orientation = LinearLayout.VERTICAL
             root.setPadding(dp(2), dp(5), dp(2), dp(5))
-            bubble.radius = dp(16).toFloat()
+            bubble.radius = context.resources.getDimension(R.dimen.notify_card_corner_radius)
             bubble.cardElevation = 0f
             bubble.strokeWidth = 0
             bubble.addView(column, FrameLayout.LayoutParams(
@@ -108,7 +109,7 @@ class ConversationAdapter(
             processCard.strokeWidth = dp(1)
             processHeader.setPadding(dp(14), dp(10), dp(14), dp(10))
             processHeader.textSize = 12f
-            processHeader.setTextColor(0xFF59616B.toInt())
+            processHeader.setTextColor(surfaceVariantColor())
             processDetails.orientation = LinearLayout.VERTICAL
             processDetails.setPadding(dp(14), 0, dp(14), dp(12))
             val processColumn = LinearLayout(context).apply {
@@ -129,11 +130,11 @@ class ConversationAdapter(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
             content.textSize = 15f
-            content.setTextColor(0xFF202124.toInt())
+            content.setTextColor(surfaceColor())
             content.setTextIsSelectable(true)
             content.setPadding(dp(14), dp(11), dp(14), dp(11))
             attachment.textSize = 12f
-            attachment.setTextColor(0xFF59616B.toInt())
+            attachment.setTextColor(surfaceVariantColor())
             attachment.setPadding(dp(12), dp(7), dp(12), dp(7))
             loading.orientation = LinearLayout.HORIZONTAL
             loading.gravity = Gravity.CENTER_VERTICAL
@@ -141,7 +142,7 @@ class ConversationAdapter(
             loadingText.apply {
                 text = "正在等待模型的首个输出…"
                 textSize = 13f
-                setTextColor(0xFF59616B.toInt())
+                setTextColor(surfaceVariantColor())
                 setPadding(dp(8), dp(8), 0, dp(8))
             }
             loading.addView(loadingIndicator)
@@ -166,10 +167,14 @@ class ConversationAdapter(
             val userBubbleWidthPx = ((context.resources.displayMetrics.widthPixels - dp(36)) *
                 USER_BUBBLE_WIDTH_FRACTION).toInt()
             bubble.apply {
-                radius = dp(if (isUser) 20 else 0).toFloat()
+                radius = if (isUser) {
+                    context.resources.getDimension(R.dimen.notify_card_corner_radius)
+                } else 0f
                 cardElevation = 0f
                 strokeWidth = 0
-                setCardBackgroundColor(if (isUser) 0xFFF0F0F0.toInt() else android.graphics.Color.TRANSPARENT)
+                setCardBackgroundColor(
+                    if (isUser) secondaryContainerColor() else android.graphics.Color.TRANSPARENT,
+                )
                 layoutParams = FrameLayout.LayoutParams(
                     if (isUser) userBubbleWidthPx else ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -179,6 +184,8 @@ class ConversationAdapter(
             if (isUser) {
                 // Let long-press reach the bubble's edit/retract action instead of text selection.
                 content.setTextIsSelectable(false)
+                content.setTextColor(onSecondaryContainerColor())
+                attachment.setTextColor(onSecondaryContainerColor())
                 content.text = item.content
                 column.addView(content)
                 if (!item.attachmentName.isNullOrBlank() || item.attachments.isNotEmpty()) {
@@ -194,6 +201,7 @@ class ConversationAdapter(
                 }
             } else {
                 content.setTextIsSelectable(true)
+                content.setTextColor(surfaceColor())
                 bubble.setOnLongClickListener(null)
                 val statuses = ToolHistory.statuses(item.toolHistory)
                 if (item.events.isNotEmpty() || statuses.isNotEmpty()) {
@@ -226,7 +234,7 @@ class ConversationAdapter(
                             processDetails.addView(TextView(context).apply {
                                 text = "${index + 1}. $event"
                                 textSize = 12f
-                                setTextColor(0xFF59616B.toInt())
+                                setTextColor(surfaceVariantColor())
                                 setPadding(0, dp(4), 0, dp(4))
                             })
                         }
@@ -255,6 +263,30 @@ class ConversationAdapter(
         }
 
         private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
+
+        private fun surfaceColor(): Int = MaterialColors.getColor(
+            context,
+            com.google.android.material.R.attr.colorOnSurface,
+            0xFF202124.toInt(),
+        )
+
+        private fun surfaceVariantColor(): Int = MaterialColors.getColor(
+            context,
+            com.google.android.material.R.attr.colorOnSurfaceVariant,
+            0xFF59616B.toInt(),
+        )
+
+        private fun secondaryContainerColor(): Int = MaterialColors.getColor(
+            context,
+            com.google.android.material.R.attr.colorSecondaryContainer,
+            0xFFE8DEF8.toInt(),
+        )
+
+        private fun onSecondaryContainerColor(): Int = MaterialColors.getColor(
+            context,
+            com.google.android.material.R.attr.colorOnSecondaryContainer,
+            0xFF1D192B.toInt(),
+        )
 
         companion object {
             private const val USER_BUBBLE_WIDTH_FRACTION = 0.84f

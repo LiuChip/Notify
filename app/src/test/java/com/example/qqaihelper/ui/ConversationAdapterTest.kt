@@ -16,6 +16,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.qqaihelper.data.ConversationMessage
 import com.example.qqaihelper.data.ConversationStore
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
@@ -81,6 +82,14 @@ class ConversationAdapterTest {
             assertEquals("row must occupy the available width for edge gravity to work", ViewGroup.LayoutParams.MATCH_PARENT, row.layoutParams.width)
             val userBubble = row.getChildAt(0) as MaterialCardView
             assertEquals(Gravity.TOP or Gravity.RIGHT, (userBubble.layoutParams as FrameLayout.LayoutParams).gravity)
+            assertEquals(
+                MaterialColors.getColor(context, com.google.android.material.R.attr.colorSecondaryContainer, 0),
+                userBubble.cardBackgroundColor.defaultColor,
+            )
+            assertEquals(
+                MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSecondaryContainer, 0),
+                findText(holder.itemView, user.content).currentTextColor,
+            )
             assertTrue(
                 "user message should have a broad bubble measured in pixels, not a narrow unscaled dp value",
                 userBubble.layoutParams.width >= (context.resources.displayMetrics.widthPixels * 0.75f).toInt(),

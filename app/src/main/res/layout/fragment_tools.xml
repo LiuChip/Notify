@@ -7,7 +7,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clipToPadding="false"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="@dimen/notify_page_inset_compact">
 
         <LinearLayout
             android:layout_width="match_parent"

@@ -15,7 +15,7 @@ import org.json.JSONObject
 import org.json.JSONObject.NULL
 
 /**
- * 统一分析入口的提示词组装（任务 10；DESIGN.md:1789-1913、1936-1956）。
+ * 统一分析入口的提示词组装。
  *
  * 固定的「先读有效集、再读输入」顺序是三层保障中的第 3 层（提示词层）；
  * 第 1、2 层（入口代码内部查询 + 可核对日志）由 [AnalysisCoordinator] 承担。
@@ -31,7 +31,7 @@ import org.json.JSONObject.NULL
  */
 object AnalysisPrompt {
 
-    /** 注入画像条数上限（DESIGN.md:1843 queryTopN(30)；仅画像允许 top-N）。 */
+    /** 注入画像条数上限；仅画像允许 top-N。 */
     const val PROFILE_LIMIT = 30
 
     const val EFFECTIVE_SECTION = "【当前有效日程】"

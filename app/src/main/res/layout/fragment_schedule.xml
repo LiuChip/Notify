@@ -5,9 +5,9 @@
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:background="?attr/colorSurface"
-    android:paddingHorizontal="20dp"
-    android:paddingTop="20dp"
-    android:paddingBottom="8dp">
+    android:paddingHorizontal="@dimen/notify_page_inset"
+    android:paddingTop="@dimen/notify_space_xl"
+    android:paddingBottom="@dimen/notify_space_sm">
 
     <LinearLayout
         android:id="@+id/scheduleHeader"

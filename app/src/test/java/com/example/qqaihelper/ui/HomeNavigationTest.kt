@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 /**
  * 五栏 XML 导航壳与 DayNight（Robolectric）。
  *
- * 行为契约（DESIGN.md:80-210）：
+ * 行为契约见 GitHub Issue #12 和应用的 Material 3 主题资源：
  * - HomeActivity 是纯导航壳：BottomNavigationView 恰好五项 today/schedule/chat/tools/settings；
  * - 点击切换 fragmentContainer 内的 Fragment（按 tag，不叠加重复）；
  * - 默认选中 today；重建（配置变更）后保留选中项；

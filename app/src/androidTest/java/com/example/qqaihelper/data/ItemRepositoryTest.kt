@@ -19,8 +19,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Instrumented tests for the single effective-set query (DESIGN.md:1269-1333)
- * and the Item/Event repository contracts. Runs against real Android SQLite.
+ * Instrumented tests for the single effective-set query and the Item/Event repository
+ * contracts. Runs against real Android SQLite.
  *
  * Time helpers reuse the production [ScheduleTime] (androidTest is a friend
  * module and can see `internal`), so the tests can never drift from the
@@ -55,7 +55,7 @@ class ItemRepositoryTest {
 
     @Test
     fun effectiveQueryImplementsAllFiveRules() {
-        // The 9-sample validation table from DESIGN.md:1312-1322, with the four
+        // The nine-sample validity table, with the four
         // effective rows given staggered times so the result order (6,4,2,1)
         // differs from id order — this genuinely exercises ORDER BY
         // COALESCE(next_occurrence, due), id rather than only the id tie-break.
@@ -228,7 +228,7 @@ class ItemRepositoryTest {
 
     @Test
     fun emptyEventStaysActiveAndArchiveFlipsWithChildren() {
-        // A brand-new empty container stays active (design-notes:105).
+        // A brand-new empty container stays active.
         val eventId = events.create(event(title = "空容器"), NOW)
         assertEquals("active", events.get(eventId)?.status)
 

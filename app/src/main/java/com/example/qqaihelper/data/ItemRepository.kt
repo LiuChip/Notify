@@ -9,16 +9,16 @@ import com.example.qqaihelper.reminder.ReminderStore
 import org.json.JSONObject
 
 /**
- * 条目仓库：唯一有效集定义的持有者（DESIGN.md:1269-1280）。
+ * 条目仓库：唯一有效集定义的持有者。
  *
  * 铁律：
  * - [EffectiveSql] 是全项目唯一的有效判定 SQL，Kotlin/Python 共用同一语义；
  * - 调用方传 epoch milliseconds，仓库在边界转换为规范化 ISO-8601 UTC 文本
- *   后参数绑定（design-notes:103）；
+ *   后参数绑定；
  * - 不做时间窗、不做 top-N、不做相似度筛选——有效集必须全量返回。
  *
  * 所有会改变条目有效性的写入（create/update/setDone/softDelete）都在同一
- * 事务内刷新所属 event 的归档状态（DESIGN.md:1282-1305）。
+ * 事务内刷新所属 event 的归档状态。
  */
 class ItemRepository(private val helper: SQLiteOpenHelper) {
 
@@ -33,7 +33,7 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
             "$OpenWhere AND (type = 'task' OR COALESCE(next_occurrence, due_at, due) >= ?)"
 
         /**
-         * 唯一有效集 SQL（design-notes:96-100 / DESIGN.md:1274-1279）。
+         * 唯一有效集 SQL。
          * 在 [ValidityWhere] 之上追加事件未归档子句（规则⑤），并按
          * COALESCE(next_occurrence, due), id 排序。`:now` 以 `?` 绑定。
          */

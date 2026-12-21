@@ -45,7 +45,7 @@
     <string name="audio_failed">无法处理此音频</string>
     <string name="audio_analyzed">转写文字已分析，请查看日程或草稿</string>
 
-    <!-- ================ 四栏导航（任务 8） ================ -->
+    <!-- ================ 五栏导航（Issue #12） ================ -->
     <string name="tab_schedule">日程</string>
     <string name="tab_chat">AI 对话</string>
     <string name="draft_inbox_empty">暂无待确认草稿</string>

@@ -21,6 +21,7 @@ import com.example.qqaihelper.ai.ModelCapabilitiesStore
 import com.example.qqaihelper.ai.ModelBindingStore
 import com.example.qqaihelper.ai.ProviderCapabilities
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.CancellationException
@@ -256,7 +257,11 @@ class ModelEndpointActivity : BaseActivity() {
             filtered.groupBy(DiscoveredModel::provider).forEach { (provider, entries) ->
                 rows.addView(TextView(context).apply {
                     text = provider
-                    setTextColor(0xFF6B7280.toInt())
+                    setTextColor(MaterialColors.getColor(
+                        context,
+                        com.google.android.material.R.attr.colorOnSurfaceVariant,
+                        0xFF6B7280.toInt(),
+                    ))
                     textSize = 12f
                     setPadding(dp(8), dp(12), dp(8), dp(6))
                 })
@@ -264,7 +269,11 @@ class ModelEndpointActivity : BaseActivity() {
                     rows.addView(TextView(context).apply {
                         text = entry.id
                         textSize = 15f
-                        setTextColor(0xFF202124.toInt())
+                        setTextColor(MaterialColors.getColor(
+                            context,
+                            com.google.android.material.R.attr.colorOnSurface,
+                            0xFF202124.toInt(),
+                        ))
                         gravity = Gravity.CENTER_VERTICAL
                         minHeight = dp(40)
                         setPadding(dp(12), dp(4), dp(12), dp(4))

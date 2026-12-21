@@ -19,11 +19,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * 统一分析入口（任务 10；DESIGN.md:1789-1913 铁律：所有分析路径必须附上全量有效日程）。
+ * 统一分析入口：所有分析路径必须附上全量有效日程。
  *
  * 三条输入路径（NOTIFICATION / TEXT / DOCUMENT）共用这一个协调器；有效集与画像在
  * 入口内部查询——构造函数不提供 events 默认参数，调用方连「忘记注入」的机会
- * 都没有（DESIGN.md:1836-1863：❌ analyze(rawContent, events = emptyList())）。
+ * 都没有：调用方不能跳过有效日程查询。
  * 批量大小的取舍：一次 analyze 恰好查一次 queryEffective + 一次画像 top30，
  * 约 1ms 的查询换「永远不漏」；120 条紧凑 JSON ≈ 14–15KB ≈ 4–5k token，安全区。
  *
@@ -37,7 +37,7 @@ import kotlinx.coroutines.withContext
  *
  * 失败契约：[LlmException]（传输/超时/非 2xx）与 [DecisionParseException]
  * （决策 JSON 非法）按原类型向上抛——调用方应捕获这两类并按保守路径处理
- * （DESIGN 1756-1766：任何失败都偏向保留，不偏向丢弃）。
+ * （任何失败都偏向保留数据，不偏向丢弃）。
  *
  * 线程契约：内部把 DB 查询与日志落盘切到 [Dispatchers.IO]，调用方即使在
  * Main 上调用也不会阻塞主线程（AppGraph 同一约定：绝不在主线程读 SQLite）。

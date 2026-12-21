@@ -13,7 +13,7 @@ Notify 是一款以通知为入口的轻量 Android 助手。它在本地保存�
 
 - 用户数据默认保存在设备上。云端模型请求和工具操作由用户配置并授权。
 - 应用以通知捕获、日程和待办管理、提醒及 AI 整理为核心，不以通用项目管理或自动化平台为目标。
-- 应用显示名称为 `Notify`，新的 Android applicationId 为 `com.github.liuchip.notify`。Kotlin 源码包暂保留 `com.example.qqaihelper`，以减少与应用身份迁移无关的文件路径改动。
+- 应用显示名称为 `Notify`，当前 Android applicationId 为 `com.github.liuchip.notify`。Kotlin 源码包暂保留 `com.example.qqaihelper`，以减少与应用身份迁移无关的文件路径改动。
 - 旧安装与新应用标识不会自动共享数据。迁移时应从旧版导出，再在新版导入并核对，在核对前保留旧版安装。
 - Release APK 与 AAB 分别不得超过 100,000,000 字节。安装后应用、模型、数据库、附件、运行时和缓存合计硬上限为 300,000,000 字节。用户工具包和其专属依赖单独计量。
 

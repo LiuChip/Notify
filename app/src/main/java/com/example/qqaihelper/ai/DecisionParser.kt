@@ -16,12 +16,12 @@ import org.json.JSONTokener
 class DecisionParseException(message: String) : Exception(message)
 
 /**
- * 严格 JSON → [Decision] 解析器（任务 9；DESIGN.md 决策输出契约 2500-2518 的解析侧，
+ * 严格 JSON → [Decision] 解析器，
  * 替代 AiReplyParser 的宽松路径——后者保留作旧数据兼容，不再用于新链路）。
  *
  * 只做「JSON→Decision 的映射 + 结构校验」，不做仓库侧判定（那些属于后续任务）：
  * confidence<0.7 人工确认、target_event_id 不存在降级 create、过去时间拒绝、
- * 重叠标冲突，见 DESIGN.md:2511-2518。
+ * 重叠标冲突由仓库写入层处理。
  *
  * JSON 键约定（DESIGN 只钉死了四个核心键；update 载荷使用 title/dueText/type/content/dueRaw，
  * 通知变更使用 target_item_id/change_kind）：

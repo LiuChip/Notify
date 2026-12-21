@@ -31,7 +31,7 @@ import org.json.JSONObject.NULL
 /**
  * 代码侧判定（任务 11）：把 LLM 的 [Decision] 变成 DB 写入或草稿。
  *
- * 判定规则（DESIGN.md:2511-2518，全部由代码强制，不信任 LLM 自我把关）：
+ * 判定规则全部由代码强制，不信任 LLM 自我把关：
  * 1. `confidence < 0.7` → 不写 item，进草稿箱（draft，status pending），
  *    结果引用 draftId 供人工确认；
  * 2. `action = update` 但目标事件不存在（或已归档/为 null）→ 降级为 create，

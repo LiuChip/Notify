@@ -4,10 +4,9 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 
 /**
- * Keeps event.status consistent with its children after every item write,
- * implementing DESIGN.md:1282-1305 (archive is a by-product of validity).
+ * Keeps event.status consistent with its children after every item write.
  *
- * Rules (design-notes:105):
+ * Rules:
  *  - event with no children at all keeps its current status (a brand-new empty
  *    container stays `active`);
  *  - event with children but none effective becomes `archived`;

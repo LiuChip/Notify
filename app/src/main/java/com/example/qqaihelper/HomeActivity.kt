@@ -25,7 +25,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import kotlinx.coroutines.launch
 
 /**
- * 应用主入口：纯导航壳（任务 8，DESIGN.md:80-210 五栏结构）。
+ * 应用主入口：纯导航壳，使用 Issue #12 定义的五栏结构。
  *
  * 职责边界：
  * - 只负责五栏导航（今日/日程/AI 对话/工具/设置）与 fragment 容器切换，
