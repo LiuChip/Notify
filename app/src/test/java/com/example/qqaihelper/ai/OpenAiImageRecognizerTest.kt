@@ -121,16 +121,39 @@ class OpenAiImageRecognizerTest {
         assertEquals(ImageRecognitionException.Reason.INVALID_RESPONSE, failure().reason)
     }
 
-    @Test fun thinkingCancelsFirstOutputDeadlineAndOnlyCompleteVisibleRowsReachReview() = runBlocking {
+    @Test fun progressingStreamRenewsDeadlineAndOnlyCompleteVisibleRowsReachReview() = runBlocking {
         // MockWebServer throttles request bytes too; leave room for the entire upload.
         val first = ":" + " ".repeat(4096) + "\n\n" + "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private\"}}]}\n\n"
-        val second = "data: {\"choices\":[{\"delta\":{\"content\":\"two rows\"}}]}\n\ndata: [DONE]\n\n"
-        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(first + second)
+        val answer = "data: {\"choices\":[{\"delta\":{\"content\":\"two rows\"}}]}\n\n"
+        val answerChunk = answer + ":".padEnd(first.length - answer.length - 2) + "\n\n"
+        // Model frames arrive 1.2 seconds apart, but completion arrives after both deadlines.
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+            .setBody(first + answerChunk + "data: [DONE]\n\n")
             .throttleBody(first.length.toLong(), 1200, TimeUnit.MILLISECONDS))
         val client = tls.client.newBuilder().readTimeout(300, TimeUnit.MILLISECONDS).build()
-        assertEquals("two rows", OpenAiImageRecognizer(endpoint(), client, 900).recognize(png()))
-        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(second.substringBefore("data: [DONE]")))
+        val recognizer = OpenAiImageRecognizer(endpoint(), client,
+            firstOutputTimeoutMillis = 900, idleTimeoutMillis = 1_900)
+        assertEquals("two rows", recognizer.recognize(png()))
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(answer))
         assertEquals(ImageRecognitionException.Reason.INVALID_RESPONSE, failure().reason)
+    }
+
+    @Test fun timesOutWhenOnlyHeartbeatsFollowPartialOutput() {
+        val partial = "partial schedule"
+        val first = ":" + " ".repeat(4096) + "\n\n" +
+            """data: {"choices":[{"delta":{"content":"$partial"}}]}""" + "\n\n"
+        val heartbeat = ": heartbeat".padEnd(first.length - 2) + "\n\n"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+            .setBody(first + heartbeat.repeat(8) + "data: [DONE]\n\n")
+            .throttleBody(first.length.toLong(), 250, TimeUnit.MILLISECONDS))
+        val client = tls.client.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).build()
+        val recognizer = OpenAiImageRecognizer(endpoint(), client,
+            firstOutputTimeoutMillis = 5_000, idleTimeoutMillis = 1_000)
+
+        val error = failure(recognizer)
+        assertEquals(ImageRecognitionException.Reason.TIMEOUT, error.reason)
+        assertSanitized(error, API_KEY, partial)
+        assertEquals(1, server.requestCount)
     }
 
     @Test fun validStopWithoutDoneIsAcceptedButErrorAfterPartialOutputIsNot() = runBlocking {
