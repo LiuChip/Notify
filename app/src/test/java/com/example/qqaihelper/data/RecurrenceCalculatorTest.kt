@@ -116,6 +116,38 @@ class RecurrenceCalculatorTest {
     }
 
     @Test
+    fun dailyPreservesLaterOffsetAtFirstOccurrence() {
+        val zone = ZoneId.of("America/New_York")
+        // On this date 01:30 occurs at both 05:30Z and 06:30Z. The stored due is the second.
+        val firstDue = isoToEpoch("2026-11-01T06:30:00.000Z")
+        val betweenOffsets = isoToEpoch("2026-11-01T06:00:00.000Z")
+
+        assertEquals(firstDue, RecurrenceCalculator.next(betweenOffsets, firstDue, "FREQ=DAILY", zone))
+        assertEquals(
+            isoToEpoch("2026-11-02T06:30:00.000Z"),
+            RecurrenceCalculator.next(firstDue, firstDue, "FREQ=DAILY", zone)
+        )
+    }
+
+    @Test
+    fun weeklyPreservesLaterOffsetWhenFirstDayMatchesRule() {
+        val zone = ZoneId.of("America/New_York")
+        val firstDue = isoToEpoch("2026-11-01T06:30:00.000Z")
+        val betweenOffsets = isoToEpoch("2026-11-01T06:00:00.000Z")
+        val sundayRule = "FREQ=WEEKLY;BYDAY=SU"
+
+        assertEquals(firstDue, RecurrenceCalculator.next(betweenOffsets, firstDue, sundayRule, zone))
+        assertEquals(
+            isoToEpoch("2026-11-08T06:30:00.000Z"),
+            RecurrenceCalculator.next(firstDue, firstDue, sundayRule, zone)
+        )
+        assertEquals(
+            isoToEpoch("2026-11-02T06:30:00.000Z"),
+            RecurrenceCalculator.next(betweenOffsets, firstDue, "FREQ=WEEKLY;BYDAY=MO", zone)
+        )
+    }
+
+    @Test
     fun invalidRulesThrowAndPreserveNothing() {
         for (bad in listOf(
             "", "FREQ=HOURLY", "FREQ=", "INTERVAL=0", "FREQ=DAILY;INTERVAL=x",

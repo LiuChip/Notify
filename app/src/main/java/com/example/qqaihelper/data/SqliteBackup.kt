@@ -302,7 +302,7 @@ class SqliteBackup(
         val version = manifest.optInt("databaseVersion", -1)
         if (manifest.optString("format") != FORMAT_NAME ||
             manifest.optInt("formatVersion", -1) != FORMAT_VERSION ||
-            version !in setOf(2, 3, 5, ScheduleDbHelper.DATABASE_VERSION)
+            version !in 2..ScheduleDbHelper.DATABASE_VERSION
         ) {
             throw IOException("备份格式或数据库版本不受支持。")
         }

@@ -72,8 +72,13 @@ object RecurrenceCalculator {
     ): Long? {
         var n = startIndex(after, firstDue, interval.toLong() * MILLIS_PER_DAY)
         while (n < MAX_ITERATIONS) {
-            val epoch = firstDueDate.plusDays(n * interval.toLong())
-                .atTime(localTime).atZone(zone).toInstant().toEpochMilli()
+            // The stored first occurrence may use the later offset of a DST overlap.
+            val epoch = if (n == 0) {
+                firstDue
+            } else {
+                firstDueDate.plusDays(n * interval.toLong())
+                    .atTime(localTime).atZone(zone).toInstant().toEpochMilli()
+            }
             if (epoch >= firstDue && epoch > after) return epoch
             n++
         }
@@ -94,8 +99,8 @@ object RecurrenceCalculator {
         while (k < MAX_ITERATIONS) {
             val weekMonday = anchorMonday.plusWeeks(k * parsed.interval.toLong())
             val candidates = byDay.map { dow ->
-                weekMonday.with(TemporalAdjusters.nextOrSame(dow))
-                    .atTime(localTime).atZone(zone).toInstant().toEpochMilli()
+                val date = weekMonday.with(TemporalAdjusters.nextOrSame(dow))
+                if (date == firstDueDate) firstDue else date.atTime(localTime).atZone(zone).toInstant().toEpochMilli()
             }.filter { it >= firstDue }.sorted()
             for (candidate in candidates) {
                 if (candidate > after) return candidate
