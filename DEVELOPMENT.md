@@ -52,22 +52,26 @@ java -version
 # Kotlin/JVM 单元测试
 ./gradlew :app:testDebugUnitTest
 
-# 可选静态检查
+# Android 静态检查
 ./gradlew :app:lintDebug
 
 # Debug APK
 ./gradlew :app:assembleDebug
+
+# Release APK 与 AAB（分别检查 100 MB 上限）
+./gradlew :app:assembleRelease :app:bundleRelease
 ```
 
-CI 当前会运行 `testDebugUnitTest`、`assembleDebug`，以及 OCR 资源检查。若本机安装了 Python 3，可复现相关轻量检查：
+针对 `dev` 和 `master` 的推送与 PR，CI 会运行以上检查，并扫描 Debug 和未签名 Release APK。若本机安装了 Python 3，可复现相关轻量检查：
 
 ```bash
 python3 -B -m unittest discover -s tools/termux -p 'test_packaging.py'
 python3 -B -m unittest discover -s tools -p 'test_check_no_bundled_ocr.py'
 python3 tools/check_no_bundled_ocr.py app/build/outputs/apk/debug/app-debug.apk
+python3 tools/check_no_bundled_ocr.py app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-`lintDebug` 是贡献者可运行的辅助检查，不是当前 CI 的发布门禁。遇到失败时记录完整命令和脱敏后的错误信息；不要把包含本机路径、通知、密钥或用户数据的日志公开提交。
+签名构建请将上述 Release 扫描路径替换为实际 APK 路径。遇到失败时记录完整命令和脱敏后的错误信息，请勿公开提交包含本机路径、通知、密钥或用户数据的日志。
 
 Debug APK 通常位于 `app/build/outputs/apk/debug/app-debug.apk`。安装到个人测试设备是可选步骤，需由开发者明确选择设备并确保安装包身份符合预期。模拟器/自动化测试不能替代真机对通知权限、后台限制、系统设置跳转、重启恢复和厂商省电策略的验收；将未实际执行的步骤标为“未验收”。
 

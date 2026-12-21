@@ -167,6 +167,24 @@ android {
     }
 }
 
+/** Measure final files, including any optional runtime or signing overhead. MB is decimal. */
+abstract class VerifyReleaseSize : DefaultTask() {
+    @get:InputFiles
+    abstract val artifacts: ConfigurableFileCollection
+
+    @TaskAction
+    fun verify() {
+        val limit = 100_000_000L
+        val packages = artifacts.asFileTree.matching { include("**/*.apk", "**/*.aab") }.files
+        check(packages.isNotEmpty()) { "Release artifact missing" }
+        for (file in packages) {
+            val bytes = file.length()
+            logger.lifecycle("${file.name}: $bytes bytes (maximum $limit bytes)")
+            check(bytes in 1..limit) { "${file.name} is empty or exceeds the 100 MB release limit" }
+        }
+    }
+}
+
 /** Verifies the real APK asset table, rather than inferring packaging from source paths. */
 abstract class VerifyDocumentAssetsTask : DefaultTask() {
     @get:InputDirectory
@@ -272,6 +290,16 @@ abstract class VerifyDocumentAssetsTask : DefaultTask() {
 }
 
 androidComponents.onVariants { variant ->
+    if (variant.name == "release") {
+        val apkSize = tasks.register<VerifyReleaseSize>("verifyReleaseApkSize") {
+            artifacts.from(variant.artifacts.get(SingleArtifact.APK))
+        }
+        val bundleSize = tasks.register<VerifyReleaseSize>("verifyReleaseBundleSize") {
+            artifacts.from(variant.artifacts.get(SingleArtifact.BUNDLE))
+        }
+        tasks.matching { it.name == "assembleRelease" }.configureEach { dependsOn(apkSize) }
+        tasks.matching { it.name == "bundleRelease" }.configureEach { finalizedBy(bundleSize) }
+    }
     if (variant.name == "debug" || variant.name == "release") {
         val suffix = variant.name.replaceFirstChar { it.uppercase() }
         val verification = tasks.register<VerifyDocumentAssetsTask>("verify${suffix}DocumentAssets") {

@@ -174,7 +174,7 @@ Notify 是通知型软件，路线图按轻量、可解释、可恢复的原则�
 | 应用体积预算与 Notify 品牌/应用标识迁移 | [#34](https://github.com/LiuChip/messageAIHelper/issues/34)、[#35](https://github.com/LiuChip/messageAIHelper/issues/35) |
 | 今日视图、日程与卡片交互 | [#12](https://github.com/LiuChip/messageAIHelper/issues/12)、[#13](https://github.com/LiuChip/messageAIHelper/issues/13) |
 
-硬性体积目标：Release APK 不超过 100 MB；常规应用占用以 300 MB 为目标，硬上限尚未最终确定。除用户工具包外的应用本体、缓存和用户数据按统一口径核算；缓存清理不能误删用户数据。详见 [#34](https://github.com/LiuChip/messageAIHelper/issues/34)。
+构建 Release APK 或 AAB 时，Gradle 和 CI 检查每个最终文件的实际大小，超过 100 MB（100,000,000 字节）即失败。安装后，应用本体、缓存和用户数据的磁盘占用目标为 300 MB，硬上限待确认。用户工具包单独统计，缓存清理不能误删用户数据。详见 [#34](https://github.com/LiuChip/messageAIHelper/issues/34)。
 
 ## 8. 贡献与反馈
 
