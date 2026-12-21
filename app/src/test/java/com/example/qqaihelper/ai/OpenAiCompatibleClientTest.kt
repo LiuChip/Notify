@@ -243,6 +243,64 @@ class OpenAiCompatibleClientTest {
         assertEquals(2, server.requestCount)
     }
 
+    @Test fun textImagesAndFileAreSentInOrderToTheSameSelectedModel() = runBlocking {
+        server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("received"))))
+        val message = LlmMessage(
+            role = "user",
+            content = "请一起查看这些附件",
+            attachments = listOf(
+                LlmAttachment("first.png", "image/png", byteArrayOf(1, 2, 3)),
+                LlmAttachment("second.jpg", "image/jpeg", byteArrayOf(4, 5, 6)),
+                LlmAttachment("schedule.pdf", "application/pdf", byteArrayOf(7, 8, 9)),
+            ),
+        )
+        assertEquals("received", OpenAiCompatibleClient(
+            endpoint(), API_KEY, MODEL, capabilities = ProviderCapabilities(imageInput = true, fileInput = true),
+        ).completeConversation(SYSTEM, listOf(message), 3000))
+        val request = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(MODEL, request.getString("model"))
+        val sent = request.getJSONArray("messages").getJSONObject(1)
+        val parts = sent.getJSONArray("content")
+        assertEquals("text", parts.getJSONObject(0).getString("type"))
+        assertEquals("请一起查看这些附件", parts.getJSONObject(0).getString("text"))
+        assertEquals("image_url", parts.getJSONObject(1).getString("type"))
+        assertTrue(parts.getJSONObject(1).getJSONObject("image_url").getString("url").startsWith("data:image/png;base64,"))
+        assertEquals("image_url", parts.getJSONObject(2).getString("type"))
+        assertEquals("file", parts.getJSONObject(3).getString("type"))
+        assertEquals("schedule.pdf", parts.getJSONObject(3).getJSONObject("file").getString("filename"))
+        assertTrue(parts.getJSONObject(3).getJSONObject("file").getString("file_data").startsWith("data:application/pdf;base64,"))
+        assertFalse(request.toString().contains("/data/user/"))
+        assertFalse(request.toString().contains(API_KEY))
+    }
+
+    @Test fun imageAndFileAreDeniedUnlessEndpointCapabilitiesWereExplicitlyConfigured() = runBlocking {
+        val messages = listOf(LlmMessage("user", "review", attachments = listOf(
+            LlmAttachment("photo.png", "image/png", byteArrayOf(1)),
+        )))
+        val error = runCatching {
+            OpenAiCompatibleClient(endpoint(), API_KEY, MODEL).completeConversation(SYSTEM, messages, 3000)
+        }.exceptionOrNull() as LlmException
+        assertEquals(LlmException.Kind.ATTACHMENT, error.kind)
+        assertTrue(error.message.orEmpty().contains("明确配置"))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun localOrOversizedAttachmentsAreRejectedBeforeNetworking() = runBlocking {
+        val msg = LlmMessage("user", "prompt", attachments = listOf(LlmAttachment("photo.png", "image/png", ByteArray(512))))
+        val local = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, localModel = true)
+        val limited = OpenAiCompatibleClient(
+            endpoint(), API_KEY, MODEL, limits = ChatTransportLimits(requestBytes = 256),
+            capabilities = ProviderCapabilities(imageInput = true),
+        )
+        assertEquals(LlmException.Kind.ATTACHMENT, (runCatching {
+            local.completeConversation(SYSTEM, listOf(msg), 3000)
+        }.exceptionOrNull() as LlmException).kind)
+        assertEquals(LlmException.Kind.LIMIT, (runCatching {
+            limited.completeConversation(SYSTEM, listOf(msg), 3000)
+        }.exceptionOrNull() as LlmException).kind)
+        assertEquals(0, server.requestCount)
+    }
+
     @Test fun enforceUtf8RequestLimitBeforeSendingAndBoundChunkedResponses() {
         val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL,
             limits = ChatTransportLimits(requestBytes = 512, responseBytes = 256, streamBytes = 2048))
@@ -350,6 +408,87 @@ class OpenAiCompatibleClientTest {
         }
 
         assertEquals("决策文本", content)
+    }
+
+    @Test fun reportsNonStreamingProviderTokenUsageWithoutStoringRequestContent() = runBlocking {
+        server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("ok"))))
+        val reports = mutableListOf<ModelUsageReport>()
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL,
+            callPurpose = "manual_analysis", onUsage = reports::add)
+
+        assertEquals("ok", client.complete(SYSTEM, USER, 5000))
+        assertEquals(ModelUsageReport(MODEL, "manual_analysis", "cloud", true,
+            ProviderTokenUsage(10, 5, 15)), reports.single())
+        val request = JSONObject(server.takeRequest().body.readUtf8())
+        assertTrue(request.getJSONObject("stream_options").getBoolean("include_usage"))
+        assertFalse(reports.single().toString().contains(API_KEY))
+        assertFalse(reports.single().toString().contains(USER))
+    }
+
+    @Test fun reportsUsageFromTheFinalStreamingChunkAndCountsProviderFailure() = runBlocking {
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            """data: {"choices":[{"delta":{"content":"ready"}}]}""" + "\n\n" +
+                """data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}}""" + "\n\n" +
+                "data: [DONE]\n\n"
+        ))
+        val reports = mutableListOf<ModelUsageReport>()
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL,
+            callPurpose = "agent_chat", onUsage = reports::add)
+        assertEquals("ready", client.complete(SYSTEM, USER, 5000))
+        assertEquals(ProviderTokenUsage(12, 4, 16), reports.single().tokens)
+
+        server.enqueue(MockResponse().setResponseCode(503).setBody("private provider response"))
+        assertTrue(runCatching { client.complete(SYSTEM, USER, 5000) }.isFailure)
+        assertEquals(2, reports.size)
+        assertFalse(reports.last().success)
+        assertEquals(null, reports.last().tokens)
+    }
+
+    @Test fun localPlaceholderIsUnknownAndCloudZeroIsAnExplicitCount() = runBlocking {
+        val reports = mutableListOf<ModelUsageReport>()
+        for (local in listOf(true, false)) {
+            server.enqueue(MockResponse().setBody(
+                """{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}}"""
+            ))
+            OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, localModel = local, onUsage = reports::add)
+                .complete(SYSTEM, USER, 5000)
+        }
+        assertEquals(listOf(
+            ModelUsageReport(MODEL, "general", "local", true),
+            ModelUsageReport(MODEL, "general", "cloud", true, ProviderTokenUsage(0, 0, 0)),
+        ), reports)
+    }
+
+    @Test fun interruptedStreamRecordsOnceWithOnlyExplicitCountersAndNoInferredTotal() = runBlocking {
+        val reports = mutableListOf<ModelUsageReport>()
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            """data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"prompt_tokens":5}}""" + "\n\n" +
+                """data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":4,"total_tokens":"9"}}""" + "\n\n"
+        ))
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, onUsage = reports::add)
+        assertTrue(runCatching { client.complete(SYSTEM, USER, 5000) }.exceptionOrNull() is LlmException)
+        assertEquals(ModelUsageReport(MODEL, "general", "cloud", false, ProviderTokenUsage(5, 4)), reports.single())
+
+        server.enqueue(MockResponse().setBody(
+            """{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":-1,"completion_tokens":1.5,"total_tokens":9223372036854775807}}"""
+        ))
+        assertEquals("ok", client.complete(SYSTEM, USER, 5000))
+        assertEquals(ModelUsageReport(MODEL, "general", "cloud", true), reports.last())
+    }
+
+    @Test fun rejectedAttachmentDoesNotCountAsAnInferenceAndStatisticsCannotFailAResponse() = runBlocking {
+        var reports = 0
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, onUsage = {
+            reports++
+            throw IOException("statistics unavailable")
+        })
+        val input = LlmMessage("user", USER, attachments = listOf(LlmAttachment("scan.png", "image/png", byteArrayOf(1))))
+        assertTrue(runCatching { client.completeConversation(SYSTEM, listOf(input), 5000) }.isFailure)
+        assertEquals(0, reports)
+        assertEquals(0, server.requestCount)
+        server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("ok"))))
+        assertEquals("ok", client.complete(SYSTEM, USER, 5000))
+        assertEquals(1, reports)
     }
 
     @Test
@@ -719,9 +858,10 @@ class OpenAiCompatibleClientTest {
             }
         }).build()
 
+        val reports = mutableListOf<ModelUsageReport>()
         runBlocking {
             val request = launch {
-                OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, client)
+                OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, client, onUsage = reports::add)
                     .complete(SYSTEM, USER, timeoutMs = 10_000)
             }
             withTimeout(5_000) { responseHeadersReceived.await() }
@@ -733,6 +873,7 @@ class OpenAiCompatibleClientTest {
             }
             assertEquals("Cancellation should release the caller before the delayed body arrives", true, completedPromptly)
             assertTrue(withTimeout(1_500) { callFailedWithCancellation.await() })
+            assertEquals(ModelUsageReport(MODEL, "general", "cloud", false), reports.single())
         }
     }
 

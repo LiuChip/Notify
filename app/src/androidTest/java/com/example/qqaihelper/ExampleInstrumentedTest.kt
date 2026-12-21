@@ -20,7 +20,7 @@ class ExampleInstrumentedTest {
         // Context of the app under test.
         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
         assertTrue(appContext.packageName in setOf(
-            "com.example.qqaihelper", "com.example.qqaihelper.acceptance", "com.example.qqaihelper.automation"
+            "com.github.liuchip.notify", "com.github.liuchip.notify.acceptance", "com.github.liuchip.notify.automation"
         ))
         assertEquals("${appContext.packageName}.test", InstrumentationRegistry.getInstrumentation().context.packageName)
     }

@@ -11,15 +11,34 @@ class LlmException(
     val httpCode: Int? = null,
     val timeoutStage: TimeoutStage? = null,
 ) : Exception(message, cause) {
-    enum class Kind { CONFIGURATION, NETWORK, TIMEOUT, RESPONSE, LIMIT }
+    enum class Kind { CONFIGURATION, NETWORK, TIMEOUT, RESPONSE, LIMIT, ATTACHMENT }
     enum class TimeoutStage { CONNECTION, FIRST_OUTPUT, IDLE, TOTAL }
 }
+
+data class LlmAttachment(val name: String, val mimeType: String, val bytes: ByteArray)
+
+/** Metadata returned by a provider for one completed model request. Missing counts stay unknown. */
+data class ProviderTokenUsage(
+    val promptTokens: Long? = null,
+    val completionTokens: Long? = null,
+    val totalTokens: Long? = null,
+)
+
+/** Safe accounting event. It contains no endpoint, credential, prompt, or response text. */
+data class ModelUsageReport(
+    val model: String,
+    val purpose: String,
+    val provider: String,
+    val success: Boolean,
+    val tokens: ProviderTokenUsage? = null,
+)
 
 data class LlmMessage(
     val role: String,
     val content: String,
     val toolCalls: List<ToolCall> = emptyList(),
     val toolCallId: String? = null,
+    val attachments: List<LlmAttachment> = emptyList(),
 )
 
 /** Single-turn and multi-turn model transport shared by cloud and local providers. */
@@ -38,6 +57,9 @@ interface LlmClient {
         onContent: (String) -> Unit = {},
         onThinking: () -> Unit = {},
     ): String {
+        if (messages.any { it.attachments.isNotEmpty() }) {
+            throw LlmException("当前客户端仅支持文本，无法发送附件。", kind = LlmException.Kind.ATTACHMENT)
+        }
         val flattened = messages.joinToString("\n\n") { "${it.role}: ${it.content}" }
         return complete(system, flattened, timeoutMs).also(onContent)
     }

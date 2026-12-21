@@ -35,7 +35,7 @@ class ToolImportDeviceTest {
     private val policy = ThirdPartyToolPolicy(context)
 
     @Before fun onlyInAutomationPackage() {
-        assumeTrue(context.packageName == "com.example.qqaihelper.automation")
+        assumeTrue(context.packageName == "com.github.liuchip.notify.automation")
         policy.disable()
     }
 

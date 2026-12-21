@@ -19,7 +19,25 @@ import androidx.core.content.ContextCompat
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val bootCompleted = intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == "android.intent.action.QUICKBOOT_POWERON"
+        val clockChanged = intent.action == Intent.ACTION_TIME_CHANGED || intent.action == Intent.ACTION_TIMEZONE_CHANGED
+        if (!bootCompleted && !clockChanged && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+
+        // Reading the DB and reinstalling alarms can involve many Binder calls.
+        val pending = goAsync()
+        Thread {
+            try {
+                val graph = HomeActivity.graphFor(context)
+                val scheduler = com.example.qqaihelper.reminder.ReminderScheduler(context)
+                if (clockChanged) scheduler.rebaseRecurring(graph.helper.writableDatabase)
+                else scheduler.reconcileAll(graph.helper.readableDatabase, restoreReplay = true)
+            } catch (e: Exception) {
+                AppLogger.e("重建本地提醒失败", e)
+            } finally {
+                pending?.finish()
+            }
+        }.start()
+        if (!bootCompleted) return
 
         AppLogger.init(context)
         val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
@@ -31,20 +49,6 @@ class BootReceiver : BroadcastReceiver() {
             AppLogger.d("✅ 开机自启：每日维护任务已重新调度")
         } catch (e: Exception) {
             AppLogger.e("开机重排每日维护失败", e)
-        }
-
-        // 0b. 开机后按数据库现状重建未来任务提醒（旧提醒不跨重启保留）。
-        try {
-            val graph = HomeActivity.graphFor(context)
-            val scheduler = com.example.qqaihelper.reminder.ReminderScheduler(context)
-            val now = System.currentTimeMillis()
-            val nowIso = com.example.qqaihelper.data.ScheduleTime.iso(now)
-            graph.items.queryEffective(now)
-                .filter { it.type == com.example.qqaihelper.data.ItemType.TASK && (it.nextOccurrence ?: it.due) > nowIso }
-                .forEach(scheduler::sync)
-            AppLogger.d("✅ 开机自启：未来任务提醒已重建")
-        } catch (e: Exception) {
-            AppLogger.e("开机重建任务提醒失败", e)
         }
 
         // 1. 恢复前台服务

@@ -5,6 +5,8 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import com.example.qqaihelper.ai.ModelUsageCapture
+import com.example.qqaihelper.ai.ModelUsageReport
 import java.io.IOException
 import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
@@ -17,8 +19,10 @@ import kotlin.coroutines.coroutineContext
 internal class LocalWhisperTranscriber(
     context: Context,
     private val modelStore: WhisperModelStore,
+    onUsage: ((ModelUsageReport) -> Unit)? = null,
 ) : AudioTranscriber {
     private val appContext = context.applicationContext
+    private val usage = ModelUsageCapture("whisper-base", "audio_transcription", true, onUsage)
 
     override suspend fun transcribe(uri: Uri): String = withContext(Dispatchers.IO) {
         val format = appContext.contentResolver.openInputStream(uri)?.use(AudioFormat::detect)
@@ -31,9 +35,11 @@ internal class LocalWhisperTranscriber(
         val samples = AndroidAudioPcmDecoder(appContext).decode(uri)
         coroutineContext.ensureActive()
         try {
-            NativeWhisper.transcribe(model.absolutePath, samples)
-                .takeIf(String::isNotBlank)
-                ?: throw IOException("No speech was recognized")
+            usage.track {
+                NativeWhisper.transcribe(model.absolutePath, samples)
+                    .takeIf(String::isNotBlank)
+                    ?: throw IOException("No speech was recognized")
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: IOException) {

@@ -16,9 +16,12 @@ import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemRepository
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.InputSource
+import com.example.qqaihelper.data.NotificationChangeKind
+import com.example.qqaihelper.data.NotificationProcessingStore
 import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.data.inTransaction
 import com.example.qqaihelper.data.isOverdueTask
+import com.example.qqaihelper.reminder.ReminderStore
 import java.time.format.DateTimeParseException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -37,7 +40,7 @@ import org.json.JSONObject.NULL
  * 4. 与已有有效条目时间重叠 → 只标「可能冲突」进草稿，绝不覆盖已有条目；
  * 5. 合法 create → 落 item（ai_created=1），目标 event 真实 SQL 校验后才挂载；
  * 6. ignore → 不落 item，仅 audit；
- * 7. 无日期（或自然语言日期）→ 严格 now+180 天，due_inferred=1，保 due_raw。
+ * 7. 任务没有明确日期时保存为无截止日期，其他旧类型暂保留兼容推断。
  *
  * 时间约定：计算一律用 epoch Long；落库一律 [ScheduleTime.iso] 的 ISO 文本，
  * 绝不把 epoch 存进数据库。
@@ -105,6 +108,7 @@ class DecisionApplier(
         decision: Decision,
         windowStart: String?,
         ensureActive: () -> Unit,
+        explicitReminder: ReminderStore.Spec? = null,
     ): AnalysisResult? {
         require(decision.action == Action.CREATE && decision.targetEventId == null)
         val db = helper.writableDatabase
@@ -119,8 +123,9 @@ class DecisionApplier(
                     (windowStart == null || it.eventId?.let(eventRepository::get)?.startAt == windowStart) }) {
                 return@inTransaction null
             }
+            val reminders = explicitReminder?.let(::listOf).orEmpty()
             val outcome = if (windowStart == null) {
-                applyInTransaction(request, decision, effective, null, db, now)
+                applyInTransaction(request, decision, effective, null, db, now, reminders)
             } else {
                 // An inclusive date window is not a one-hour appointment at 23:59:59.999.
                 val transaction = newTransaction(db, now)
@@ -130,7 +135,7 @@ class DecisionApplier(
                 } else {
                     val event = Event(0, itemTitle(request, decision), null, "active", windowStart,
                         resolution.iso, null, ScheduleTime.iso(now), null)
-                    val id = insertItem(request, decision, resolution, eventRepository.create(event, now), now)
+                    val id = insertItem(request, decision, resolution, eventRepository.create(event, now), now, reminders)
                     audit(db, ACTION_CREATE, id, transaction, decision.reason, now)
                     AnalysisResult(decision, listOf(id), null)
                 }
@@ -159,13 +164,15 @@ class DecisionApplier(
         }.also { results -> results.forEach(::syncReminders) }
     }
 
+
     /** Returns null only when no writes were made and the caller must replan. */
     internal fun applyQueuedNotification(
         request: AnalysisRequest,
         attempt: AnalysisCoordinator.NotificationAttempt,
         allowReplan: Boolean,
         ensureActive: () -> Unit,
-        readContext: (Long) -> AnalysisCoordinator.NotificationContext
+        readContext: (Long) -> AnalysisCoordinator.NotificationContext,
+        processingId: String? = null,
     ): AnalysisResult? {
         val db = helper.writableDatabase
         val result = db.inTransaction {
@@ -176,16 +183,11 @@ class DecisionApplier(
             ensureActive()
             // Re-query at commit time so expired items or facts still invalidate the plan.
             // A newly proposed deadline that has passed is rejected by applyWriting using now.
-            val outcome = if (current.matches(attempt.context)) {
-                applyInTransaction(request, attempt.decision, current.effective, current.containerIds, db, now)
-            } else if (allowReplan) {
-                null
-            } else {
-                draftForHuman(
-                    request, attempt.decision.copy(action = Action.CREATE, targetEventId = null),
-                    "；有效日程、事件或画像在分析期间变化，请重新确认",
-                    ACTION_STALE_CONTEXT, db, newTransaction(db, now), now
-                )
+            val stale = !current.matches(attempt.context)
+            val outcome = if (stale && allowReplan) null else
+                applyNotificationCandidates(request, attempt.decisions, current, stale, processingId, db, now, ensureActive)
+            if (outcome != null && processingId != null) {
+                NotificationProcessingStore(helper).markApplied(db, processingId, outcome, now)
             }
             // Cancel before marking the transaction successful; any staged writes roll back.
             ensureActive()
@@ -195,13 +197,63 @@ class DecisionApplier(
         return result
     }
 
+    /** One lock for the whole model response. Each proposal is reviewed independently afterwards. */
+    private fun applyNotificationCandidates(
+        request: AnalysisRequest,
+        decisions: List<Decision>,
+        context: AnalysisCoordinator.NotificationContext,
+        stale: Boolean,
+        processingId: String?,
+        db: SQLiteDatabase,
+        now: Long,
+        ensureActive: () -> Unit,
+    ): AnalysisResult {
+        val proposals = decisions.filterNot { it.action == Action.IGNORE }.distinct()
+        if (proposals.isEmpty() || draftRepository.hasRecentBatch(request, now, processingId)) {
+            val ignored = Decision(Action.IGNORE, null, 1.0, "无新候选", null, null, null, null, null)
+            return applyInTransaction(request, ignored, context.effective, context.containerIds, db, now)
+        }
+        processingId?.let { NotificationProcessingStore(helper).recordCandidateCount(db, it, proposals.size) }
+        val group = processingId ?: UUID.randomUUID().toString()
+        val results = proposals.mapIndexed { index, proposal ->
+            ensureActive()
+            val decision = if (stale) proposal.copy(targetEventId = null, targetItemId = null) else proposal
+            val deadline = explicitEpoch(decision)
+            val conflict = deadline?.let {
+                ConflictDetector.findConflict(it, context.effective.filterNot { item -> item.id == decision.targetItemId })
+            }
+            val reason = when {
+                stale -> "；有效日程、事件或画像在分析期间变化，请重新确认"
+                decision.confidence < CONFIDENCE_THRESHOLD -> "；请确认日期、适用对象或变更目标"
+                decision.windowStart != null -> "；请确认起止时间"
+                proposals.size > 1 && conflict != null -> conflictNote(conflict)
+                proposals.size > 1 && deadline == null && decision.action == Action.CREATE -> "；请确认日期"
+                proposals.size > 1 -> "；请选择要接受的事项"
+                else -> null
+            }
+            val result = if (reason == null) {
+                applyInTransaction(request, decision, context.effective, context.containerIds, db, now)
+            } else draftForHuman(
+                request, decision, reason, if (stale) ACTION_STALE_CONTEXT else "ai_notification_review",
+                db, newTransaction(db, now), now, decision.windowStart
+            )
+            result.draftId?.let { draftRepository.linkNotificationDraft(it, group, index, proposals.size) }
+            result
+        }
+        return results.first().copy(
+            itemIds = results.flatMap { it.itemIds }.distinct(),
+            draftId = results.firstNotNullOfOrNull { it.draftId }
+        )
+    }
+
     private fun applyInTransaction(
         request: AnalysisRequest,
         decision: Decision,
         effectiveSnapshot: List<Item>,
         seenContainers: Set<Long>?,
         db: SQLiteDatabase,
-        now: Long
+        now: Long,
+        reminders: List<ReminderStore.Spec> = emptyList(),
     ): AnalysisResult {
         val transactionId = newTransaction(db, now)
         return if (decision.confidence < CONFIDENCE_THRESHOLD) {
@@ -216,8 +268,15 @@ class DecisionApplier(
         } else {
             // An overdue task remains visible but its elapsed deadline no longer blocks new appointments.
             val nowIso = ScheduleTime.iso(now)
+            if (request.source == InputSource.NOTIFICATION && decision.action == Action.UPDATE) {
+                if (decision.changeKind == null) return draftForHuman(
+                    request, decision.copy(changeKind = NotificationChangeKind.SUPPLEMENT),
+                    "；请选择要变更的事项", ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+                )
+                return applyNotificationChange(request, decision, effectiveSnapshot, db, transactionId, now)
+            }
             val conflictCandidates = effectiveSnapshot.filterNot { it.isOverdueTask(nowIso) }
-            applyWriting(request, decision, conflictCandidates, seenContainers, db, transactionId, now)
+            applyWriting(request, decision, conflictCandidates, seenContainers, db, transactionId, now, reminders)
         }
     }
 
@@ -245,10 +304,38 @@ class DecisionApplier(
         seenContainers: Set<Long>?,
         db: SQLiteDatabase,
         transactionId: String,
-        now: Long
+        now: Long,
+        reminders: List<ReminderStore.Spec> = emptyList(),
     ): AnalysisResult {
         // 时间解析：精确 ISO 才算已解析；否则 now+180 天推断（due_raw 保原词）。
         val resolution = resolveDue(decision, request, now)
+        if (request.source == InputSource.NOTIFICATION && decision.action == Action.CREATE &&
+            decision.changeKind == NotificationChangeKind.ADD
+        ) {
+            val matches = effectiveSnapshot.filter {
+                it.type == decision.type && it.title == decision.title?.trim() &&
+                    it.dueAt == resolution.domainDue && it.sourceApp == request.sourceApp &&
+                    it.sourceSender == request.sourceSender
+            }
+            if (matches.size == 1) {
+                val target = matches.single()
+                if (decision.content.isNullOrBlank() || decision.content.trim() in target.content.orEmpty()) {
+                    audit(db, ACTION_IGNORE, target.id, transactionId, "已有相同事项", now)
+                    return AnalysisResult(decision.copy(action = Action.IGNORE, changeKind = null), emptyList(), null)
+                }
+                return applyNotificationChange(
+                    request, decision.copy(action = Action.UPDATE, targetItemId = target.id,
+                        changeKind = NotificationChangeKind.SUPPLEMENT),
+                    effectiveSnapshot, db, transactionId, now
+                )
+            }
+        }
+
+        if (decision.type == ItemType.TASK && resolution.domainDue == null && reminders.isEmpty()) {
+            return draftForHuman(
+                request, decision, "；无截止日期待办需要用户先设置提醒", ACTION_LOW_CONFIDENCE, db, transactionId, now
+            )
+        }
 
         // 规则 3：过去时间直接拒绝——不写 item、不进草稿，仅 rejected audit。
         if (resolution.past) {
@@ -279,7 +366,7 @@ class DecisionApplier(
                     db, transactionId, now
                 )
             }
-            val itemId = insertCreating(request, decision, resolution, null, now)
+            val itemId = insertCreating(request, decision, resolution, null, now, reminders)
             audit(
                 db, ACTION_DOWNGRADE, itemId, transactionId,
                 "${decision.reason}；目标事件不存在或已归档，降级为 create", now
@@ -322,9 +409,219 @@ class DecisionApplier(
 
         // 规则 5：合法 create 落 item（ai_created=1），目标真实存在且未归档才挂载；
         // 归档事件绝不挂载（挂载会经 create 的刷新器把归档容器复活）。
-        val itemId = insertCreating(request, decision, resolution, target?.takeIf { validTarget }?.id, now)
+        val itemId = insertCreating(request, decision, resolution, target?.takeIf { validTarget }?.id, now, reminders)
         audit(db, ACTION_CREATE, itemId, transactionId, decision.reason, now)
         return AnalysisResult(decision, listOf(itemId), null)
+    }
+
+    private fun applyNotificationChange(
+        request: AnalysisRequest,
+        decision: Decision,
+        effectiveSnapshot: List<Item>,
+        db: SQLiteDatabase,
+        transactionId: String,
+        now: Long,
+    ): AnalysisResult {
+        val kind = requireNotNull(decision.changeKind)
+        if (decision.action != Action.UPDATE || kind == NotificationChangeKind.ADD) {
+            return draftForHuman(
+                request, decision, "；通知变更动作与决策类型不匹配，请确认",
+                ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+            )
+        }
+        val targetId = decision.targetItemId
+            ?: return draftForHuman(
+                request, decision, "；未能唯一定位要变更的事项，请确认",
+                ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+            )
+        val target = itemRepository.get(targetId)
+        if (target == null || target.deletedAt != null || target.mergedInto != null || target.done ||
+            effectiveSnapshot.none { it == target } ||
+            (decision.targetEventId != null && target.eventId != decision.targetEventId) ||
+            (target.eventId != null && eventRepository.get(target.eventId)?.status == STATUS_ARCHIVED)
+        ) {
+            return draftForHuman(
+                request, decision, "；目标事项不存在、已结束或归属不明确，请确认",
+                ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+            )
+        }
+
+        if (kind == NotificationChangeKind.CANCEL) {
+            val updated = itemRepository.applyNotificationChange(
+                id = target.id,
+                kind = kind,
+                sourceApp = request.sourceApp,
+                sourceSender = request.sourceSender,
+                now = now,
+            ) { it.copy(deletedAt = ScheduleTime.iso(now)) }
+            if (updated == null) {
+                return draftForHuman(
+                    request, decision, "；事项已在确认期间变化，请重新确认",
+                    ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+                )
+            }
+            audit(db, ACTION_NOTIFICATION_CANCEL, target.id, transactionId, decision.reason, now)
+            return AnalysisResult(decision, listOf(target.id), null)
+        }
+
+        val replacementTime = when (kind) {
+            NotificationChangeKind.RESCHEDULE -> exactChangeTime(decision)
+                ?: return draftForHuman(
+                    request, decision, "；改期时间无法准确解析，请确认",
+                    ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+                )
+            NotificationChangeKind.REPLACE -> if (decision.dueText != null || decision.dueRaw != null) {
+                exactChangeTime(decision) ?: return draftForHuman(
+                    request, decision, "；替换时间无法准确解析，请确认",
+                    ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+                )
+            } else null
+            else -> null
+        }
+        if (replacementTime != null && replacementTime < now) {
+            return draftForHuman(
+                request, decision, "；新时间已经过去，请确认",
+                ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+            )
+        }
+        if (kind == NotificationChangeKind.RESCHEDULE && replacementTime == null) {
+            return draftForHuman(
+                request, decision, "；改期必须包含明确的新时间，请确认",
+                ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+            )
+        }
+        if (replacementTime != null) {
+            val resolution = DueResolution(
+                epoch = replacementTime,
+                iso = ScheduleTime.iso(replacementTime),
+                inferred = false,
+                dueRaw = decision.dueRaw,
+                past = false,
+                domainDue = ScheduleTime.iso(replacementTime),
+            )
+            val conflict = conflictOf(resolution, effectiveSnapshot.filterNot {
+                it.id == target.id || it.isOverdueTask(ScheduleTime.iso(now))
+            })
+            if (conflict != null) {
+                return draftForHuman(
+                    request, decision, conflictNote(conflict), ACTION_CONFLICT, db, transactionId, now
+                )
+            }
+        }
+
+        val reminderSpecs = if (replacementTime != null &&
+            (target.dueAt == null || ScheduleTime.epoch(target.dueAt) != replacementTime)
+        ) {
+            shiftedExplicitReminders(target, replacementTime, db, now)
+                ?: return draftForHuman(
+                    request, decision, "；重复提醒的改期规则不明确，请确认",
+                    ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+                )
+        } else emptyList()
+        val resetReminders = replacementTime != null &&
+            (target.dueAt == null || ScheduleTime.epoch(target.dueAt) != replacementTime)
+
+        val replacementTitle = decision.title?.takeIf { it.isNotBlank() }
+        val replacementContent = decision.content
+        if (kind == NotificationChangeKind.REPLACE && replacementTitle == null && replacementContent == null &&
+            decision.type == null && replacementTime == null
+        ) {
+            return draftForHuman(
+                request, decision, "；替换内容为空，请确认",
+                ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+            )
+        }
+        if (kind == NotificationChangeKind.SUPPLEMENT &&
+            (decision.content?.isNotBlank() != true && request.rawContent.isBlank())
+        ) {
+            return draftForHuman(
+                request, decision, "；补充内容为空，请确认",
+                ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+            )
+        }
+
+        val projectedType = if (kind == NotificationChangeKind.REPLACE) decision.type ?: target.type else target.type
+        val projectedDueAt = replacementTime?.let(ScheduleTime::iso) ?: target.dueAt
+        if (projectedType == ItemType.TASK && projectedDueAt == null) {
+            val scheduledExplicitReminder = if (resetReminders) reminderSpecs.isNotEmpty() else {
+                ReminderStore.list(db, target.id).any { it.explicit && it.status == "scheduled" }
+            }
+            if (!scheduledExplicitReminder) {
+                return draftForHuman(
+                    request, decision, "；无截止日期待办需要保留有效提醒，请确认",
+                    ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+                )
+            }
+        }
+
+        val updated = itemRepository.applyNotificationChange(
+            id = target.id,
+            kind = kind,
+            sourceApp = request.sourceApp,
+            sourceSender = request.sourceSender,
+            now = now,
+            reminders = reminderSpecs,
+            resetReminders = resetReminders,
+        ) { current ->
+            when (kind) {
+                NotificationChangeKind.SUPPLEMENT -> {
+                    val addition = decision.content?.takeIf { it.isNotBlank() } ?: request.rawContent.trim()
+                    val content = current.content.orEmpty()
+                    val nextContent = if (addition in content) content else listOf(content, addition)
+                        .filter(String::isNotBlank).joinToString("\n\n")
+                    current.copy(content = nextContent)
+                }
+                NotificationChangeKind.REPLACE -> current.copy(
+                    title = replacementTitle ?: current.title,
+                    content = replacementContent?.takeIf { it.isNotBlank() } ?:
+                        if (replacementContent != null) null else current.content,
+                    type = decision.type ?: current.type,
+                    due = replacementTime?.let(ScheduleTime::iso) ?: current.due,
+                    dueAt = replacementTime?.let(ScheduleTime::iso) ?: current.dueAt,
+                    dueInferred = if (replacementTime != null) false else current.dueInferred,
+                    dueRaw = if (replacementTime != null) decision.dueRaw?.takeIf { it.isNotBlank() } else current.dueRaw,
+                    nextOccurrence = if (replacementTime != null) null else current.nextOccurrence,
+                )
+                NotificationChangeKind.RESCHEDULE -> current.copy(
+                    due = ScheduleTime.iso(requireNotNull(replacementTime)),
+                    dueAt = ScheduleTime.iso(requireNotNull(replacementTime)),
+                    dueInferred = false,
+                    dueRaw = decision.dueRaw?.takeIf { it.isNotBlank() },
+                    nextOccurrence = null,
+                )
+                NotificationChangeKind.ADD, NotificationChangeKind.CANCEL -> current
+            }
+        }
+        if (updated == null) {
+            return draftForHuman(
+                request, decision, "；事项已在确认期间变化，请重新确认",
+                ACTION_NOTIFICATION_CHANGE_AMBIGUOUS, db, transactionId, now
+            )
+        }
+        audit(db, ACTION_NOTIFICATION_CHANGE, updated.id, transactionId, decision.reason, now)
+        return AnalysisResult(decision, listOf(updated.id), null)
+    }
+
+    private fun exactChangeTime(decision: Decision): Long? = explicitEpoch(decision)
+
+    /** Preserve one-shot user reminder offsets while replacing the automatic deadline reminder. */
+    internal fun shiftedExplicitReminders(
+        target: Item,
+        replacementTime: Long,
+        db: SQLiteDatabase,
+        now: Long,
+    ): List<ReminderStore.Spec>? {
+        if (target.rrule != null) return null
+        val active = ReminderStore.list(db, target.id).filter { it.status == "scheduled" }
+        if (active.any { it.recurrenceRule != null }) return null
+        val shift = target.dueAt?.let { replacementTime - ScheduleTime.epoch(it) } ?: 0L
+        return active.filter { it.explicit }.mapNotNull { reminder ->
+            val trigger = ScheduleTime.epoch(reminder.triggerAt) + shift
+            if (trigger < now) null else ReminderStore.Spec(
+                triggerAt = ScheduleTime.iso(trigger),
+                label = reminder.label,
+            )
+        }
     }
 
     /** 草稿路径：审计 + 草稿同事务写入，返回引用 draftId 的结果。 */
@@ -341,7 +638,7 @@ class DecisionApplier(
         val reason = "${decision.reason}$note"
         audit(db, auditAction, null, transactionId, reason, now)
         val draftId = draftWriter(
-            request.source.name, request.rawContent, decisionJson(decision, windowStart), reason, now
+            request.source.name, request.rawContent, decisionJson(request, decision, windowStart), reason, now
         )
         return AnalysisResult(decision, emptyList(), draftId)
     }
@@ -353,7 +650,7 @@ class DecisionApplier(
         resolution: DueResolution,
         effectiveSnapshot: List<Item>
     ): Item? =
-        if (resolution.inferred) null
+        if (resolution.inferred || resolution.domainDue == null) null
         else ConflictDetector.findConflict(resolution.epoch, effectiveSnapshot)
 
     private fun conflictNote(conflict: Item): String =
@@ -367,7 +664,8 @@ class DecisionApplier(
         val iso: String,
         val inferred: Boolean,
         val dueRaw: String?,
-        val past: Boolean
+        val past: Boolean,
+        val domainDue: String?
     )
 
     /**
@@ -393,7 +691,19 @@ class DecisionApplier(
                 iso = ScheduleTime.iso(explicit),
                 inferred = false,
                 dueRaw = decision.dueRaw,
-                past = explicit < now
+                past = explicit < now,
+                domainDue = ScheduleTime.iso(explicit)
+            )
+        } else if (decision.type == ItemType.TASK) {
+            // A task without a deadline is a first-class domain value. Keep the
+            // legacy NOT NULL column as a private creation-time anchor only.
+            DueResolution(
+                epoch = now,
+                iso = ScheduleTime.iso(now),
+                inferred = false,
+                dueRaw = inferredTimeSource(decision, request),
+                past = false,
+                domainDue = null
             )
         } else {
             val epoch = now + INFERRED_DUE_OFFSET_MS
@@ -402,7 +712,8 @@ class DecisionApplier(
                 iso = ScheduleTime.iso(epoch),
                 inferred = true,
                 dueRaw = inferredTimeSource(decision, request),
-                past = false
+                past = false,
+                domainDue = ScheduleTime.iso(epoch)
             )
         }
     }
@@ -449,7 +760,8 @@ class DecisionApplier(
         decision: Decision,
         resolution: DueResolution,
         existingEventId: Long?,
-        now: Long
+        now: Long,
+        reminders: List<ReminderStore.Spec> = emptyList(),
     ): Long {
         val eventId = if (request.source == InputSource.NOTIFICATION) {
             eventRepository.create(Event(
@@ -458,7 +770,7 @@ class DecisionApplier(
                 createdAt = ScheduleTime.iso(now), updatedAt = null
             ), now)
         } else existingEventId
-        return insertItem(request, decision, resolution, eventId, now)
+        return insertItem(request, decision, resolution, eventId, now, reminders)
     }
 
     /** 规则 5：AI 创建的 item 一律 ai_created=1（一键撤销依赖此列）。 */
@@ -467,7 +779,8 @@ class DecisionApplier(
         decision: Decision,
         resolution: DueResolution,
         attachEventId: Long?,
-        now: Long
+        now: Long,
+        reminders: List<ReminderStore.Spec> = emptyList(),
     ): Long {
         val item = Item(
             id = 0L,
@@ -478,6 +791,7 @@ class DecisionApplier(
             // 空白标题（""）与 null 同样走原文兜底，不留空标题行。
             title = itemTitle(request, decision),
             due = resolution.iso,
+            dueAt = resolution.domainDue,
             dueInferred = resolution.inferred,
             // 空白原词（""）视同无词，存 null 而不是空串。
             dueRaw = resolution.dueRaw?.takeIf { it.isNotBlank() },
@@ -495,11 +809,15 @@ class DecisionApplier(
             createdAt = ScheduleTime.iso(now),
             updatedAt = null
         )
-        return itemRepository.create(item, now)
+        return itemRepository.create(item, now, reminders)
     }
 
     /** 决策回放 JSON：存进草稿的 proposed_json，供人工确认界面原样重放。 */
-    private fun decisionJson(decision: Decision, windowStart: String?): String = JSONObject().apply {
+    private fun decisionJson(request: AnalysisRequest, decision: Decision, windowStart: String?): String = JSONObject().apply {
+        if (request.source == InputSource.NOTIFICATION) {
+            put("source_app", request.sourceApp)
+            put("source_sender", request.sourceSender)
+        }
         windowStart?.let { put("all_day_start", it) }
         put("action", decision.action.name.lowercase())
         put("target_event_id", decision.targetEventId ?: NULL)
@@ -510,6 +828,8 @@ class DecisionApplier(
         put("type", decision.type?.let { it.name.lowercase() } ?: NULL)
         put("content", decision.content ?: NULL)
         put("due_raw", decision.dueRaw ?: NULL)
+        put("target_item_id", decision.targetItemId ?: NULL)
+        put("change_kind", decision.changeKind?.name?.lowercase() ?: NULL)
     }.toString()
 
     /** 每次分析一个批次行（C1 修复）：ai_undo 按批次撤销的锚点。 */
@@ -560,6 +880,9 @@ class DecisionApplier(
         const val ACTION_DOWNGRADE = "ai_downgrade"
         const val ACTION_UNKNOWN_TARGET = "ai_unknown_target"
         const val ACTION_STALE_CONTEXT = "ai_stale_context"
+        const val ACTION_NOTIFICATION_CHANGE = "ai_notification_change"
+        const val ACTION_NOTIFICATION_CANCEL = "ai_notification_cancel"
+        const val ACTION_NOTIFICATION_CHANGE_AMBIGUOUS = "ai_notification_change_ambiguous"
         const val ACTION_CREATE = "ai_create"
         const val ACTION_UPDATE = "ai_update"
     }

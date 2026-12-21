@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.example.qqaihelper.AiOptionsActivity
 import com.example.qqaihelper.security.DeviceKey
 import java.util.Base64
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -55,7 +56,11 @@ internal class ModelCredentials(
                 check(decrypt(slot, endpoint, encoded) == secret)
                 encoded
             }
-            prefs.edit().apply(configure).putString(slot.endpoint, endpoint)
+            val previous = prefs.all
+            val identity = (previous[IDENTITY] as? String)?.takeIf {
+                previous[slot.endpoint] == endpoint && secret.isNotEmpty() && read(previous, slot) == secret
+            } ?: UUID.randomUUID().toString()
+            prefs.edit().apply(configure).putString(slot.endpoint, endpoint).putString(IDENTITY, identity)
                 .remove(LEGACY).putString(SEALED, encoded).commit()
         } catch (_: Exception) {
             false
@@ -78,6 +83,7 @@ internal class ModelCredentials(
     companion object {
         const val LEGACY = AiOptionsActivity.KEY_API_KEY
         const val SEALED = "api_key_encrypted_v1"
+        const val IDENTITY = "api_key_configuration_identity"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val IV_SIZE = 12
         private val lock = Any()

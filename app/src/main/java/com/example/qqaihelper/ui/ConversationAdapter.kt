@@ -9,6 +9,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import com.example.qqaihelper.R
 import com.example.qqaihelper.ai.ToolHistory
 import com.example.qqaihelper.data.ConversationMessage
 import com.example.qqaihelper.data.ConversationStore
@@ -180,8 +181,9 @@ class ConversationAdapter(
                 content.setTextIsSelectable(false)
                 content.text = item.content
                 column.addView(content)
-                if (!item.attachmentName.isNullOrBlank()) {
-                    attachment.text = "📎 ${item.attachmentName}  ·  查看已读取内容"
+                if (!item.attachmentName.isNullOrBlank() || item.attachments.isNotEmpty()) {
+                    val names = listOfNotNull(item.attachmentName?.takeIf { it.isNotBlank() }) + item.attachments.map { it.name }
+                    attachment.text = "📎 ${names.joinToString("、")}  ·  查看附件"
                     attachment.isClickable = true
                     attachment.setOnClickListener { onAttachmentClick(item) }
                     column.addView(attachment)
@@ -193,14 +195,16 @@ class ConversationAdapter(
             } else {
                 content.setTextIsSelectable(true)
                 bubble.setOnLongClickListener(null)
-                if (item.events.isNotEmpty()) {
-                    val statuses = ToolHistory.statuses(item.toolHistory)
+                val statuses = ToolHistory.statuses(item.toolHistory)
+                if (item.events.isNotEmpty() || statuses.isNotEmpty()) {
                     val outcome = when {
+                        statuses.any { it in TOOL_FAILURES } -> " · " + context.getString(R.string.chat_tool_failure)
                         !item.complete -> ""
+                        "declined" in statuses -> " · 已拒绝"
+                        "already_processed" in statuses -> " · " + context.getString(R.string.chat_tool_review)
                         "created" in statuses -> " · 已写入日程"
                         "draft" in statuses -> " · 待确认"
                         "pending" in statuses -> " · 待审核"
-                        "declined" in statuses -> " · 已拒绝"
                         "updated" in statuses -> " · 已修改日程"
                         "deleted" in statuses -> " · 已删除日程"
                         statuses.any { it !in setOf("ok", "written") } -> " · 请查看执行结果"
@@ -208,9 +212,14 @@ class ConversationAdapter(
                         "本轮未调用工具，日程未变更" in item.events -> " · 未调用工具"
                         else -> ""
                     }
-                    processHeader.text = (if (expanded) "⌄ " else "› ") + "模型过程 · ${item.events.size} 步$outcome"
-                    processHeader.isClickable = true
-                    processHeader.setOnClickListener { onExpand(!expanded) }
+                    if (item.events.isEmpty()) {
+                        processHeader.text = context.getString(R.string.chat_tool_result) + outcome
+                        processHeader.setOnClickListener(null)
+                        processHeader.isClickable = false
+                    } else {
+                        processHeader.text = (if (expanded) "⌄ " else "› ") + "模型过程 · ${item.events.size} 步$outcome"
+                        processHeader.setOnClickListener { onExpand(!expanded) }
+                    }
                     processDetails.removeAllViews()
                     if (expanded) {
                         item.events.forEachIndexed { index, event ->
@@ -249,6 +258,11 @@ class ConversationAdapter(
 
         companion object {
             private const val USER_BUBBLE_WIDTH_FRACTION = 0.84f
+            // One successful call in a batch must not obscure a failure or a denied tool.
+            private val TOOL_FAILURES = setOf(
+                "failed", "execution_failed", "conversion_failed", "unknown_tool", "invalid_arguments",
+                "forbidden", "permission_denied", "unavailable", "timeout", "output_limit", "unsupported", "past",
+            )
         }
     }
 }

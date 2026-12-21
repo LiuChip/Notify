@@ -78,7 +78,7 @@ class OpenAiImageRecognizerTest {
         assertEquals("Bearer $API_KEY", recorded.getHeader("Authorization"))
         assertTrue(recorded.getHeader("Content-Type")!!.startsWith("application/json"))
         val body = JSONObject(recorded.body.readUtf8())
-        assertEquals(setOf("model", "messages", "stream"), body.keys().asSequence().toSet())
+        assertEquals(setOf("model", "messages", "stream", "stream_options"), body.keys().asSequence().toSet())
         assertEquals(MODEL, body.getString("model"))
         val messages = body.getJSONArray("messages")
         assertEquals(1, messages.length())
@@ -91,6 +91,7 @@ class OpenAiImageRecognizerTest {
         assertEquals(setOf("type", "text"), instruction.keys().asSequence().toSet())
         assertEquals("text", instruction.getString("type"))
         assertTrue(body.getBoolean("stream"))
+        assertTrue(body.getJSONObject("stream_options").getBoolean("include_usage"))
         assertTrue(instruction.getString("text").contains("每行"))
         assertTrue(instruction.getString("text").contains("起止时间"))
         val image = parts.getJSONObject(1)
@@ -112,6 +113,41 @@ class OpenAiImageRecognizerTest {
             OpenAiImageRecognizer(target, tls.client).recognize(png())
             assertEquals(expected, server.takeRequest().path)
         }
+    }
+
+    @Test fun imageRecognitionReportsOnlyProviderTokenUsage() = runBlocking {
+        server.enqueue(MockResponse().setBody(
+            """{"choices":[{"message":{"content":"recognized"}}],"usage":{"prompt_tokens":23,"completion_tokens":8,"total_tokens":31}}"""
+        ))
+        val reports = mutableListOf<ModelUsageReport>()
+        val client = OpenAiImageRecognizer(endpoint(), tls.client, onUsage = reports::add)
+        assertEquals("recognized", client.recognize(png()))
+        assertEquals(ModelUsageReport(MODEL, "image_recognition", "cloud", true,
+            ProviderTokenUsage(23, 8, 31)), reports.single())
+
+        server.enqueue(MockResponse().setBody(success()))
+        val missing = mutableListOf<ModelUsageReport>()
+        assertEquals("Study group at 15:00", OpenAiImageRecognizer(endpoint(), tls.client, onUsage = missing::add).recognize(png()))
+        assertEquals(null, missing.single().tokens)
+    }
+
+    @Test fun acceptsNullUsageAndReadsImageTokenTrailerAfterStop() = runBlocking {
+        val reports = mutableListOf<ModelUsageReport>()
+        val client = OpenAiImageRecognizer(endpoint(), tls.client, onUsage = reports::add)
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            """data: {"choices":[{"delta":{"content":"photo"}}],"usage":null}""" + "\n\n" +
+                """data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":null}""" + "\n\n" +
+                """data: {"choices":[],"usage":{"prompt_tokens":14,"completion_tokens":7,"total_tokens":21}}""" +
+                "\n\ndata: [DONE]\n\n"
+        ))
+        assertEquals("photo", client.recognize(png()))
+        assertEquals(ModelUsageReport(MODEL, "image_recognition", "cloud", true,
+            ProviderTokenUsage(14, 7, 21)), reports.single())
+
+        server.enqueue(MockResponse().setResponseCode(503).setBody("sensitive diagnostic"))
+        assertTrue(runCatching { client.recognize(png()) }.exceptionOrNull() is ImageRecognitionException)
+        assertEquals(2, reports.size)
+        assertEquals(ModelUsageReport(MODEL, "image_recognition", "cloud", false), reports.last())
     }
 
     @Test fun acceptsOnlyVisibleTextPartsAndNeverReasoningOrTruncatedRows() = runBlocking {

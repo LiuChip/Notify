@@ -46,7 +46,7 @@ class ScheduleChatUiAcceptanceTest {
 
     @Before fun setUp() {
         // The setup resets databases. Never run it on a release or manual acceptance install.
-        assumeTrue(context.packageName == "com.example.qqaihelper.automation")
+        assumeTrue(context.packageName == "com.github.liuchip.notify.automation")
         HomeActivity.resetGraphForTests()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
         context.deleteDatabase("agent_conversations.db")

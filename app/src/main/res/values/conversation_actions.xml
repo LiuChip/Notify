@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_action_review_first">请先核对中断的操作，再编辑或撤回消息。</string>
+    <string name="chat_action_user_message">你的消息</string>
+    <string name="chat_action_edit">编辑消息</string>
+    <string name="chat_action_retract">撤回消息</string>
+    <string name="chat_action_retract_title">撤回这条消息？</string>
+    <string name="chat_action_retract_warning">这条消息及之后的所有消息和工具结果将从对话中永久移除。撤回不会再次执行工具。</string>
+    <string name="chat_action_effects_remain">已执行的操作不会撤销。日程、待办、提醒和文件的更改仍然有效，请单独核对。</string>
+    <string name="chat_action_review_edit">下一步</string>
+    <string name="chat_action_confirm_title">保存编辑并重新生成回答？</string>
+    <string name="chat_action_edit_warning">这条消息会被替换，之后的所有消息和工具结果将从对话中永久移除。</string>
+    <string name="chat_action_resend_attachments">这条消息的原附件也会重新发给模型。</string>
+    <string name="chat_action_answer_only">本轮仅生成回答，不会调用工具。如需执行新操作，请另发一条消息。</string>
+    <string name="chat_action_tools_allowed">模型可能根据修改后的消息调用已启用的工具。</string>
+    <string name="chat_action_reply">仅生成回答</string>
+    <string name="chat_action_resend">保存并重发</string>
+    <string name="chat_tool_failure">有工具调用失败，请核对结果</string>
+    <string name="chat_tool_review">操作可能已执行，请核对</string>
+    <string name="chat_tool_result">工具结果</string>
+</resources>

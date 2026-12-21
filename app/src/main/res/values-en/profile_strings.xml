@@ -1,0 +1,7 @@
+<resources>
+    <string name="profile_category">Category</string>
+    <string name="profile_key">Entry name (optional)</string>
+    <string name="profile_description">Additional description (optional)</string>
+    <string name="profile_general_category">General</string>
+    <string name="profile_updated_at">Last updated: %1$s</string>
+</resources>

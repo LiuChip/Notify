@@ -36,7 +36,7 @@ internal object EventArchiveRefresher {
             """UPDATE event SET status = 'active'
                WHERE status = 'archived' AND id IN (
                  SELECT event_id FROM item WHERE type = 'task' AND ${ItemRepository.OpenWhere}
-                   AND COALESCE(next_occurrence, due) < ?
+                   AND due_at IS NOT NULL AND COALESCE(next_occurrence, due_at) < ?
                ) AND ${notManuallyArchived("event.id")}""",
             arrayOf(ScheduleTime.iso(now))
         )

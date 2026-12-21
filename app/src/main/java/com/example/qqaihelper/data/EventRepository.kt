@@ -141,7 +141,7 @@ class EventRepository(private val helper: SQLiteOpenHelper) {
         val membership = if (movingIn) "(event_id IS NULL OR event_id != ?)" else "event_id = ?"
         return helper.readableDatabase.rawQuery(
             """SELECT id, title, event_title, event_id FROM v_joined_item
-               WHERE $MOVABLE_ITEM AND $membership ORDER BY COALESCE(next_occurrence, due), id""",
+               WHERE $MOVABLE_ITEM AND $membership ORDER BY COALESCE(next_occurrence, due_at, due), id""",
             arrayOf(eventId.toString())
         ).use { cursor ->
             buildList {

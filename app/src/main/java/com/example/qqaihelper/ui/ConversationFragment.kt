@@ -1,10 +1,10 @@
 package com.example.qqaihelper.ui
 
+import android.content.Context
 import android.content.Intent
-import android.database.Cursor
 import android.net.Uri
-import android.os.Bundle
 import android.provider.OpenableColumns
+import android.os.Bundle
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -14,6 +14,7 @@ import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -31,15 +32,15 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.collectLatest
 import com.example.qqaihelper.ModelEndpointActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.data.ConversationMessage
 import com.example.qqaihelper.data.ConversationStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
-import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Four-tab AI conversation surface with history, streaming, editable turns and explicit attachments. */
+/** AI conversation surface with history, streaming, editable turns and explicit attachments. */
 class ConversationFragment : Fragment() {
     private val viewModel: ConversationViewModel by lazy {
         ViewModelProvider(this, object : ViewModelProvider.Factory {
@@ -58,7 +59,7 @@ class ConversationFragment : Fragment() {
         })[ConversationViewModel::class.java]
     }
 
-    private var pendingAttachment: ConversationViewModel.ConversationAttachment? = null
+    private val pendingAttachments get() = viewModel.state.value.pendingFiles
     private var adapter: ConversationAdapter? = null
     private var list: RecyclerView? = null
     private var composer: TextInputEditText? = null
@@ -80,8 +81,8 @@ class ConversationFragment : Fragment() {
         if (uri != null && file != null) transferFile(uri, file.first, file.second)
     }
 
-    private val textFilePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) readTextAttachment(uri)
+    private val attachmentPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) viewModel.attach(uris)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,6 +104,17 @@ class ConversationFragment : Fragment() {
         inflater.inflate(R.layout.fragment_conversation, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        parentFragmentManager.setFragmentResultListener(HomeActivity.SHARE_RESULT, viewLifecycleOwner) { _, result ->
+            val sharedText = result.getString("text").orEmpty()
+            if (sharedText.isNotBlank()) {
+                composer?.apply {
+                    if (!text.isNullOrBlank()) append("\n")
+                    append(sharedText)
+                }
+            }
+            val streams = result.getParcelableArrayList<Uri>("streams").orEmpty()
+            if (streams.isNotEmpty()) viewModel.attach(streams, fromShare = true)
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.approval.collectLatest { request ->
@@ -141,19 +153,32 @@ class ConversationFragment : Fragment() {
         }
         attachmentButton?.setOnClickListener { showAttachmentActions() }
         view.findViewById<TextView>(R.id.chatAttachmentPreview).setOnClickListener {
-            pendingAttachment = null
-            renderAttachmentPreview()
+            showPendingAttachmentActions()
         }
         view.findViewById<View>(R.id.chatSendButton).setOnClickListener {
             if (viewModel.state.value.sending) {
                 viewModel.cancelGeneration()
             } else {
                 val message = composer?.text?.toString().orEmpty()
-                val accepted = viewModel.send(message, pendingAttachment)
+                if (viewModel.state.value.importing) return@setOnClickListener
+                val reference = PATH_REFERENCE.find(message)
+                if (reference != null) {
+                    MaterialAlertDialogBuilder(requireContext())
+                        .setTitle("通过系统选择器授权文件")
+                        .setMessage("Notify 不会读取或上传设备路径。请手动选择要添加的文件，再点击发送。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("选择文件") { _, _ ->
+                            composer?.setText(message.removeRange(reference.range))
+                            attachmentPicker.launch(arrayOf("*/*"))
+                        }.show()
+                    return@setOnClickListener
+                }
+                val accepted = viewModel.send(message, attachments = pendingAttachments.toList())
                 if (accepted) {
                     composer?.setText("")
-                    pendingAttachment = null
                     renderAttachmentPreview()
+                } else if (viewModel.state.value.recoverableRun != null) {
+                    Toast.makeText(requireContext(), "请先核对已中断操作，再继续对话", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -171,12 +196,17 @@ class ConversationFragment : Fragment() {
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
+            var previousSession: String? = null
             var lastReportedError: String? = null
+            var lastRecoveryRunId: String? = null
             viewModel.state.collect { state ->
                 val wasNearBottom = recycler.adapter?.itemCount == 0 ||
                     (recycler.layoutManager as? LinearLayoutManager)?.findLastVisibleItemPosition()?.let {
                         it >= (rows.itemCount - 2).coerceAtLeast(0)
                     } == true
+                if (previousSession != null && previousSession != state.sessionId) composer?.setText("")
+                previousSession = state.sessionId
+                renderAttachmentPreview()
                 rows.submitList(state.messages)
                 emptyState?.visibility = if (state.messages.isEmpty()) View.VISIBLE else View.GONE
                 view.findViewById<TextView>(R.id.chatSessionTitle).text = state.sessions
@@ -188,7 +218,25 @@ class ConversationFragment : Fragment() {
                     lastReportedError = null
                 } else if (state.error != lastReportedError) {
                     lastReportedError = state.error
-                    Toast.makeText(requireContext(), "模型请求未完成，请检查模型设置与网络。", Toast.LENGTH_LONG).show()
+                    Toast.makeText(requireContext(), state.error, Toast.LENGTH_LONG).show()
+                }
+                val interrupted = state.recoverableRun
+                if (interrupted == null) {
+                    lastRecoveryRunId = null
+                } else if (lastRecoveryRunId != interrupted.id) {
+                    lastRecoveryRunId = interrupted.id
+                    MaterialAlertDialogBuilder(requireContext())
+                        .setTitle("上次对话未完成")
+                        .setMessage("上次运行中断，某项操作可能已提交。Notify 不会自动重放工具调用。请核对上方对话和实际事项。继续会解除发送限制，放弃会清理这次运行记录。")
+                        .setNegativeButton("稍后") { _, _ -> }
+                        .setPositiveButton("我已核对，继续对话") { _, _ ->
+                            viewModel.acknowledgeInterruptedRun(interrupted.id)
+                        }
+                        .setNeutralButton("放弃并清理记录") { _, _ ->
+                            viewModel.discardInterruptedRun(interrupted.id)
+                        }
+                        .setOnCancelListener { }
+                        .show()
                 }
                 if (wasNearBottom && rows.itemCount > 0) recycler.post { recycler.scrollToPosition(rows.itemCount - 1) }
             }
@@ -205,11 +253,11 @@ class ConversationFragment : Fragment() {
         sendButton?.apply {
             setIconResource(if (sending) R.drawable.ic_stop else R.drawable.ic_send)
             contentDescription = if (sending) "停止生成" else "发送"
-            isEnabled = !loading
+            isEnabled = !loading && !viewModel.state.value.importing
         }
         composer?.isEnabled = !sending
-        attachmentButton?.isEnabled = !sending
-        attachmentPreview?.isEnabled = !sending
+        attachmentButton?.isEnabled = !sending && !viewModel.state.value.importing
+        attachmentPreview?.isEnabled = !sending && !viewModel.state.value.importing
     }
 
     private fun showHistory() {
@@ -248,8 +296,8 @@ class ConversationFragment : Fragment() {
     private fun showAttachmentActions() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle("添加内容")
-            .setItems(arrayOf("读取文字文件", "语音、图片或文档录入", "对话工作区 · 导入或导出文件")) { _, which ->
-                if (which == 0) textFilePicker.launch(arrayOf("text/*", "application/json", "application/xml", "application/yaml"))
+            .setItems(arrayOf("添加图片或文件", "语音、图片或文档录入", "对话工作区 · 导入或导出文件")) { _, which ->
+                if (which == 0) attachmentPicker.launch(arrayOf("*/*"))
                 else if (which == 1) startActivity(Intent(requireContext(), ManualInputActivity::class.java))
                 else showWorkspace()
             }
@@ -288,7 +336,10 @@ class ConversationFragment : Fragment() {
                     val workspace = viewModel.workspace(id)
                     if (export == null) {
                         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                            .use(::displayName) ?: error("Missing file name")
+                            .use { cursor ->
+                                val index = cursor?.getColumnIndex(OpenableColumns.DISPLAY_NAME) ?: -1
+                                if (index >= 0 && cursor?.moveToFirst() == true) cursor.getString(index) else null
+                            } ?: error("Missing file name")
                         requireNotNull(resolver.openInputStream(uri)).use { workspace.save(name, it) }
                         "已导入 $name，可在本对话中指定该文件"
                     } else {
@@ -307,53 +358,14 @@ class ConversationFragment : Fragment() {
         }
     }
 
-    private fun readTextAttachment(uri: Uri) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val attachment = withContext(Dispatchers.IO) { readAttachment(uri) }
-                pendingAttachment = attachment
-                renderAttachmentPreview()
-            } catch (failure: Exception) {
-                Toast.makeText(requireContext(), failure.message ?: "无法读取该文字文件", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    private fun readAttachment(uri: Uri): ConversationViewModel.ConversationAttachment {
-        val resolver = requireContext().contentResolver
-        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            .use(::displayName) ?: "附件.txt"
-        val extension = name.substringAfterLast('.', "").lowercase()
-        if (extension !in TEXT_EXTENSIONS) throw IllegalArgumentException("目前只支持常见文字文件（TXT、MD、CSV、JSON 等）")
-        val input = resolver.openInputStream(uri) ?: throw IllegalArgumentException("无法打开文件")
-        val bytes = input.use { stream ->
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(8 * 1024)
-            while (true) {
-                val read = stream.read(buffer)
-                if (read < 0) break
-                if (output.size() + read > MAX_ATTACHMENT_BYTES) throw IllegalArgumentException("文字文件不能超过 512 KiB")
-                output.write(buffer, 0, read)
-            }
-            output.toByteArray()
-        }
-        val content = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
-        if (content.isBlank()) throw IllegalArgumentException("该文件没有可读取的文字")
-        if ('\u0000' in content) throw IllegalArgumentException("该文件看起来不是文字文件")
-        return ConversationViewModel.ConversationAttachment(name, content)
-    }
-
-    private fun displayName(cursor: Cursor?): String? = cursor?.let {
-        if (!it.moveToFirst()) return@let null
-        val index = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (index < 0) null else it.getString(index)
-    }
-
     private fun renderAttachmentPreview() {
         attachmentPreview?.apply {
-            val name = pendingAttachment?.name
-            text = name?.let { "📎 $it   ·   点击移除" }.orEmpty()
-            visibility = if (name == null) View.GONE else View.VISIBLE
+            val importing = viewModel.state.value.importing
+            text = if (importing) "正在准备附件，尚未上传…" else if (pendingAttachments.isEmpty()) "" else {
+                val names = pendingAttachments.take(3).joinToString("、") { it.name }
+                "📎 ${pendingAttachments.size} 个附件 · $names${if (pendingAttachments.size > 3) " 等" else ""} · 发送至 ${viewModel.state.value.modelName.ifBlank { "当前主模型" }} · 点击管理"
+            }
+            visibility = if (!importing && pendingAttachments.isEmpty()) View.GONE else View.VISIBLE
         }
         val state = viewModel.state.value
         updateSendButton(state.sending, state.loading)
@@ -361,52 +373,122 @@ class ConversationFragment : Fragment() {
 
     private fun showAttachmentPreview(message: com.example.qqaihelper.data.ConversationMessage) {
         val content = TextView(requireContext()).apply {
-            text = message.attachmentContent.orEmpty()
+            text = buildString {
+                if (!message.attachmentName.isNullOrBlank()) {
+                    append(message.attachmentName)
+                    append("\n")
+                    append(message.attachmentContent.orEmpty())
+                }
+                message.attachments.forEach { attachment ->
+                    if (isNotEmpty()) append("\n\n")
+                    append(attachment.name)
+                    append("\n")
+                    append(attachment.mimeType)
+                    append(" · ")
+                    append(attachment.size)
+                    append(" bytes")
+                }
+            }
             setTextIsSelectable(true)
             setPadding(20, 12, 20, 12)
         }
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle(message.attachmentName ?: "附件")
+            .setTitle(message.attachmentName ?: message.attachments.firstOrNull()?.name ?: "附件")
             .setView(android.widget.ScrollView(requireContext()).apply { addView(content) })
             .setPositiveButton("关闭", null)
             .show()
     }
 
-    private fun showUserMessageActions(message: com.example.qqaihelper.data.ConversationMessage) {
-        if (viewModel.state.value.sending) return
+    private fun showPendingAttachmentActions() {
+        if (pendingAttachments.isEmpty()) return
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("你的消息")
-            .setItems(arrayOf("编辑并重新生成", "撤回此消息及其后的对话")) { _, which ->
-                if (which == 0) promptEdit(message.content, message.id)
-                else MaterialAlertDialogBuilder(requireContext())
-                    .setMessage("撤回后，会一并移除此消息之后依赖它的对话记录。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("撤回") { _, _ -> viewModel.retract(message.id) }
-                    .show()
+            .setTitle("发送前管理附件")
+            .setItems(pendingAttachments.map { "移除 · ${it.name}" }.toTypedArray()) { _, index ->
+                pendingAttachments.getOrNull(index)?.let { attachment ->
+                    viewModel.removePending(attachment.id)
+                }
+            }
+            .setPositiveButton("全部移除") { _, _ ->
+                viewModel.removePending(null)
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun showUserMessageActions(message: ConversationMessage) {
+        val state = viewModel.state.value
+        if (state.sending || state.loading || state.importing) return
+        if (state.recoverableRun != null) {
+            Toast.makeText(requireContext(), R.string.chat_action_review_first, Toast.LENGTH_LONG).show()
+            return
+        }
+        val answerOnly = state.messages.any { it.id >= message.id && ConversationStore.needsAnswerOnlyEdit(it) }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.chat_action_user_message)
+            .setItems(arrayOf(getString(R.string.chat_action_edit), getString(R.string.chat_action_retract))) { _, which ->
+                if (which == 0) {
+                    showMessageEditor(requireContext(), message, answerOnly) { edited ->
+                        viewModel.editAndResend(message.id, edited)
+                    }
+                } else {
+                    showMessageRetraction(requireContext()) { viewModel.retract(message.id) }
+                }
             }
             .show()
     }
 
-    private fun promptEdit(original: String, messageId: Long) {
-        val input = EditText(requireContext()).apply {
-            setText(original)
-            setSelection(text.length)
-            minLines = 3
-            maxLines = 8
-        }
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("编辑消息")
-            .setView(input)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("保存并重新生成") { _, _ -> viewModel.editAndResend(messageId, input.text.toString()) }
-            .show()
+    private companion object {
+        val PATH_REFERENCE = Regex("""@(?:/|file://|content://|[A-Za-z]:[\\/])\S+""")
     }
+}
 
-    companion object {
-        private const val MAX_ATTACHMENT_BYTES = 512 * 1024
-        private val TEXT_EXTENSIONS = setOf(
-            "txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm", "yaml", "yml", "log",
-            "kt", "java", "py", "js", "ts", "sh", "sql", "properties", "ini", "conf", "toml",
-        )
+internal fun showMessageRetraction(context: Context, onConfirm: () -> Unit): AlertDialog =
+    MaterialAlertDialogBuilder(context)
+        .setTitle(R.string.chat_action_retract_title)
+        .setMessage(context.getString(R.string.chat_action_retract_warning) + "\n\n" +
+            context.getString(R.string.chat_action_effects_remain))
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(R.string.chat_action_retract) { _, _ -> onConfirm() }
+        .show()
+
+internal fun showMessageEditor(
+    context: Context,
+    message: ConversationMessage,
+    answerOnly: Boolean,
+    onConfirm: (String) -> Unit,
+): AlertDialog {
+    val input = EditText(context).apply {
+        id = android.R.id.input
+        setText(message.content)
+        setSelection(text.length)
+        minLines = 3
+        maxLines = 8
     }
+    val dialog = MaterialAlertDialogBuilder(context)
+        .setTitle(R.string.chat_action_edit)
+        .setView(input)
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(R.string.chat_action_review_edit) { _, _ ->
+            val warning = buildList {
+                add(context.getString(R.string.chat_action_edit_warning))
+                add(context.getString(R.string.chat_action_effects_remain))
+                if (message.attachmentName != null || message.attachments.isNotEmpty()) {
+                    add(context.getString(R.string.chat_action_resend_attachments))
+                }
+                add(context.getString(if (answerOnly) R.string.chat_action_answer_only else R.string.chat_action_tools_allowed))
+            }.joinToString("\n\n")
+            MaterialAlertDialogBuilder(context)
+                .setTitle(R.string.chat_action_confirm_title)
+                .setMessage(warning)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(if (answerOnly) R.string.chat_action_reply else R.string.chat_action_resend) { _, _ ->
+                    onConfirm(input.text.toString().trim())
+                }
+                .show()
+        }
+        .show()
+    val review = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+    review.isEnabled = !input.text.isNullOrBlank()
+    input.doAfterTextChanged { review.isEnabled = !it.isNullOrBlank() }
+    return dialog
 }

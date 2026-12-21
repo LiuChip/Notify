@@ -49,7 +49,12 @@ class ToolCatalog private constructor(
 
     private suspend fun dispatchInternal(name: String, args: JSONObject, phase: RunPhase): JSONObject {
         permission.require(name, phase)
-        return require(name).execute(JSONObject(args.toString()))
+        val tool = require(name)
+        if (phase == RunPhase.CHAT && !ChatToolSchema.accepts(tool.arguments, args)) {
+            return JSONObject().put("status", "invalid_arguments")
+                .put("message", "参数不符合工具声明的结构，未执行。")
+        }
+        return tool.execute(JSONObject(args.toString()))
     }
 
     companion object {

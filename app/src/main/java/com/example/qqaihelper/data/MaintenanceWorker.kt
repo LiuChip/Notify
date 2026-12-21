@@ -34,7 +34,8 @@ class MaintenanceWorker(
                         }
                     }
                 }
-                AppLogger.d("✅ 每日维护完成，变更 $changed 行")
+                val purged = RecycleBinRepository(ItemRepository(helper)).cleanup(System.currentTimeMillis())
+                AppLogger.d("✅ 每日维护完成，变更 $changed 行，清理回收站 $purged 条")
                 Result.success()
             } finally {
                 helper.close()

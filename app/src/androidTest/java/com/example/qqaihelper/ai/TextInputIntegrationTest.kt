@@ -427,7 +427,7 @@ class TextInputIntegrationTest {
 
     @Test
     fun failedCloudTurnRemainsInConversationForEditing() {
-        org.junit.Assume.assumeTrue(context.packageName == "com.example.qqaihelper.automation")
+        org.junit.Assume.assumeTrue(context.packageName == "com.github.liuchip.notify.automation")
         val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
         val keys = listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME,
             ModelCredentials.SEALED)
@@ -620,7 +620,7 @@ class TextInputIntegrationTest {
         Intent(ReminderScheduler.ACTION_REMINDER)
             .setPackage(context.packageName)
             .setClass(context, com.example.qqaihelper.reminder.ReminderReceiver::class.java)
-            .setData(android.net.Uri.parse("qqaihelper://reminder/$itemId"))
+            .setData(android.net.Uri.parse("notify://deadline/$itemId"))
             .putExtra(ReminderScheduler.EXTRA_ITEM_ID, itemId),
         PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
     )

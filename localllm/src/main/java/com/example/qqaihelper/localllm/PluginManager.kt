@@ -118,8 +118,10 @@ object PluginManager {
         context: Context,
         zipInput: InputStream,
         zipSizeBytes: Long,
+        maxUncompressedBytes: Long = Long.MAX_VALUE,
         onProgress: (String, Long, Long) -> Unit = { _, _, _ -> },
     ): PluginInfo? {
+        require(maxUncompressedBytes >= 0)
         val root = pluginsRoot(context)
         val tmp = File(root, ".tmp_${System.currentTimeMillis()}")
         tmp.deleteRecursively()
@@ -157,6 +159,9 @@ object PluginManager {
                             while (true) {
                                 val n = zis.read(buf)
                                 if (n <= 0) break
+                                if (written + n > maxUncompressedBytes) {
+                                    throw IllegalArgumentException("模型文件超过应用存储剩余预算")
+                                }
                                 fos.write(buf, 0, n)
                                 written += n
                                 onProgress(name, written, zipSizeBytes)
@@ -295,12 +300,13 @@ object PluginManager {
     fun installFromZipFile(
         context: Context,
         zip: File,
+        maxUncompressedBytes: Long = Long.MAX_VALUE,
         onProgress: (String, Long, Long) -> Unit = { _, _, _ -> },
     ): PluginInfo? {
         if (!zip.isFile) return null
         return try {
             zip.inputStream().use { input ->
-                installFromZip(context, input, zip.length(), onProgress)
+                installFromZip(context, input, zip.length(), maxUncompressedBytes, onProgress)
             }
         } catch (t: Throwable) {
             Log.e(TAG, "从文件安装插件失败: " + t.javaClass.simpleName)

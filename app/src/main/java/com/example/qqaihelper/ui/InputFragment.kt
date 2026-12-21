@@ -37,6 +37,7 @@ import com.example.qqaihelper.input.CloudAudioTranscriber
 import com.example.qqaihelper.input.AudioTranscriber
 import com.example.qqaihelper.input.LocalWhisperTranscriber
 import com.example.qqaihelper.input.WhisperModelStore
+import com.example.qqaihelper.data.StorageUsage
 import com.example.qqaihelper.input.ImagePayloadPreparer
 import com.example.qqaihelper.tools.DocumentFormat
 import com.example.qqaihelper.tools.DocumentPreviewSession
@@ -160,6 +161,7 @@ class InputFragment : Fragment() {
         }
 
         val appContext = requireContext().applicationContext
+        val appGraph = HomeActivity.graphFor(requireContext())
         val imageSettings = ImageModelSettings(appContext)
         galleryImageInput = GalleryImageInput(
             context = requireContext(),
@@ -171,7 +173,7 @@ class InputFragment : Fragment() {
                 val prepared = ImagePayloadPreparer().prepare(stream)
                 ImagePayload(prepared.mimeType, prepared.bytes)
             },
-            recognizerFor = { OpenAiImageRecognizer(it) },
+            recognizerFor = { endpoint -> OpenAiImageRecognizer(endpoint, appGraph.modelUsageReporter()) },
             submitText = viewModel::tryAnalyzeText,
             submitRows = viewModel::tryAnalyzeImageRows,
             showFailure = { result.setText(it) },
@@ -312,8 +314,7 @@ class InputFragment : Fragment() {
         if (audioDialog?.isShowing != true && audioJob?.isActive != true) cleanupRecordedAudio()
     }
 
-    private fun whisperModelStore(): WhisperModelStore =
-        WhisperModelStore(java.io.File(requireContext().filesDir, "whisper-models"))
+    private fun whisperModelStore(): WhisperModelStore = whisperModelStoreFor(requireContext().applicationContext)
 
     private fun importWhisperModel(uri: Uri) {
         val context = requireContext().applicationContext
@@ -342,7 +343,10 @@ class InputFragment : Fragment() {
     }
 
     private fun whisperModelStoreFor(context: Context): WhisperModelStore =
-        WhisperModelStore(java.io.File(context.filesDir, "whisper-models"))
+        WhisperModelStore(
+            java.io.File(context.filesDir, "whisper-models"),
+            appUsageBytes = { StorageUsage.measure(context).appBytes },
+        )
 
     private fun configureAudio(uri: Uri) {
         val root = view ?: return
@@ -355,7 +359,14 @@ class InputFragment : Fragment() {
                 .setItems(arrayOf(getString(R.string.audio_provider_local), getString(R.string.audio_provider_cloud))) { _, choice ->
                     if (choice == 0) {
                         if (view === root && !isLoading()) {
-                            transcribeAudio(root, uri, LocalWhisperTranscriber(context, whisperModelStore()))
+                            transcribeAudio(
+                                root, uri,
+                                LocalWhisperTranscriber(
+                                    context,
+                                    whisperModelStore(),
+                                    HomeActivity.graphFor(context).modelUsageReporter(),
+                                ),
+                            )
                         }
                     } else configureCloudAudio(root, uri, context)
                 }
@@ -385,7 +396,10 @@ class InputFragment : Fragment() {
                     return@showAudioServiceConfig
                 }
                 val resolver = context.applicationContext.contentResolver
-                val provider = CloudAudioTranscriber(endpoint, key, model, resolver::openInputStream)
+                val provider = CloudAudioTranscriber(
+                    endpoint, key, model, resolver::openInputStream,
+                    onUsage = HomeActivity.graphFor(context).modelUsageReporter(),
+                )
                 val destination = provider.destination
                 if (destination == null) {
                     root.findViewById<TextView>(R.id.analysisResult).setText(R.string.audio_invalid_config)

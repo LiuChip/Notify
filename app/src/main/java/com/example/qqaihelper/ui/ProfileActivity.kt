@@ -29,6 +29,7 @@ class ProfileActivity : BaseActivity() {
     private val graph by lazy { HomeActivity.graphFor(this) }
     private lateinit var rows: LinearLayout
     private lateinit var add: MaterialButton
+    private var renderedCategory: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +60,7 @@ class ProfileActivity : BaseActivity() {
                 if (entries.isEmpty()) rows.addView(TextView(this@ProfileActivity).apply {
                     setText(R.string.profile_empty)
                 })
+                renderedCategory = null
                 entries.forEach(::append)
             } catch (_: SQLiteException) {
                 showError()
@@ -69,6 +71,16 @@ class ProfileActivity : BaseActivity() {
     }
 
     private fun append(entry: ProfileEntry) {
+        if (entry.category != renderedCategory) {
+            renderedCategory = entry.category
+            rows.addView(TextView(this).apply {
+                text = entry.category
+                textSize = 20f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+                setPadding(0, (16 * resources.displayMetrics.density).toInt(), 0, 0)
+            })
+        }
         val status = when {
             entry.status == "pending" -> R.string.profile_pending
             entry.isExpired -> R.string.profile_expired
@@ -79,8 +91,14 @@ class ProfileActivity : BaseActivity() {
             R.string.profile_details, getString(status),
             NumberFormat.getPercentInstance().format(entry.confidence),
             entry.source ?: getString(R.string.profile_unknown), formatExpiry(entry.expiresAt)
-        )
-        rows.addView(TextView(this).apply { text = entry.fact; textSize = 18f })
+        ) + "\n" + getString(R.string.profile_updated_at, formatTimestamp(entry.updatedAt))
+        entry.profileKey?.takeIf(String::isNotBlank)?.let { key ->
+            rows.addView(TextView(this).apply { text = key; textSize = 18f })
+        }
+        rows.addView(TextView(this).apply { text = entry.fact; textSize = if (entry.profileKey == null) 18f else 16f })
+        entry.description?.takeIf(String::isNotBlank)?.let { description ->
+            rows.addView(TextView(this).apply { text = description; textSize = 14f })
+        }
         rows.addView(TextView(this).apply { text = details })
         if (entry.status == "pending") rows.addView(button(R.string.profile_confirm) {
             update { graph.profiles.confirm(entry.id, graph.clock.now()) }
@@ -99,12 +117,18 @@ class ProfileActivity : BaseActivity() {
 
     private fun edit(entry: ProfileEntry?) {
         val form = column()
+        val category = field(R.string.profile_category, entry?.category ?: getString(R.string.profile_general_category))
+        val key = field(R.string.profile_key, entry?.profileKey.orEmpty())
         val fact = EditText(this).apply {
             setHint(R.string.profile_fact)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
             setText(entry?.fact.orEmpty())
         }
+        val description = field(R.string.profile_description, entry?.description.orEmpty(), multiline = true)
+        form.addView(category)
+        form.addView(key)
         form.addView(fact)
+        form.addView(description)
         val zone = ZoneId.systemDefault()
         var expiry = entry?.expiresAt
         val expiryPicker = MaterialButton(this).apply { text = formatExpiry(expiry) }
@@ -134,14 +158,33 @@ class ProfileActivity : BaseActivity() {
             dialog.dismiss()
             val savedExpiry = expiry
             val source = getString(R.string.profile_user_source)
-            update { graph.profiles.upsertUserFact(entry?.id, text, 1.0, source, savedExpiry, graph.clock.now()) != null }
+            update {
+                graph.profiles.upsertUserFact(
+                    entry?.id, text, 1.0, source, savedExpiry, graph.clock.now(),
+                    category.text.toString().trim().ifBlank { getString(R.string.profile_general_category) },
+                    key.text.toString().trim().takeIf(String::isNotEmpty),
+                    description.text.toString().trim().takeIf(String::isNotEmpty)
+                ) != null
+            }
         }
+    }
+
+    private fun field(label: Int, value: String, multiline: Boolean = false) = EditText(this).apply {
+        setHint(label)
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or
+            (if (multiline) android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
+        if (multiline) minLines = 2
+        setText(value)
     }
 
     private fun formatExpiry(value: Long?): String = if (value == null) getString(R.string.profile_no_expiry) else {
         DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
             .format(Instant.ofEpochMilli(value))
     }
+
+    private fun formatTimestamp(value: Long): String = DateTimeFormatter
+        .ofLocalizedDateTime(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochMilli(value))
 
     private fun column() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL

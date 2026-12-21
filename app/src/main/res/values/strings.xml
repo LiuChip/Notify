@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">messageAIHelper</string>
+    <string name="app_name">Notify</string>
+    <string name="model_task_bindings">设置任务专用模型</string>
     <string name="docx_preview_title">文档预览</string>
     <string name="docx_preview_text">文档文字</string>
     <string name="docx_preview_image">文档图片 %1$d</string>
@@ -78,6 +79,9 @@
     <string name="permission_denied_hint">权限未授予。你可以稍后在系统应用设置中开启。</string>
     <string name="permission_open_app_settings">打开系统设置</string>
     <string name="tab_settings">设置</string>
+    <string name="tab_today">今日</string>
+    <string name="today_open_items_summary">今天未完成 %1$d 项</string>
+    <string name="today_tomorrow_summary">今天已完成，明日安排 %1$d 项</string>
     <string name="schedule_placeholder">日程页（占位）—— 批 1 任务 13 接入分组日程</string>
     <string name="schedule_search_hint">搜索标题、内容或来源</string>
     <string name="schedule_create_event">新建事件</string>
@@ -207,7 +211,7 @@
 
     <!-- 权限引导 -->
     <string name="perm_notification_title">需要开启通知使用权</string>
-    <string name="perm_notification_msg">为了自动读取微信、QQ等应用的消息，请在接下来的页面中找到「messageAIHelper」，并打开开关。</string>
+    <string name="perm_notification_msg">为了自动读取微信、QQ等应用的消息，请在接下来的页面中找到「Notify」，并打开开关。</string>
     <string name="perm_notification_goto">去开启</string>
 
     <!-- ================ 更多设置 ================ -->
@@ -314,7 +318,7 @@
     <string name="ai_plugin_use">设为当前</string>
     <string name="ai_plugin_used">已选中</string>
     <string name="ai_plugin_imported">✅ 插件已导入：%1$s</string>
-    <string name="ai_plugin_import_failed">❌ 插件导入失败（zip 结构无效）</string>
+    <string name="ai_plugin_import_failed">❌ 插件导入失败，zip 无效或超过 300 MB 应用存储预算</string>
     <string name="ai_plugin_need_select">⚠️ 请先导入并选中一个模型插件</string>
     <string name="ai_plugin_loaded_ok">✅ 本地模型加载成功，可直接离线推理</string>
     <string name="ai_plugin_loaded_fail">❌ 模型加载失败（可能设备内存不足或非 arm64 设备）</string>
@@ -395,7 +399,7 @@
     <!-- ================ 前台保活通知 ================ -->
     <string name="keepalive_channel_name">后台保活</string>
     <string name="keepalive_channel_desc">保持消息监听服务运行，防止被系统回收</string>
-    <string name="keepalive_notif_title">messageAIHelper 运行中</string>
+    <string name="keepalive_notif_title">Notify 运行中</string>
     <string name="keepalive_notif_content">已处理消息: %1$d 条</string>
 
     <string name="ai_image_model_title">图片录入模型</string>
@@ -423,6 +427,45 @@
     <string name="model_provider_local_unconfigured">当前提供方：本地模型（尚未选择可用插件）</string>
     <string name="model_provider_cloud_ready">当前提供方：云端模型（配置完整）</string>
     <string name="model_provider_cloud_unconfigured">当前提供方：云端模型（尚未完成配置）</string>
+    <string name="model_usage_title">模型调用统计</string>
+    <string name="model_usage_description">每次模型请求计一次，含失败和取消。云端只统计服务商返回的 Token 数，本地引擎未提供用量时显示未知。最多保留 90 天内最近 2000 次调用，不保存密钥、提示词或回复。</string>
+    <string name="model_usage_period">时间范围</string>
+    <string name="model_usage_model">模型</string>
+    <string name="model_usage_purpose">用途</string>
+    <string name="model_usage_all_period">全部保留记录</string>
+    <string name="model_usage_7_days">最近 7 天</string>
+    <string name="model_usage_30_days">最近 30 天</string>
+    <string name="model_usage_90_days">最近 90 天</string>
+    <string name="model_usage_all_models">所有模型</string>
+    <string name="model_usage_all_purposes">所有用途</string>
+    <string name="model_usage_empty">此筛选范围内没有调用记录。</string>
+    <string name="model_usage_clear">清空统计</string>
+    <string name="model_usage_clear_confirm">清空本设备上所有云端和本地模型的统计吗？此操作无法撤销。</string>
+    <string name="model_usage_provider_local">本地模型</string>
+    <string name="model_usage_provider_cloud">云端模型</string>
+    <string name="model_usage_counts">%1$s · 共 %2$d 次，成功 %3$d 次，失败 %4$d 次</string>
+    <string name="model_usage_tokens_unknown">Token 总数未知</string>
+    <string name="model_usage_input">输入 %1$d Token（%2$d/%3$d 次有记录）</string>
+    <string name="model_usage_output">输出 %1$d Token（%2$d/%3$d 次有记录）</string>
+    <string name="model_usage_tokens_all">提供方返回 %1$d Token，覆盖 %2$d 次调用</string>
+    <string name="model_usage_tokens_partial">提供方返回 %1$d Token，覆盖 %2$d/%3$d 次调用，其余 Token 数未知</string>
+    <string name="notification_history_title">通知处理记录</string>
+    <string name="notification_history_retention">最多保留 200 条记录，终态记录保留 14 天。未完成记录在进程重启后标为“需核对”，不会自动重放。</string>
+    <string name="notification_history_empty">暂无通知处理记录</string>
+    <string name="notification_history_retry">重新分析</string>
+    <string name="notification_history_drafts">查看草稿箱</string>
+    <string name="notification_history_close">关闭</string>
+    <string name="notification_history_detail">来源：%1$s\n发送者：%2$s\n状态：%3$s\n更新时间：%4$s\n处理结果：%5$s\n错误类型：%6$s\n\n通知内容\n%7$s</string>
+    <string name="notification_status_queued">排队中</string>
+    <string name="notification_status_filtered">已筛除</string>
+    <string name="notification_status_running">处理中</string>
+    <string name="notification_status_waiting_model">等待模型</string>
+    <string name="notification_status_waiting_confirmation">等待确认</string>
+    <string name="notification_status_succeeded">已处理</string>
+    <string name="notification_status_ignored">已忽略</string>
+    <string name="notification_status_failed">失败</string>
+    <string name="notification_status_recoverable">需核对</string>
+    <string name="notification_status_cancelled">已取消</string>
     <string name="image_use_approved_tool">使用已审核的图片工具</string>
     <string name="image_tool_none">没有可用的已审核图片工具</string>
     <string name="chat_create_schedule">AI 对话新增日程</string>
@@ -432,6 +475,8 @@
     <string-array name="chat_permission_groups">
         <item>查询日程与待办</item>
         <item>修改和删除日程</item>
+        <item>查看和管理本地提醒（修改需确认）</item>
+        <item>查询空闲时段和日程冲突</item>
         <item>本对话文件工作区</item>
         <item>创建、导入和运行工具包</item>
         <item>Python 计算与 pip 安装</item>
@@ -451,4 +496,52 @@
     <string name="pip_invalid">请输入有效的 PyPI 包名及可选版本，不要附加参数或链接。</string>
     <string name="pip_busy">正在安装，请勿关闭此窗口…</string>
     <string name="pip_error">无法访问 Python 依赖环境。</string>
+    <string name="storage_usage_title">存储占用与缓存</string>
+    <string name="storage_usage_details">应用本体：%1$s\n模型：%2$s\n数据：%3$s\n附件：%4$s\n缓存：%5$s\n用户工具：%6$s\n\n%7$s（硬上限 300 MB）</string>
+    <string name="storage_usage_within_limit">未超过</string>
+    <string name="storage_usage_over_limit">已超过，请释放空间</string>
+    <string name="storage_clear_expired_cache">清理过期临时缓存</string>
+    <string name="storage_cache_cleared">过期临时缓存已清理。应用占用 %1$s</string>
+    <string name="action_close">关闭</string>
+    <string name="app_backup_title">应用备份与迁移</string>
+    <string name="app_backup_export">创建备份</string>
+    <string name="app_backup_restore">预览并恢复</string>
+    <string name="app_backup_select">选择备份内容</string>
+    <string name="app_backup_password">备份密码</string>
+    <string name="app_backup_password_optional">留空则不加密</string>
+    <string name="app_backup_mode">选择恢复方式</string>
+    <string name="app_backup_merge">合并，保留本机已有数据</string>
+    <string name="app_backup_replace">覆盖所选类别</string>
+    <string name="app_backup_preview">恢复预览</string>
+    <string name="app_backup_confirm">确认恢复</string>
+    <string name="app_backup_invalid">无法读取备份。请检查文件及密码。</string>
+    <string name="app_backup_encrypted">已加密且通过认证校验</string>
+    <string name="app_backup_unencrypted">未加密，包含完整性校验</string>
+    <string name="app_backup_details">数据库版本 %1$d · 文件 %2$d 字节 · %3$s · 方式 %4$s</string>
+    <string name="app_backup_change">%1$s：新增 %2$d，替换 %3$d，跳过 %4$d，冲突 %5$d，移除 %6$d，文件 %7$d 字节</string>
+    <string name="app_backup_items">日程、待办和备忘</string>
+    <string name="app_backup_drafts">草稿</string>
+    <string name="app_backup_profiles">画像</string>
+    <string name="app_backup_rules">过滤规则</string>
+    <string name="app_backup_chats">Agent 会话</string>
+    <string name="app_backup_attachments">会话附件</string>
+    <string name="app_backup_tools">用户工具包（导入后重新审核）</string>
+    <string name="app_backup_workspaces">会话工作区</string>
+    <string name="ical_title">日历文件</string>
+    <string name="ical_import">导入 .ics 文件</string>
+    <string name="ical_export">导出 .ics 文件</string>
+    <string name="ical_limits">支持单次、全天与跨日事件，以及定时事件的每日和每周重复。全天重复、复杂重复、例外日期和提醒会显示为跳过项目，不会修改系统日历。</string>
+    <string name="ical_preview">导入预览</string>
+    <string name="ical_preview_counts">共 %1$d 项，可导入 %2$d 项，%3$d 项时间冲突，%4$d 项重复</string>
+    <string name="ical_skipped">跳过 %1$d 项不支持或无效内容</string>
+    <string name="ical_duplicate">已存在相同 UID 或事件内容</string>
+    <string name="ical_conflict">与现有日程时间重叠，默认不选</string>
+    <string name="ical_confirm_import">确认导入所选项目</string>
+    <string name="ical_imported">已导入 %1$d 项</string>
+    <string name="ical_exported">日历文件已保存</string>
+    <string name="ical_export_summary">已保存 %1$d 项，跳过 %2$d 项不支持内容</string>
+    <string name="ical_empty">没有可导入或导出的事件</string>
+    <string name="ical_no_end">无结束时间</string>
+    <string name="ical_changed">预览后数据已变化，请重新选择并预览文件</string>
+    <string name="ical_invalid">无法读取或保存日历文件</string>
 </resources>

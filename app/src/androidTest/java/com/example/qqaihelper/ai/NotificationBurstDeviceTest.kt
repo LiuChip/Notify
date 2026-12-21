@@ -55,9 +55,9 @@ class NotificationBurstDeviceTest {
             val processor = NotificationBatchProcessor(GenericFilter(client))
             val done = CompletableDeferred<Unit>()
             val batcher = BurstBatcher<String, CapturedNotification>(this) { app, batch ->
-                processor.process(rules.get(app), batch, { date, delta -> stats.record(app, date, delta) }) {
+                processor.process(rules.get(app), batch, { date, delta -> stats.record(app, date, delta) }, deliver = {
                     kept += it.message
-                }
+                })
                 if (batches.size == 6) done.complete(Unit)
             }
             try {

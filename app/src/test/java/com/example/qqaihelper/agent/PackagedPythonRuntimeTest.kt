@@ -13,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -52,6 +53,8 @@ class PackagedPythonRuntimeTest {
     }
 
     @Test fun verifiedArchiveProvidesLibraryToAllowlistedScript() = runBlocking {
+        assumeFalse("The packaged Android ELF interpreter cannot execute on a Windows host",
+            System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
         val executable = files.newFile("libpython3.so").apply {
             writeText("#!/bin/sh\n[ -f \"\$PYTHONHOME/lib/python3/python314.zip\" ] || exit 7\nprintf '%s' \"\$PYTHONPATH\"\n")
         }

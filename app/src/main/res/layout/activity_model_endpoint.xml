@@ -111,6 +111,34 @@
                             android:singleLine="true" />
                     </com.google.android.material.textfield.TextInputLayout>
 
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:text="只有确认当前模型端点实际支持对应协议后才启用。OpenAI 兼容地址本身不代表支持图片或文件。"
+                        android:textAppearance="?attr/textAppearanceBodySmall"
+                        android:textColor="?attr/colorOnSurfaceVariant" />
+
+                    <com.google.android.material.checkbox.MaterialCheckBox
+                        android:id="@+id/modelEndpointImageInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="支持 OpenAI image_url 图片输入" />
+
+                    <com.google.android.material.checkbox.MaterialCheckBox
+                        android:id="@+id/modelEndpointFileInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="支持 OpenAI file 文件内容块" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/modelEndpointTaskModels"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/model_task_bindings"
+                        app:icon="@drawable/ic_tune" />
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

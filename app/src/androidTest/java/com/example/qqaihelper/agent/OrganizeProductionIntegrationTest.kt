@@ -1342,6 +1342,22 @@ class OrganizeProductionIntegrationTest {
         assertEquals("PROPOSED", recovery.getString("fresh_status"))
     }
 
+    @Test fun agentProcessDeathAfterCommitDoesNotRepeatSchedule() = withBoundaryFixture { target, token ->
+        val committed = launchBoundary(target,
+            processFixtureIntent(target, token, OrganizerProcessBoundaryService.ACTION_AGENT_CREATE),
+            token, expectSignal = false)
+        val originalPid = committed.getInt("pid")
+        stopBoundaryProcess(target, originalPid)
+        val recovered = launchBoundary(target,
+            processFixtureIntent(target, token, OrganizerProcessBoundaryService.ACTION_AGENT_RECOVER), token)
+        assertNotEquals(originalPid, recovered.getInt("pid"))
+        assertEquals(committed.getString("id"), recovered.getString("id"))
+        assertEquals(committed.getLong("item"), recovered.getLong("item"))
+        assertEquals("RECOVERABLE", recovered.getString("status"))
+        assertFalse(recovered.getBoolean("claimedAgain"))
+        assertEquals(1, recovered.getInt("itemCount"))
+    }
+
     private fun withBoundaryFixture(test: (Context, String) -> Unit) {
         val token = "organizer-boundary-${UUID.randomUUID()}"
         try {

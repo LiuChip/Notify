@@ -65,6 +65,9 @@ class ScheduleFragment : Fragment() {
         view.findViewById<MaterialButton>(R.id.scheduleDrafts).setOnClickListener {
             startActivity(Intent(requireContext(), DraftInboxActivity::class.java))
         }
+        view.findViewById<MaterialButton>(R.id.scheduleSubtasks).setOnClickListener {
+            startActivity(Intent(requireContext(), SubtaskActivity::class.java))
+        }
         view.findViewById<MaterialButton>(R.id.scheduleOrganize).apply {
             isEnabled = true
             setText(R.string.schedule_organize)

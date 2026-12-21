@@ -1,7 +1,13 @@
 package com.example.qqaihelper.input
 
 import android.net.Uri
+import com.example.qqaihelper.ai.ModelUsageReport
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -25,6 +31,7 @@ class CloudAudioTranscriberTest {
     @Test fun uploadsValidatedAudioAndReturnsJsonText() { runBlocking {
         lateinit var request: okhttp3.Request
         lateinit var body: String
+        val reports = mutableListOf<ModelUsageReport>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             request = chain.request()
             val buffer = Buffer()
@@ -33,7 +40,9 @@ class CloudAudioTranscriberTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                 .code(200).message("OK").body("{\"text\":\"Team meeting\"}".toResponseBody()).build()
         }.build()
-        val provider = CloudAudioTranscriber(endpoint, "test-key", "speech-model", { audio.byteInputStream() }, client)
+        val provider = CloudAudioTranscriber(
+            endpoint, "test-key", "speech-model", { audio.byteInputStream() }, client, { reports += it },
+        )
         assertEquals("Team meeting", provider.transcribe(uri))
         assertEquals(endpoint, request.url.toString())
         assertEquals("POST", request.method)
@@ -43,12 +52,57 @@ class CloudAudioTranscriberTest {
         assertTrue(body.contains("name=\"model\""))
         assertTrue(body.contains("\r\n\r\nspeech-model\r\n"))
         assertTrue(!body.contains("private-name"))
+        assertEquals(1, reports.size)
+        assertEquals(ModelUsageReport("speech-model", "audio_transcription", "cloud", true), reports.single())
+    } }
+
+    @Test fun failedCloudRequestIsRecordedWithoutTokenCounts() { runBlocking {
+        val reports = mutableListOf<ModelUsageReport>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(503).message("Unavailable").body("{}".toResponseBody()).build()
+        }.build()
+        val provider = CloudAudioTranscriber(
+            endpoint, "test-key", "speech-model", { audio.byteInputStream() }, client, { reports += it },
+        )
+
+        assertTrue(runCatching { provider.transcribe(uri) }.exceptionOrNull() is IOException)
+        assertEquals(ModelUsageReport("speech-model", "audio_transcription", "cloud", false), reports.single())
+    } }
+
+    @Test fun cancelledCloudRequestIsRecordedAfterItStarts() { runBlocking {
+        val reports = mutableListOf<ModelUsageReport>()
+        val requestStarted = CountDownLatch(1)
+        val finishRequest = CountDownLatch(1)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requestStarted.countDown()
+            check(finishRequest.await(2, TimeUnit.SECONDS))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body("{\"text\":\"speech\"}".toResponseBody()).build()
+        }.build()
+        val provider = CloudAudioTranscriber(
+            endpoint, "test-key", "speech-model", { audio.byteInputStream() }, client, { reports += it },
+        )
+        val request = async(Dispatchers.IO) { provider.transcribe(uri) }
+
+        try {
+            assertTrue("HTTP request should start", requestStarted.await(2, TimeUnit.SECONDS))
+            request.cancelAndJoin()
+            assertEquals(ModelUsageReport("speech-model", "audio_transcription", "cloud", false), reports.single())
+        } finally {
+            finishRequest.countDown()
+            request.cancel()
+        }
     } }
 
     @Test fun rejectsUnsupportedAudioBeforeNetworkCall() { runBlocking {
+        val reports = mutableListOf<ModelUsageReport>()
         val client = OkHttpClient.Builder().addInterceptor { error("Unexpected HTTP request") }.build()
-        val provider = CloudAudioTranscriber(endpoint, "test-key", "speech-model", { "text".byteInputStream() }, client)
+        val provider = CloudAudioTranscriber(
+            endpoint, "test-key", "speech-model", { "text".byteInputStream() }, client, { reports += it },
+        )
         assertTrue(runCatching { provider.transcribe(uri) }.exceptionOrNull() is IOException)
+        assertTrue("audio validation is not a model request", reports.isEmpty())
     } }
 
     @Test fun displaysNormalizedDestinationIncludingNondefaultPort() {

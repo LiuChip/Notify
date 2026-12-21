@@ -19,7 +19,7 @@ class OfflineSpeechDeviceTest {
     @Test fun decodesBothFormatsAndRecoversAfterCancellation() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("offlineSpeech") == "true")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        check(context.packageName == "com.example.qqaihelper.automation")
+        check(context.packageName == "com.github.liuchip.notify.automation")
         val root = File(context.filesDir, "qa-fixtures")
         val model = requireNotNull(WhisperModelStore(root).verifiedModel())
         val decoder = AndroidAudioPcmDecoder(context)

@@ -23,8 +23,8 @@
 ## 2. 获取源码与本机配置
 
 ```bash
-git clone https://github.com/LiuChip/messageAIHelper.git
-cd messageAIHelper
+git clone https://github.com/LiuChip/Notify.git
+cd Notify
 git status --short --branch
 ```
 
@@ -49,8 +49,8 @@ sdk.dir=/本机/Android/Sdk
 java -version
 ./gradlew --version
 
-# Kotlin/JVM 单元测试
-./gradlew :app:testDebugUnitTest
+# 受改动影响的 Kotlin/JVM 测试
+./gradlew :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.ItemEditIntegrationTest'
 
 # Android 静态检查
 ./gradlew :app:lintDebug
@@ -117,8 +117,20 @@ Release 签名不是普通 Debug 构建的前置条件。构建脚本只会在�
 
 构建产物和缓存通常位于仓库忽略目录或用户目录下。磁盘空间不足时，先检查具体占用，再使用 Android Studio/SDK Manager、Gradle 或系统提供的管理方式清理；不要执行范围不明的批量删除，也不要把用户数据误当缓存。清理缓存不会改变源码和测试结论。
 
-## 8. 产品身份迁移状态
+## 8. Notify 身份与应用数据迁移
 
-产品名称已确定为 **Notify**，Android 桌面显示名称只使用 `Notify`。计划中的 `applicationId` 为 `com.github.lighthouse.notify`，但迁移尚未完成；当前源码仍使用 `com.example.qqaihelper`，`rootProject.name` 和部分文案也仍保留旧名称。迁移任务见 [Issue #35](https://github.com/LiuChip/messageAIHelper/issues/35)。
+产品显示名称为 `Notify`，Android applicationId 为 `com.github.liuchip.notify`。Kotlin `namespace` 和源码包暂保留 `com.example.qqaihelper`，不做无必要的目录级迁移。仓库地址为 `https://github.com/LiuChip/Notify`。
 
-在 #35 完成兼容方案与验收前，不要自行更改 applicationId、数据库标识、文件目录、权限关联或应用显示名。Android applicationId 变更会影响升级安装、应用数据迁移和既有权限，不应作为单纯的全局字符串替换处理。
+旧版和新版的 applicationId 不同，因此 Android 不会自动沿用旧版应用数据。迁移时在旧版导出备份，在新版导入并检查日程、待办、草稿、画像、对话和附件。完成核对前保留旧版安装。API Key、端点密钥和第三方授权需在新版重新配置或审查。详细约束见 [Issue #35](https://github.com/LiuChip/Notify/issues/35)。
+
+## 9. 定向测试与验收
+
+常规开发只运行受改动影响的测试类。例如：
+
+```powershell
+./gradlew.bat :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.ItemEditIntegrationTest'
+./gradlew.bat :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.NotificationProcessingStoreTest'
+./gradlew.bat :localllm:testDebugUnitTest --tests 'com.example.qqaihelper.localllm.PluginManagerStorageBudgetTest'
+```
+
+完整验收分层和 Release 门槛见 [docs/ACCEPTANCE-MATRIX.md](docs/ACCEPTANCE-MATRIX.md)。真机测试应等维护者指定设备就绪后执行，不通过自动枚举设备选择目标。未实际执行的真机项目应保持待验收状态。

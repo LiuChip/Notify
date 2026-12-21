@@ -189,9 +189,9 @@ class SqliteBackup(
         }
     }
 
-    private fun openAndValidateDatabase(file: File, expectedVersion: Int): SQLiteDatabase {
+    internal fun openAndValidateDatabase(file: File, expectedVersion: Int, hasChats: Boolean = false): SQLiteDatabase {
         val database = try {
-            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
         } catch (error: SQLiteException) {
             throw IOException("备份数据库无效或已损坏。", error)
         }
@@ -200,7 +200,14 @@ class SqliteBackup(
             if (version != expectedVersion) {
                 throw IOException("备份数据库版本不受支持：$version。")
             }
-            validateSchema(database)
+            if (database.rawQuery("SELECT 1 FROM sqlite_master WHERE type='trigger' LIMIT 1", null).use { it.moveToFirst() }) {
+                throw IOException("备份数据库包含不支持的触发器。")
+            }
+            if (version < ScheduleDbHelper.DATABASE_VERSION) {
+                helper.onUpgrade(database, version, ScheduleDbHelper.DATABASE_VERSION)
+                database.version = ScheduleDbHelper.DATABASE_VERSION
+            }
+            validateSchema(database, hasChats)
             val integrity = database.rawQuery("PRAGMA integrity_check", null).use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else "missing"
             }
@@ -215,25 +222,75 @@ class SqliteBackup(
         }
     }
 
-    private fun validateSchema(database: SQLiteDatabase) {
+    private fun validateSchema(database: SQLiteDatabase, hasChats: Boolean) {
         SQLiteDatabase.create(null).use { canonical ->
-            helper.createSchema(canonical, database.version)
-            if (readSchema(canonical) != readSchema(database)) {
+            helper.createSchema(canonical, ScheduleDbHelper.DATABASE_VERSION)
+            if (hasChats) ConversationDatabase(appContext).use { it.onCreate(canonical) }
+            if (schemaSignature(canonical) != schemaSignature(database)) {
                 throw IOException("备份数据库表结构不受支持。")
             }
         }
     }
 
-    private fun readSchema(database: SQLiteDatabase): List<List<String?>> = database.rawQuery(
-        """SELECT type, name, tbl_name, sql FROM sqlite_master
-           WHERE NOT (type = 'table' AND name = 'android_metadata'
-                      AND sql = 'CREATE TABLE android_metadata (locale TEXT)')
-           ORDER BY type, name""", null
-    ).use { cursor ->
-        buildList { while (cursor.moveToNext()) add(List(4) { cursor.getString(it) }) }
+    /**
+     * Compare the database contract instead of CREATE TABLE text. SQLite appends columns
+     * during ALTER TABLE migrations, so a valid version-two/three backup has a different
+     * column order and SQL spelling from a database created at the current version.
+     */
+    private fun schemaSignature(database: SQLiteDatabase): Map<String, List<String>> {
+        val tables = database.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name!='android_metadata' ORDER BY name",
+            null
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+        val signature = linkedMapOf<String, List<String>>()
+        signature["tables"] = tables
+        for (table in tables) {
+            val identifier = "\"${table.replace("\"", "\"\"")}\""
+            val columns = database.rawQuery("PRAGMA table_info($identifier)", null).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add(listOf(
+                            cursor.getString(1), cursor.getString(2).uppercase(),
+                            cursor.getInt(3).toString(), cursor.getString(4).orEmpty(),
+                            cursor.getInt(5).toString()
+                        ).joinToString("|"))
+                    }
+                }.sorted()
+            }
+            signature["columns:$table"] = columns
+            val foreignKeys = database.rawQuery("PRAGMA foreign_key_list($identifier)", null).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add((2..7).joinToString("|") { index -> cursor.getString(index).orEmpty() })
+                    }
+                }.sorted()
+            }
+            signature["foreignKeys:$table"] = foreignKeys
+        }
+        signature["indexes"] = database.rawQuery(
+            "SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name",
+            null
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(
+                    "${cursor.getString(0)}|${cursor.getString(1)}|${normalizeSql(cursor.getString(2))}"
+                )
+            }
+        }
+        signature["views"] = database.rawQuery(
+            "SELECT name, sql FROM sqlite_master WHERE type='view' ORDER BY name", null
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add("${cursor.getString(0)}|${normalizeSql(cursor.getString(1))}")
+            }
+        }
+        return signature
     }
 
-    private fun parsePreferences(json: JSONObject): Map<String, Any> {
+    private fun normalizeSql(sql: String?): String =
+        sql.orEmpty().replace(Regex("\\s+"), " ").trim().lowercase()
+
+    internal fun parsePreferences(json: JSONObject): Map<String, Any> {
         val parsed = linkedMapOf<String, Any>()
         val keys = json.keys()
         while (keys.hasNext()) {
@@ -263,7 +320,7 @@ class SqliteBackup(
         return true
     }
 
-    private fun applyPreferences(values: Map<String, Any?>) {
+    internal fun applyPreferences(values: Map<String, Any?>) {
         val editor = preferences.edit()
         values.forEach { (key, value) ->
             when (value) {
@@ -280,7 +337,7 @@ class SqliteBackup(
         if (!editor.commit()) throw IOException("无法保存备份中的设置。")
     }
 
-    private fun exportPreferences(): String {
+    internal fun exportPreferences(): String {
         val json = JSONObject()
         SAFE_PREFERENCE_KEYS.forEach { key ->
             if (!preferences.contains(key)) return@forEach
@@ -302,7 +359,7 @@ class SqliteBackup(
         val version = manifest.optInt("databaseVersion", -1)
         if (manifest.optString("format") != FORMAT_NAME ||
             manifest.optInt("formatVersion", -1) != FORMAT_VERSION ||
-            version !in setOf(2, 3, 5, ScheduleDbHelper.DATABASE_VERSION)
+            !supportsDatabaseVersion(version)
         ) {
             throw IOException("备份格式或数据库版本不受支持。")
         }
@@ -324,6 +381,9 @@ class SqliteBackup(
                 while (cursor.moveToNext()) {
                     val values = ContentValues(columns.size)
                     columns.forEachIndexed { index, name -> putCursorValue(values, name, cursor, index) }
+                    if (table == "profile" && "updated_at" !in columns && "created_at" in columns) {
+                        values.put("updated_at", cursor.getString(cursor.getColumnIndexOrThrow("created_at")))
+                    }
                     if (table == "tool" && restoring) {
                         // Imported metadata is not evidence that a tool is built in or approved.
                         values.put("builtin", 0)
@@ -375,31 +435,22 @@ class SqliteBackup(
         }
     }
 
-    private fun readReminderIds(database: SQLiteDatabase): Set<Long> = database.rawQuery(
+    internal fun readReminderIds(database: SQLiteDatabase): Set<Long> = database.rawQuery(
         "SELECT item_id FROM reminder", null
     ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getLong(0)) } }
 
-    private fun rebuildReminders(database: SQLiteDatabase): Set<Long> {
-        val now = ScheduleTime.iso(System.currentTimeMillis())
-        database.delete("reminder", null, null)
-        val eligible = linkedMapOf<Long, String>()
-        database.rawQuery(
-            """SELECT id, COALESCE(next_occurrence, due) FROM v_joined_item
-               WHERE type = 'task' AND ${ItemRepository.OpenWhere}
-                 AND COALESCE(next_occurrence, due) >= ?
-                 AND (event_status IS NULL OR event_status != 'archived')
-               ORDER BY id""",
-            arrayOf(now)
-        ).use { cursor ->
-            while (cursor.moveToNext()) eligible[cursor.getLong(0)] = cursor.getString(1)
-        }
-        eligible.forEach { (id, trigger) ->
-            database.execSQL(
-                "INSERT INTO reminder(item_id, trigger_at, request_code) VALUES (?, ?, ?)",
-                arrayOf<Any>(id, trigger, id.hashCode())
-            )
-        }
-        return eligible.keys
+    internal fun rebuildReminders(database: SQLiteDatabase): Set<Long> {
+        // Keep custom reminder identities and the user's cancellation decisions across restore.
+        // Derive deadlines from the restored items, including legacy backups without alarm rows.
+        val now = System.currentTimeMillis()
+        database.delete("reminder", "explicit=0 AND status!='canceled'", null)
+        val ids = database.rawQuery(
+            """SELECT id FROM item WHERE type IN ('task','schedule')
+               UNION SELECT item_id FROM reminder""", null
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getLong(0)) } }
+        ids.forEach { id -> com.example.qqaihelper.reminder.ReminderStore.record(database, id, now) }
+        return database.rawQuery("SELECT DISTINCT item_id FROM reminder WHERE status='scheduled'", null)
+            .use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getLong(0)) } }
     }
 
     private fun deleteExistingRows(database: SQLiteDatabase) {
@@ -451,17 +502,19 @@ class SqliteBackup(
         private val LEGACY_ENTRY_SETS = setOf(setOf(LEGACY_MEMO_ENTRY), setOf(LEGACY_MEMO_ENTRY, PREFERENCES_ENTRY))
         private val EXPECTED_ENTRIES = setOf(MANIFEST_ENTRY, PREFERENCES_ENTRY, DATABASE_ENTRY)
         private val MANIFEST_KEYS = setOf("format", "formatVersion", "databaseVersion")
+        internal fun supportsDatabaseVersion(version: Int) =
+            version in setOf(2, 3, 5, 6, 7, 8, 12, 13, ScheduleDbHelper.DATABASE_VERSION)
         private val SAFE_PREFERENCE_KEYS = setOf("schedule_enabled", "schedule_start", "schedule_end")
         private val AUTOINCREMENT_TABLES = setOf(
-            "event", "item", "draft", "profile", "tool", "change_transaction", "audit_log", "change_operation"
+            "event", "item", "draft", "profile", "tool", "change_transaction", "audit_log", "change_operation", "model_usage", "reminder", "item_change_history"
         )
         private val TABLES_IN_INSERT_ORDER = listOf(
             "event", "change_transaction", "capture_rule", "item", "draft", "profile", "tool",
-            "change_operation", "rule_stat", "audit_log", "reminder"
+            "change_operation", "rule_stat", "audit_log", "reminder", "notification_processing", "model_usage", "agent_run", "agent_side_effect", "agent_transcript", "item_change_history"
         )
         private val DELETE_ORDER = listOf(
-            "audit_log", "change_operation", "reminder", "rule_stat", "item", "event",
-            "change_transaction", "capture_rule", "draft", "profile", "tool"
+            "audit_log", "change_operation", "reminder", "rule_stat", "item_change_history", "item", "event",
+            "change_transaction", "capture_rule", "draft", "profile", "tool", "notification_processing", "model_usage", "agent_side_effect", "agent_transcript", "agent_run"
         )
     }
 }

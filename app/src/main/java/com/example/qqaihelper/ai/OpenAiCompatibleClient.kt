@@ -36,6 +36,10 @@ class OpenAiCompatibleClient(
     private val baseClient: OkHttpClient = DEFAULT_CLIENT,
     private val localModel: Boolean = false,
     private val limits: ChatTransportLimits = ChatTransportLimits(),
+    private val capabilities: ProviderCapabilities = ProviderCapabilities(),
+    private val callPurpose: String = "general",
+    private val onUsage: ((ModelUsageReport) -> Unit)? = null,
+    private val onModelUnavailable: (() -> Unit)? = null,
 ) : LlmClient {
 
     override suspend fun complete(system: String, user: String, timeoutMs: Long): String =
@@ -67,11 +71,23 @@ class OpenAiCompatibleClient(
             }) {
             throw LlmException("LLM 对话消息无效")
         }
+        messages.flatMap { it.attachments }.firstOrNull { !capabilities.supports(it.mimeType) }?.let { file ->
+            val kind = if (file.mimeType.startsWith("image/")) "图片" else "文件"
+            throw LlmException(
+                if (localModel) "当前本地模型没有声明${kind}输入能力。请移除附件，或选择已明确配置该能力的云端主模型。"
+                else "当前主模型尚未明确配置 $kind 输入能力。请在模型端点中核对服务商协议并显式启用后重试。",
+                kind = LlmException.Kind.ATTACHMENT,
+            )
+        }
+        if (localModel && messages.any { it.attachments.isNotEmpty() }) {
+            throw LlmException("本地模型暂不支持附件。", kind = LlmException.Kind.ATTACHMENT)
+        }
         val payloadMessages = JSONArray().put(JSONObject().put("role", ROLE_SYSTEM).put("content", system))
         val payload = JSONObject()
             .put("model", model)
             .put("temperature", TEMPERATURE)
             .put("stream", true)
+            .put("stream_options", JSONObject().put("include_usage", true))
             .put("messages", payloadMessages)
         if (tools.isNotEmpty()) {
             val functions = JSONArray()
@@ -82,7 +98,7 @@ class OpenAiCompatibleClient(
             }
             payload.put("tools", functions).put("tool_choice", "auto")
         }
-        val encoded = limits.encode(payload, messages)
+        val encoded = limits.encode(payload, messages, capabilities)
         val request = try {
             Request.Builder()
                 .url(requireNotNull(OpenAiEndpoints.chat(endpoint, localModel)))
@@ -102,13 +118,27 @@ class OpenAiCompatibleClient(
             .callTimeout(0, TimeUnit.MILLISECONDS)
             .build()
 
-        val reply = withContext(Dispatchers.IO) {
-            limits.awaitResponse(timeoutMs) { progress ->
-                execute(request, client, progress, onContent, onThinking)
+        val usage = ModelUsageCapture(model, callPurpose, localModel, onUsage)
+        return try {
+            usage.track {
+                val result = withContext(Dispatchers.IO) {
+                    limits.awaitResponse(timeoutMs) { progress ->
+                        execute(request, client, progress, onContent, onThinking, usage)
+                    }
+                }
+                if (tools.isEmpty() && result.toolCalls.isNotEmpty()) {
+                    throw LlmException("模型返回了未请求的工具调用")
+                }
+                result
             }
+        } catch (error: LlmException) {
+            if (error.httpCode in listOf(404, 410) && onModelUnavailable != null) {
+                onModelUnavailable.invoke()
+                throw LlmException("指定模型或端点不可用，请在模型设置中重新选择。",
+                    kind = LlmException.Kind.CONFIGURATION, httpCode = error.httpCode)
+            }
+            throw error
         }
-        if (tools.isEmpty() && reply.toolCalls.isNotEmpty()) throw LlmException("模型返回了未请求的工具调用")
-        return reply
     }
 
     private suspend fun execute(
@@ -117,6 +147,7 @@ class OpenAiCompatibleClient(
         progress: () -> Unit,
         onContent: (String) -> Unit,
         onThinking: () -> Unit,
+        usage: ModelUsageCapture,
     ): LlmMessage = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
@@ -144,9 +175,9 @@ class OpenAiCompatibleClient(
                         val streaming = body.contentType()?.subtype.equals("event-stream", ignoreCase = true)
                         val source = limits.source(body, streaming)
                         val content = if (streaming) {
-                            parseEventStream(source, ::reportProgress, onContent, onThinking)
+                            parseEventStream(source, ::reportProgress, onContent, onThinking, usage)
                         } else {
-                            parseNonStreamingBody(source, ::reportProgress, onContent)
+                            parseNonStreamingBody(source, ::reportProgress, onContent, usage)
                         }
                         Result.success(content)
                     }
@@ -167,6 +198,7 @@ class OpenAiCompatibleClient(
         progress: () -> Unit,
         onContent: (String) -> Unit,
         onThinking: () -> Unit,
+        usage: ModelUsageCapture,
     ): LlmMessage {
         val tools = ToolCallBuffer()
         var completed = false
@@ -190,6 +222,7 @@ class OpenAiCompatibleClient(
             } catch (error: JSONException) {
                 throw LlmException("LLM 流式响应不是合法 JSON")
             }
+            root.optJSONObject("usage")?.let { usage.observe(readUsage(it)) }
             if (!root.isNull("error")) throw LlmException("模型流式响应包含错误")
             val choices = root.optJSONArray(KEY_CHOICES) ?: return false
             for (index in 0 until choices.length()) {
@@ -235,6 +268,7 @@ class OpenAiCompatibleClient(
         source: okio.BufferedSource,
         progress: () -> Unit,
         onContent: (String) -> Unit,
+        usage: ModelUsageCapture,
     ): LlmMessage {
         val response = Buffer()
         while (true) {
@@ -242,7 +276,7 @@ class OpenAiCompatibleClient(
             if (read == -1L) break
             if (read > 0) progress()
         }
-        return parseContent(response.readUtf8()).also { if (it.content.isNotEmpty()) onContent(it.content) }
+        return parseContent(response.readUtf8(), usage).also { if (it.content.isNotEmpty()) onContent(it.content) }
     }
 
     private fun contentText(value: Any?): String = when (value) {
@@ -256,12 +290,13 @@ class OpenAiCompatibleClient(
         else -> ""
     }
 
-    private fun parseContent(bodyText: String): LlmMessage {
+    private fun parseContent(bodyText: String, usage: ModelUsageCapture): LlmMessage {
         val root = try {
             JSONObject(bodyText)
         } catch (error: JSONException) {
             throw LlmException("LLM 响应不是合法 JSON")
         }
+        root.optJSONObject("usage")?.let { usage.observe(readUsage(it)) }
         if (!root.isNull("error")) throw LlmException("模型响应包含错误")
         val choices = root.optJSONArray(KEY_CHOICES)
             ?: throw LlmException("LLM 响应缺少 $KEY_CHOICES")
@@ -272,6 +307,19 @@ class OpenAiCompatibleClient(
         val tools = ToolCallBuffer()
         tools.append(choices.getJSONObject(0), message)
         return tools.finish(content, completed = true)
+    }
+
+    private fun readUsage(value: JSONObject): ProviderTokenUsage =
+        ProviderTokenUsage(
+            promptTokens = value.tokenCount("prompt_tokens"),
+            completionTokens = value.tokenCount("completion_tokens"),
+            totalTokens = value.tokenCount("total_tokens"),
+        )
+
+    private fun JSONObject.tokenCount(key: String): Long? {
+        val value = opt(key) as? Number ?: return null
+        val count = value.toLong()
+        return count.takeIf { it >= 0 && value.toDouble().isFinite() && value.toDouble() == count.toDouble() }
     }
 
     companion object {
@@ -291,6 +339,10 @@ class OpenAiCompatibleClient(
             .build()
 
         /** Build from the shared cloud/local settings currently used throughout the app. */
-        fun from(context: Context): OpenAiCompatibleClient = ModelProvider.from(context)
+        fun from(
+            context: Context,
+            purpose: String = "general",
+            onUsage: ((ModelUsageReport) -> Unit)? = null,
+        ): OpenAiCompatibleClient = ModelProvider.from(context, purpose, onUsage)
     }
 }

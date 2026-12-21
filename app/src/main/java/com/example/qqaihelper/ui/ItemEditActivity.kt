@@ -10,6 +10,7 @@ import android.text.format.DateFormat
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.LinearLayout
 import android.widget.RadioGroup
 import android.widget.Spinner
 import android.widget.TextView
@@ -31,11 +32,15 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.data.ItemChangeHistory
+import com.example.qqaihelper.data.NotificationChangeKind
 import com.example.qqaihelper.data.ItemType
+import com.example.qqaihelper.data.ScheduleTime
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -51,7 +56,8 @@ class ItemEditActivity : AppCompatActivity() {
             initializer {
                 ItemEditViewModel(
                     HomeActivity.graphFor(this@ItemEditActivity), itemId, createSavedStateHandle(), zone,
-                    intent.getLongExtra(EXTRA_DRAFT_ID, 0L).takeIf { it > 0 }
+                    intent.getLongExtra(EXTRA_DRAFT_ID, 0L).takeIf { it > 0 },
+                    intent.getLongExtra(EXTRA_CHANGE_TARGET, 0L).takeIf { it > 0 },
                 )
             }
         }
@@ -82,10 +88,32 @@ class ItemEditActivity : AppCompatActivity() {
         }
         onBackPressedDispatcher.addCallback(this, back)
         findViewById<View>(R.id.itemEditClose).setOnClickListener { if (!viewModel.state.value.saving) finish() }
-        findViewById<View>(R.id.itemEditSave).setOnClickListener { viewModel.save() }
+        findViewById<View>(R.id.itemEditSave).setOnClickListener {
+            val state = viewModel.state.value
+            if (state.changeKind == NotificationChangeKind.CANCEL) {
+                MaterialAlertDialogBuilder(this)
+                    .setMessage(getString(R.string.item_edit_confirm_cancel, state.changeTarget?.title))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> viewModel.save() }.show()
+            } else viewModel.save()
+        }
         findViewById<View>(R.id.itemEditDate).setOnClickListener { showPicker(ItemEditPickerDialog.DATE) }
         findViewById<View>(R.id.itemEditTime).setOnClickListener { showPicker(ItemEditPickerDialog.TIME) }
         findViewById<View>(R.id.itemEditConfirmDue).setOnClickListener { showPicker(ItemEditPickerDialog.SHORTCUT) }
+        findViewById<View>(R.id.itemEditReminderDate).setOnClickListener { showPicker(ItemEditPickerDialog.REMINDER_DATE) }
+        findViewById<View>(R.id.itemEditReminderTime).setOnClickListener { showPicker(ItemEditPickerDialog.REMINDER_TIME) }
+        findViewById<View>(R.id.itemEditAddReminder).setOnClickListener { viewModel.addReminder() }
+        val reminderFrequency = findViewById<Spinner>(R.id.itemEditReminderFrequency)
+        reminderFrequency.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, listOf(
+            R.string.item_edit_reminder_once, R.string.item_edit_reminder_daily,
+            R.string.item_edit_reminder_weekly, R.string.item_edit_reminder_monthly
+        ).map(::getString)).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        reminderFrequency.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>, view: View?, position: Int, id: Long) {
+                if (!rendering) viewModel.setReminderFrequency(listOf("ONCE", "DAILY", "WEEKLY", "MONTHLY")[position])
+            }
+            override fun onNothingSelected(parent: AdapterView<*>) = Unit
+        }
         findViewById<TextInputEditText>(R.id.itemEditTitle).doAfterTextChanged {
             if (!rendering) viewModel.setTitle(it?.toString().orEmpty())
         }
@@ -146,6 +174,8 @@ class ItemEditActivity : AppCompatActivity() {
             ItemEditViewModel.Error.EVENT -> R.string.item_edit_event_invalid
             ItemEditViewModel.Error.CONFLICT -> R.string.item_edit_conflict
             ItemEditViewModel.Error.RECURRENCE -> R.string.item_edit_recurrence_invalid
+            ItemEditViewModel.Error.REMINDER_REQUIRED -> R.string.item_edit_reminder_required
+            ItemEditViewModel.Error.REMINDER_PAST -> R.string.item_edit_reminder_past
             ItemEditViewModel.Error.SAVE -> R.string.item_edit_save_failed
             else -> R.string.item_edit_loading.takeIf { draft == null }
         }
@@ -157,7 +187,17 @@ class ItemEditActivity : AppCompatActivity() {
 
         rendering = true
         try {
-            val enabled = !state.saving
+            val enabled = !state.saving && state.changeKind != NotificationChangeKind.CANCEL
+            state.changeTarget?.let { original ->
+                findViewById<TextView>(R.id.itemEditHeading).text = getString(
+                    R.string.item_edit_confirm_change, getString(when (state.changeKind) {
+                        NotificationChangeKind.CANCEL -> R.string.item_edit_history_canceled
+                        NotificationChangeKind.SUPPLEMENT -> R.string.item_edit_history_supplemented
+                        NotificationChangeKind.RESCHEDULE -> R.string.item_edit_history_rescheduled
+                        else -> R.string.item_edit_history_replaced
+                    }), original.title
+                )
+            }
             findViewById<TextInputLayout>(R.id.itemEditTitleLayout).error =
                 getString(R.string.item_edit_title_required).takeIf { state.error == ItemEditViewModel.Error.TITLE }
             val title = findViewById<TextInputEditText>(R.id.itemEditTitle)
@@ -167,6 +207,21 @@ class ItemEditActivity : AppCompatActivity() {
                 findViewById<View>(R.id.itemEditScroll).scrollTo(0, 0)
             }
             findViewById<TextInputEditText>(R.id.itemEditContent).renderText(draft.content, enabled)
+            val source = listOfNotNull(
+                state.sourceApp?.takeIf(String::isNotBlank),
+                state.sourceSender?.takeIf(String::isNotBlank),
+            ).joinToString(" · ")
+            findViewById<TextView>(R.id.itemEditSource).apply {
+                isVisible = source.isNotEmpty()
+                if (source.isNotEmpty()) text = getString(R.string.item_edit_source_detail, source)
+            }
+            findViewById<TextView>(R.id.itemEditChangeHistoryEmpty).isVisible = state.changeHistory.isEmpty()
+            findViewById<TextView>(R.id.itemEditChangeHistory).apply {
+                isVisible = state.changeHistory.isNotEmpty()
+                if (state.changeHistory.isNotEmpty()) {
+                    text = state.changeHistory.joinToString("\n\n", transform = ::formatHistoryEntry)
+                }
+            }
             val radio = findViewById<RadioGroup>(R.id.itemEditType)
             radio.check(when (draft.type) {
                 ItemType.SCHEDULE -> R.id.itemEditSchedule
@@ -192,8 +247,62 @@ class ItemEditActivity : AppCompatActivity() {
                 isVisible = raw != null
                 raw?.let { text = getString(R.string.item_edit_due_source, it) }
             }
+            val reminderSection = findViewById<View>(R.id.itemEditReminderSection)
+            reminderSection.isVisible = draft.type == ItemType.TASK
+            if (draft.type == ItemType.TASK) {
+                val reminderList = findViewById<LinearLayout>(R.id.itemEditExistingReminders)
+                reminderList.removeAllViews()
+                val reminders = state.reminders.filter { it.status in setOf("scheduled", "paused") }
+                if (reminders.isEmpty()) {
+                    reminderList.addView(TextView(this@ItemEditActivity).apply {
+                        setText(R.string.item_edit_no_reminders)
+                    })
+                } else reminders.forEach { reminder ->
+                    val at = runCatching { Date(ScheduleTime.epoch(reminder.triggerAt)) }.getOrNull()
+                    val date = at?.let { DateFormat.getDateFormat(this).format(it) }.orEmpty()
+                    val time = at?.let { DateFormat.getTimeFormat(this).format(it) }.orEmpty()
+                    val recurrence = when {
+                        reminder.recurrenceRule == null -> ""
+                        reminder.recurrenceRule == "FREQ=DAILY" -> getString(R.string.item_edit_reminder_daily)
+                        reminder.recurrenceRule.startsWith("FREQ=WEEKLY;") -> getString(R.string.item_edit_reminder_weekly)
+                        else -> getString(R.string.item_edit_reminder_monthly)
+                    }
+                    val summary = getString(R.string.item_edit_reminder_summary, date, time,
+                        (if (!reminder.explicit) getString(R.string.item_edit_reminder_deadline) else "") +
+                            (if (recurrence.isEmpty()) "" else getString(R.string.item_edit_reminder_recurrence, recurrence)) +
+                            if (reminder.status == "paused") getString(R.string.item_edit_reminder_paused) else "")
+                    reminderList.addView(LinearLayout(this@ItemEditActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        addView(TextView(this@ItemEditActivity).apply { text = summary },
+                            LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(MaterialButton(this@ItemEditActivity).apply {
+                            setText(R.string.item_edit_reminder_cancel)
+                            contentDescription = getString(R.string.item_edit_reminder_cancel_named, date, time)
+                            setOnClickListener { viewModel.cancelReminder(reminder.id) }
+                        })
+                    })
+                }
+                val reminderDate = draft.reminderAt?.let(::Date)
+                findViewById<MaterialButton>(R.id.itemEditReminderDate).apply {
+                    isEnabled = enabled
+                    text = reminderDate?.let { DateFormat.getDateFormat(context).format(it) }
+                        ?: getString(R.string.item_edit_reminder_date)
+                }
+                findViewById<MaterialButton>(R.id.itemEditReminderTime).apply {
+                    isEnabled = enabled
+                    text = reminderDate?.let { DateFormat.getTimeFormat(context).format(it) }
+                        ?: getString(R.string.item_edit_reminder_time)
+                }
+                findViewById<Spinner>(R.id.itemEditReminderFrequency).apply {
+                    isEnabled = enabled
+                    val frequency = listOf("ONCE", "DAILY", "WEEKLY", "MONTHLY").indexOf(draft.reminderFrequency).coerceAtLeast(0)
+                    if (selectedItemPosition != frequency) setSelection(frequency, false)
+                }
+                findViewById<View>(R.id.itemEditAddReminder).isEnabled = enabled
+            }
             findViewById<Spinner>(R.id.itemEditEvent).apply {
-                isEnabled = enabled
+                isEnabled = enabled && state.changeTarget == null
                 val defaultEvent = if (state.createsEventByDefault) R.string.draft_new_event else R.string.item_edit_uncategorized
                 val choices = listOf(null to getString(defaultEvent)) + state.events.map { it.id to it.title }
                 if (eventChoices != choices) {
@@ -205,12 +314,86 @@ class ItemEditActivity : AppCompatActivity() {
                 if (selectedItemPosition != selection) setSelection(selection, false)
             }
             findViewById<MaterialButton>(R.id.itemEditSave).apply {
-                isEnabled = enabled
-                setText(if (enabled) R.string.item_edit_save else R.string.item_edit_saving)
+                isEnabled = !state.saving
+                setText(when {
+                    state.saving -> R.string.item_edit_saving
+                    state.changeKind == NotificationChangeKind.CANCEL -> R.string.item_edit_cancel_action
+                    else -> R.string.item_edit_save
+                })
             }
         } finally {
             rendering = false
         }
+    }
+
+    private fun formatHistoryEntry(entry: ItemChangeHistory): String = buildList {
+        val action = when (entry.action) {
+            "created" -> getString(R.string.item_edit_history_created)
+            "updated" -> getString(R.string.item_edit_history_updated)
+            "notification_supplement" -> getString(R.string.item_edit_history_supplemented)
+            "notification_replace" -> getString(R.string.item_edit_history_replaced)
+            "notification_reschedule" -> getString(R.string.item_edit_history_rescheduled)
+            "notification_cancel" -> getString(R.string.item_edit_history_canceled)
+            "completed" -> getString(R.string.item_edit_history_completed)
+            "reopened" -> getString(R.string.item_edit_history_reopened)
+            "deleted" -> getString(R.string.item_edit_history_deleted)
+            "ai_undo" -> getString(R.string.item_edit_history_undo)
+            "restored" -> getString(R.string.item_edit_history_restored)
+            else -> entry.action
+        }
+        val time = runCatching { formatTimestamp(ScheduleTime.epoch(entry.createdAt)) }
+            .getOrDefault(entry.createdAt)
+        add(getString(R.string.item_edit_history_event, action, time))
+        val sender = runCatching { JSONObject(requireNotNull(entry.afterJson))
+            .optString("changeSourceSender").takeUnless { it == "null" || it.isBlank() } }.getOrNull()
+        val source = listOfNotNull(entry.source, sender).joinToString(" · ").takeIf(String::isNotBlank)
+        val actor = when (entry.actor) {
+            "user" -> getString(R.string.item_edit_history_user)
+            "notification" -> getString(R.string.item_edit_history_notification)
+            else -> entry.actor?.takeIf(String::isNotBlank)
+        }
+        if (source != null || actor != null) {
+            add(getString(R.string.item_edit_history_actor, source.orEmpty(), actor.orEmpty()).trim(' ', '·'))
+        }
+        entry.beforeJson?.let(::formatSnapshot)?.takeIf(String::isNotBlank)?.let {
+            add(getString(R.string.item_edit_history_before, it))
+        }
+        entry.afterJson?.let(::formatSnapshot)?.takeIf(String::isNotBlank)?.let {
+            add(getString(R.string.item_edit_history_after, it))
+        }
+    }.joinToString("\n")
+
+    private fun formatSnapshot(json: String): String {
+        val snapshot = runCatching { JSONObject(json) }.getOrNull() ?: return json
+        return buildList {
+            snapshot.optString("title").takeIf { it.isNotBlank() }?.let {
+                add(getString(R.string.item_edit_history_title_value, it))
+            }
+            snapshot.optString("type").takeIf { it.isNotBlank() }?.let { rawType ->
+                val label = when (runCatching { ItemType.valueOf(rawType.uppercase()) }.getOrNull()) {
+                    ItemType.SCHEDULE -> getString(R.string.item_edit_schedule)
+                    ItemType.TASK -> getString(R.string.item_edit_task)
+                    ItemType.MEMO -> getString(R.string.item_edit_memo)
+                    null -> rawType
+                }
+                add(getString(R.string.item_edit_history_type_value, label))
+            }
+            if (!snapshot.isNull("dueAt")) {
+                val dueText = snapshot.optString("dueAt")
+                val due = runCatching { formatTimestamp(ScheduleTime.epoch(dueText)) }.getOrDefault(dueText)
+                add(getString(R.string.item_edit_history_due_value, due))
+            }
+            if (!snapshot.isNull("content")) {
+                snapshot.optString("content").takeIf { it.isNotBlank() }?.let {
+                    add(getString(R.string.item_edit_history_content_value, it))
+                }
+            }
+        }.joinToString(" · ")
+    }
+
+    private fun formatTimestamp(epoch: Long): String {
+        val date = Date(epoch)
+        return DateFormat.getDateFormat(this).format(date) + " " + DateFormat.getTimeFormat(this).format(date)
     }
 
     private fun TextInputEditText.renderText(value: String, enabled: Boolean) {
@@ -221,7 +404,10 @@ class ItemEditActivity : AppCompatActivity() {
     private fun showPicker(kind: Int) {
         val manager = supportFragmentManager
         if (!manager.isStateSaved && manager.findFragmentByTag(PICKER_TAG) == null) {
-            ItemEditPickerDialog.create(kind, viewModel.state.value.draft?.due).showNow(manager, PICKER_TAG)
+            val draft = viewModel.state.value.draft
+            val initial = if (kind == ItemEditPickerDialog.REMINDER_DATE || kind == ItemEditPickerDialog.REMINDER_TIME)
+                draft?.reminderAt ?: System.currentTimeMillis() + 3_600_000L else draft?.due
+            ItemEditPickerDialog.create(kind, initial).showNow(manager, PICKER_TAG)
         }
     }
 
@@ -237,17 +423,29 @@ class ItemEditActivity : AppCompatActivity() {
 
     internal fun pickShortcut(shortcut: ItemEditViewModel.Shortcut) = viewModel.applyShortcut(shortcut)
 
+    internal fun pickReminderDate(date: LocalDate) {
+        val current = Instant.ofEpochMilli(viewModel.state.value.draft?.reminderAt ?: System.currentTimeMillis() + 3_600_000L).atZone(zone)
+        viewModel.setReminderAt(date.atTime(current.hour, current.minute).atZone(zone).toInstant().toEpochMilli())
+    }
+
+    internal fun pickReminderTime(time: LocalTime) {
+        val current = Instant.ofEpochMilli(viewModel.state.value.draft?.reminderAt ?: System.currentTimeMillis() + 3_600_000L).atZone(zone)
+        viewModel.setReminderAt(current.toLocalDate().atTime(time).atZone(zone).toInstant().toEpochMilli())
+    }
+
     private fun pickerStart() = Instant.ofEpochMilli(viewModel.state.value.draft?.due ?: System.currentTimeMillis()).atZone(zone)
 
     companion object {
         const val EXTRA_ITEM_ID = "item_id"
         private const val EXTRA_DRAFT_ID = "draft_id"
+        private const val EXTRA_CHANGE_TARGET = "change_target"
         private const val EXTRA_CONFIRM_INFERRED = "confirm_inferred"
         private const val OPEN_CONFIRMATION = "open_confirmation"
         private const val PICKER_TAG = "item_edit_picker"
 
-        fun createDraftIntent(context: Context, draftId: Long): Intent =
+        fun createDraftIntent(context: Context, draftId: Long, targetId: Long? = null): Intent =
             Intent(context, ItemEditActivity::class.java).putExtra(EXTRA_DRAFT_ID, draftId)
+                .putExtra(EXTRA_CHANGE_TARGET, targetId ?: 0L)
 
         fun createIntent(context: Context, itemId: Long, confirmInferred: Boolean = false): Intent =
             Intent(context, ItemEditActivity::class.java)
@@ -267,6 +465,12 @@ class ItemEditPickerDialog : DialogFragment() {
             TIME -> TimePickerDialog(requireContext(), { _, hour, minute ->
                 (activity as? ItemEditActivity)?.pickTime(LocalTime.of(hour, minute))
             }, initial.hour, initial.minute, DateFormat.is24HourFormat(requireContext()))
+            REMINDER_DATE -> DatePickerDialog(requireContext(), { _, year, month, day ->
+                (activity as? ItemEditActivity)?.pickReminderDate(LocalDate.of(year, month + 1, day))
+            }, initial.year, initial.monthValue - 1, initial.dayOfMonth)
+            REMINDER_TIME -> TimePickerDialog(requireContext(), { _, hour, minute ->
+                (activity as? ItemEditActivity)?.pickReminderTime(LocalTime.of(hour, minute))
+            }, initial.hour, initial.minute, DateFormat.is24HourFormat(requireContext()))
             else -> MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.item_edit_confirm_heading)
                 .setItems(arrayOf(
@@ -285,6 +489,8 @@ class ItemEditPickerDialog : DialogFragment() {
         internal const val DATE = 0
         internal const val TIME = 1
         internal const val SHORTCUT = 2
+        internal const val REMINDER_DATE = 3
+        internal const val REMINDER_TIME = 4
         internal fun create(kind: Int, due: Long?) = ItemEditPickerDialog().apply {
             arguments = Bundle().apply {
                 putInt("kind", kind)

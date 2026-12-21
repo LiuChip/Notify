@@ -2,7 +2,9 @@ package com.example.qqaihelper.data
 
 import android.content.ContentValues
 import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONObject
 
 /** 草稿行的最小读取形状（字段与 draft 表一一对应，供草稿箱列表使用）。 */
 data class DraftEntry(
@@ -59,23 +61,85 @@ class DraftRepository(private val helper: SQLiteOpenHelper) {
             "FROM draft WHERE id = ? AND status = 'pending'", arrayOf(id.toString())
     ).use { cursor -> if (cursor.moveToFirst()) mapDraft(cursor) else null }
 
+    /** Only local metadata can link proposals to a processing record. The model cannot set it. */
+    internal fun linkNotificationDraft(id: Long, group: String, index: Int, count: Int) {
+        val json = JSONObject(requireNotNull(getPending(id)).proposedJson)
+            .put("notification_group", group)
+            .put("candidate_index", index + 1)
+            .put("candidate_count", count)
+        check(helper.writableDatabase.update("draft", ContentValues().apply {
+            put("proposed_json", json.toString())
+        }, "id=? AND status='pending'", arrayOf(id.toString())) == 1)
+    }
+
+    /** Detect an already analyzed multi-candidate delivery, even after every draft was reviewed. */
+    internal fun hasRecentBatch(request: AnalysisRequest, now: Long, excludingProcessingId: String? = null): Boolean {
+        // Android rawQuery binds strings only. Distinguish a missing source from an empty one.
+        val args = mutableListOf<String>()
+        fun matches(value: String?): String {
+            if (value == null) return "IS NULL"
+            args += value
+            return "= ?"
+        }
+        val query = buildString {
+            append("SELECT 1 FROM notification_processing WHERE source_app ${matches(request.sourceApp)}")
+            append(" AND source_sender ${matches(request.sourceSender)}")
+            append(" AND raw_content=? AND candidate_count>1")
+            append(" AND status IN ('WAITING_CONFIRMATION','SUCCEEDED','IGNORED') AND created_at>=?")
+            args += request.rawContent
+            args += ScheduleTime.iso(now - 86_400_000L)
+            excludingProcessingId?.let {
+                append(" AND id<>?")
+                args += it
+            }
+            append(" LIMIT 1")
+        }
+        return helper.readableDatabase.rawQuery(query, args.toTypedArray()).use { it.moveToFirst() }
+    }
+
     /** Creates the item and consumes the pending draft in one transaction. */
-    internal fun applyPending(id: Long, createItem: () -> Long): Long? {
+    internal fun applyPending(id: Long, now: Long = System.currentTimeMillis(), createItem: () -> Long): Long? {
         val db = helper.writableDatabase
         return db.inTransaction {
+            val entry = getPending(id) ?: return@inTransaction null
             val updated = db.update(
                 "draft", ContentValues().apply { put("status", "applied") },
                 "id = ? AND status = 'pending'", arrayOf(id.toString())
             )
-            if (updated == 1) createItem() else null
+            if (updated == 1) createItem().also { updateGroup(db, entry, it, now) } else null
         }
     }
 
-    internal fun rejectPending(id: Long) {
-        helper.writableDatabase.update(
-            "draft", ContentValues().apply { put("status", "rejected") },
-            "id = ? AND status = 'pending'", arrayOf(id.toString())
-        )
+    internal fun rejectPending(id: Long, now: Long = System.currentTimeMillis()) {
+        val db = helper.writableDatabase
+        db.inTransaction {
+            val entry = getPending(id) ?: return@inTransaction
+            if (db.update(
+                "draft", ContentValues().apply { put("status", "rejected") },
+                "id = ? AND status = 'pending'", arrayOf(id.toString())
+            ) == 1) updateGroup(db, entry, null, now)
+        }
+    }
+
+    private fun updateGroup(db: SQLiteDatabase, entry: DraftEntry, itemId: Long?, now: Long) {
+        if (entry.source != InputSource.NOTIFICATION.name) return
+        val group = runCatching { JSONObject(entry.proposedJson).getString("notification_group") }.getOrNull()
+            ?: return
+        val store = NotificationProcessingStore(helper)
+        val processing = store.get(group) ?: return // Retention may have expired while a proposal was pending.
+        if (processing.request.rawContent != entry.rawContent) return
+        val next = db.rawQuery(
+            "SELECT id, proposed_json FROM draft WHERE source='NOTIFICATION' AND status='pending' " +
+                "AND raw_content=? ORDER BY id", arrayOf(entry.rawContent)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (runCatching { JSONObject(cursor.getString(1)).optString("notification_group") }
+                        .getOrNull() == group) return@use cursor.getLong(0)
+            }
+            null
+        }
+        val items = (processing.itemIds + listOfNotNull(itemId)).distinct()
+        store.reviewCandidate(db, group, items, next, now)
     }
 
     fun updateStatus(id: Long, status: String) {

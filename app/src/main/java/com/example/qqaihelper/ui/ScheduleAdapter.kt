@@ -135,12 +135,12 @@ internal class ScheduleItemAdapter(
             })
             inferred.isClickable = onItemSelected != null
             title.text = item.title
-            due.text = item.allDayLabel() ?: (item.nextOccurrence ?: item.due).let { text ->
+            due.text = item.allDayLabel() ?: item.dueAt?.let { text ->
                 runCatching {
                     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                        .format(Date.from(Instant.parse(text)))
+                        .format(Date.from(Instant.parse(item.nextOccurrence ?: text)))
                 }.getOrDefault(text)
-            }
+            }.orEmpty()
             due.visibility = if (due.text.isEmpty()) View.GONE else View.VISIBLE
             type.setText(
                 when (item.type) {

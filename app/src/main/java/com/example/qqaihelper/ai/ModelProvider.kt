@@ -11,16 +11,29 @@ internal class ModelProvider(
     private val localRuntime: LocalRuntime,
     private val credentials: ModelCredentials = ModelCredentials(),
 ) {
-    fun createClient(): OpenAiCompatibleClient {
+    fun createClient(
+        purpose: String = "general",
+        onUsage: ((ModelUsageReport) -> Unit)? = null,
+    ): OpenAiCompatibleClient {
         val values = preferences.all
-        if (values[AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED] == true) {
+        val bindings = ModelBindingStore(preferences)
+        val selection = bindings.selection(purpose, values)
+        if (selection.source == ModelBindingStore.Source.INVALID) {
+            throw LlmException("任务模型已失效，请在模型设置中重新选择或改为跟随主模型。",
+                kind = LlmException.Kind.CONFIGURATION)
+        }
+        if (values[AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED] == true &&
+            selection.source != ModelBindingStore.Source.EXPLICIT) {
             val pluginId = localRuntime.currentPluginId()
                 ?: throw LlmException("本地模型已启用但未选择插件", kind = LlmException.Kind.CONFIGURATION)
             val port = (values[AiOptionsActivity.KEY_LOCAL_MODEL_PORT] as? String)
                 ?.toIntOrNull()?.takeIf { it in 1024..65535 }
                 ?: LocalLlmManager.DEFAULT_PORT
             if (!localRuntime.start(port)) throw LlmException("本地模型服务启动失败", kind = LlmException.Kind.CONFIGURATION)
-            return OpenAiCompatibleClient(localRuntime.endpoint(port), LOCAL_API_KEY, pluginId, localModel = true)
+            return OpenAiCompatibleClient(
+                localRuntime.endpoint(port), LOCAL_API_KEY, pluginId,
+                localModel = true, callPurpose = purpose, onUsage = onUsage,
+            )
         }
 
         // Stop the local server as soon as the saved selection is cloud, not on a later request.
@@ -34,17 +47,31 @@ internal class ModelProvider(
                 else "云端 API 缺少配置：${AiOptionsActivity.KEY_API_KEY}",
                 kind = LlmException.Kind.CONFIGURATION,
             )
-        val model = required(AiOptionsActivity.KEY_MODEL_NAME)
-        return OpenAiCompatibleClient(endpoint, apiKey, model)
+        val primary = required(AiOptionsActivity.KEY_MODEL_NAME)
+        val identity = bindings.fingerprint(values)
+        return OpenAiCompatibleClient(
+            endpoint, apiKey, selection.model,
+            capabilities = if (selection.model == primary) ModelCapabilitiesStore(preferences).resolve(values)
+                else ProviderCapabilities.TEXT_ONLY,
+            callPurpose = purpose,
+            onUsage = onUsage,
+            onModelUnavailable = if (selection.source == ModelBindingStore.Source.EXPLICIT) {
+                { bindings.unavailable(identity, purpose, selection.model) }
+            } else null,
+        )
     }
 
     companion object {
         private const val LOCAL_API_KEY = "sk-local"
 
-        fun from(context: Context): OpenAiCompatibleClient = ModelProvider(
+        fun from(
+            context: Context,
+            purpose: String = "general",
+            onUsage: ((ModelUsageReport) -> Unit)? = null,
+        ): OpenAiCompatibleClient = ModelProvider(
             context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE),
             AndroidLocalRuntime(context.applicationContext),
-        ).createClient()
+        ).createClient(purpose, onUsage)
     }
 }
 

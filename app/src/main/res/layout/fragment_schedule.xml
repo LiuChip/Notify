@@ -100,12 +100,24 @@
             app:icon="@drawable/ic_auto_awesome" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleSubtasks"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:text="@string/schedule_subtasks"
+            android:textSize="12sp"
+            android:contentDescription="@string/schedule_subtasks" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/scheduleUndoAi"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="0dp"
             android:layout_height="48dp"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
+            android:minWidth="0dp"
             android:text="撤销 AI 修改"
             android:textSize="13sp"
             app:icon="@drawable/ic_undo" />

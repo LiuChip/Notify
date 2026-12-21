@@ -7,11 +7,14 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import com.example.qqaihelper.data.StorageUsage
 
 /** Imports one pinned upstream model into app-private storage and revalidates before use. */
 internal class WhisperModelStore(
     private val privateDirectory: File,
-    private val spec: Spec = BASE_MODEL
+    private val spec: Spec = BASE_MODEL,
+    private val appUsageBytes: () -> Long = { 0L },
+    private val appLimitBytes: Long = StorageUsage.HARD_LIMIT_BYTES,
 ) {
     data class Spec(val fileName: String, val sha256: String, val maxBytes: Long) {
         init {
@@ -22,7 +25,8 @@ internal class WhisperModelStore(
     }
 
     @Synchronized
-    fun importModel(input: InputStream): File {
+    fun importModel(input: InputStream): File = StorageUsage.withBudgetLock {
+        require(appLimitBytes > 0)
         require(privateDirectory.exists() || privateDirectory.mkdirs()) { "Unable to create private model storage" }
         require(privateDirectory.isDirectory && !Files.isSymbolicLink(privateDirectory.toPath())) {
             "Invalid private model storage"
@@ -30,6 +34,7 @@ internal class WhisperModelStore(
         val root = privateDirectory.canonicalFile
         val target = File(root, spec.fileName)
         require(target.parentFile == root && !Files.isSymbolicLink(target.toPath())) { "Invalid model destination" }
+        val availableAppBytes = (appLimitBytes - appUsageBytes()).coerceAtLeast(0)
         val temporary = File(root, "${spec.fileName}.part")
         require(!Files.isSymbolicLink(temporary.toPath())) { "Invalid temporary model destination" }
         temporary.delete()
@@ -44,6 +49,7 @@ internal class WhisperModelStore(
                         if (count < 0) break
                         total += count
                         require(total <= spec.maxBytes) { "Whisper model exceeds size limit" }
+                        require(total <= availableAppBytes) { "模型文件会超过应用 300 MB 存储上限，请清理缓存或移除其他文件。" }
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
                     }
@@ -57,7 +63,7 @@ internal class WhisperModelStore(
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
             )
             require(verifiedModel() != null) { "Whisper model verification failed" }
-            return target
+            target
         } catch (failure: Exception) {
             temporary.delete()
             throw failure

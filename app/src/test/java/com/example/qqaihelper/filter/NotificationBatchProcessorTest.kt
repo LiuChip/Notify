@@ -24,6 +24,7 @@ class NotificationBatchProcessorTest {
         val template = "Check {{app_name}} / {{sender}} / {{content}}"
         var calls = 0
         val delivered = mutableListOf<CapturedNotification>()
+        val ignored = mutableListOf<Pair<CapturedNotification, String>>()
         val recorded = mutableListOf<Pair<LocalDate, RuleStats>>()
         val filter = GenericFilter(object : LlmClient {
             override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
@@ -45,9 +46,15 @@ class NotificationBatchProcessorTest {
         })
         val rule = CaptureRule("example.chat", true, listOf("meeting"), KeywordMode.OR, true, template)
         val processor = NotificationBatchProcessor(filter)
-        processor.process(rule, inputs, { date, delta -> recorded.add(date to delta) }, { delivered.add(it) })
+        processor.process(
+            rule, inputs,
+            { date, delta -> recorded.add(date to delta) },
+            { delivered.add(it) },
+            { entry, reason -> ignored.add(entry to reason) }
+        )
         assertEquals(1, calls)
         assertEquals(listOf(inputs[0], inputs[2]), delivered)
+        assertEquals(listOf(inputs[1] to "GenericFilter"), ignored)
         assertEquals(listOf(
             day to RuleStats(keywordHit = 1),
             day to RuleStats(genericJudged = 1),

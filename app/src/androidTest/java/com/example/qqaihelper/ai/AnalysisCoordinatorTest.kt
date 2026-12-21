@@ -130,15 +130,15 @@ class AnalysisCoordinatorTest {
         val malformed = capture("unparseable reply case")
         val record: (LocalDate, RuleStats) -> Unit = { date, delta -> stats.record(packageName, date, delta) }
 
-        processor.process(rules.get("example.unselected"), mixed, record) { delivered.add(it) }
+        processor.process(rules.get("example.unselected"), mixed, record, deliver = { delivered.add(it) })
         assertTrue(genericRequests.isEmpty())
         assertTrue(delivered.isEmpty())
         assertEquals(RuleStats(), stats.lastSevenDays(packageName, day))
 
         // Capture accounting is performed by the listener before it queues the batch.
         stats.record(packageName, day, RuleStats(captured = 4))
-        processor.process(rules.get(packageName), mixed, record) { delivered.add(it) }
-        processor.process(rules.get(packageName), listOf(malformed), record) { delivered.add(it) }
+        processor.process(rules.get(packageName), mixed, record, deliver = { delivered.add(it) })
+        processor.process(rules.get(packageName), listOf(malformed), record, deliver = { delivered.add(it) })
 
         assertEquals(listOf(listOf("sale promotion", "interview invitation"), listOf(malformed.message)), genericRequests)
         assertEquals(listOf(mixed[0], mixed[2], malformed), delivered)

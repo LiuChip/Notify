@@ -93,6 +93,20 @@
                     app:icon="@drawable/ic_memory"
                     app:iconGravity="textStart"
                     app:iconPadding="16dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/modelUsageSettingsButton"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="start|center_vertical"
+                    android:minHeight="56dp"
+                    android:text="@string/model_usage_title"
+                    android:textAlignment="viewStart"
+                    android:textColor="?attr/colorOnSurface"
+                    app:icon="@drawable/ic_receipt"
+                    app:iconGravity="textStart"
+                    app:iconPadding="16dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -150,6 +164,34 @@
                     app:iconPadding="16dp" />
 
                 <com.google.android.material.button.MaterialButton
+                    android:id="@+id/notificationHistoryButton"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="start|center_vertical"
+                    android:minHeight="56dp"
+                    android:text="@string/notification_history_title"
+                    android:textAlignment="viewStart"
+                    android:textColor="?attr/colorOnSurface"
+                    app:icon="@drawable/ic_receipt"
+                    app:iconGravity="textStart"
+                    app:iconPadding="16dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/recycleBinSettingsButton"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="start|center_vertical"
+                    android:minHeight="56dp"
+                    android:text="@string/recycle_bin_title"
+                    android:textAlignment="viewStart"
+                    android:textColor="?attr/colorOnSurface"
+                    app:icon="@android:drawable/ic_menu_delete"
+                    app:iconGravity="textStart"
+                    app:iconPadding="16dp" />
+
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/logViewerButton"
                     style="@style/Widget.Material3.Button.TextButton"
                     android:layout_width="match_parent"
@@ -160,6 +202,48 @@
                     android:textAlignment="viewStart"
                     android:textColor="?attr/colorOnSurface"
                     app:icon="@drawable/ic_receipt"
+                    app:iconGravity="textStart"
+                    app:iconPadding="16dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/applicationBackupButton"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="start|center_vertical"
+                    android:minHeight="56dp"
+                    android:text="@string/app_backup_title"
+                    android:textAlignment="viewStart"
+                    android:textColor="?attr/colorOnSurface"
+                    app:icon="@drawable/ic_receipt"
+                    app:iconGravity="textStart"
+                    app:iconPadding="16dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/storageUsageButton"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="start|center_vertical"
+                    android:minHeight="56dp"
+                    android:text="@string/storage_usage_title"
+                    android:textAlignment="viewStart"
+                    android:textColor="?attr/colorOnSurface"
+                    app:icon="@drawable/ic_memory"
+                    app:iconGravity="textStart"
+                    app:iconPadding="16dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/icalExchangeButton"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="start|center_vertical"
+                    android:minHeight="56dp"
+                    android:text="@string/ical_title"
+                    android:textAlignment="viewStart"
+                    android:textColor="?attr/colorOnSurface"
+                    app:icon="@drawable/ic_calendar"
                     app:iconGravity="textStart"
                     app:iconPadding="16dp" />
             </LinearLayout>

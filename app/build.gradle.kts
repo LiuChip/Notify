@@ -91,12 +91,13 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.example.qqaihelper"
+        applicationId = "com.github.liuchip.notify"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.2.2"
+        // Android requires an integer versionCode even when the user-facing version is 1.0.
+        versionCode = 10
+        versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -125,7 +126,7 @@ android {
                 null -> Unit
                 "manual", "automation" -> {
                     applicationIdSuffix = if (target == "manual") ".acceptance" else ".automation"
-                    manifestPlaceholders["appLabel"] = if (target == "manual") "messageAIHelper QA" else "messageAIHelper AUTOTEST"
+                    manifestPlaceholders["appLabel"] = if (target == "manual") "Notify QA" else "Notify AUTOTEST"
                 }
                 else -> error("acceptanceTarget must be manual or automation")
             }

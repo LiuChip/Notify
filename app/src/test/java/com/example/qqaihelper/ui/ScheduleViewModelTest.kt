@@ -84,8 +84,8 @@ class ScheduleViewModelTest {
         val midnight = java.time.LocalDate.of(2026, 11, 2).atStartOfDay(zone).toInstant().toEpochMilli()
         val eventId = graph.events.create(event("Course"), midnight - 2)
         val past = ScheduleTime.iso(midnight - 1)
-        val task = graph.items.create(item("Submit", eventId).copy(type = ItemType.TASK, due = past), midnight - 2)
-        val lecture = graph.items.create(item("Lecture", eventId).copy(due = past), midnight - 2)
+        val task = graph.items.create(item("Submit", eventId).copy(type = ItemType.TASK, due = past, dueAt = past), midnight - 2)
+        val lecture = graph.items.create(item("Lecture", eventId).copy(due = past, dueAt = past), midnight - 2)
         assertEquals(listOf(task, lecture), graph.items.queryEffective(midnight - 1).map { it.id })
         MaintenanceRepository(graph.helper, zone).maintain(midnight)
         graph.close()
@@ -108,7 +108,7 @@ class ScheduleViewModelTest {
     fun overdueAndUpcomingGroupsHaveDistinctIdsAndCompletionReloadsTheList() {
         val eventId = graph.events.create(event("Course"), NOW)
         val earlier = ScheduleTime.iso(NOW - 1)
-        val task = item("Submit", eventId).copy(type = ItemType.TASK, due = earlier)
+        val task = item("Submit", eventId).copy(type = ItemType.TASK, due = earlier, dueAt = earlier)
         val late = graph.items.create(task, NOW)
         val next = graph.items.create(task.copy(
             title = "Repeat", nextOccurrence = ScheduleTime.iso(FUTURE), rrule = "FREQ=DAILY"
@@ -132,8 +132,9 @@ class ScheduleViewModelTest {
     @Test
     fun completionDelayArchiveAndDeleteReconcileVisibilityAndReminders() {
         val eventId = graph.events.create(event("Course"), NOW)
+        val pastDueAt = ScheduleTime.iso(NOW - 1)
         val task = graph.items.create(item("Submit", eventId).copy(
-            type = ItemType.TASK, due = ScheduleTime.iso(NOW - 1)
+            type = ItemType.TASK, due = pastDueAt, dueAt = pastDueAt
         ), NOW)
         fun checkState(visible: Boolean, trigger: Long?) {
             assertEquals(visible, graph.items.queryEffective(NOW).any { it.id == task })
@@ -149,7 +150,7 @@ class ScheduleViewModelTest {
         checkState(false, null)
         graph.events.unarchive(eventId, NOW)
         checkState(true, null)
-        graph.items.update(graph.items.get(task)!!.copy(due = ScheduleTime.iso(FUTURE)), NOW)
+        graph.items.update(graph.items.get(task)!!.copy(due = ScheduleTime.iso(FUTURE), dueAt = ScheduleTime.iso(FUTURE)), NOW)
         checkState(true, FUTURE)
         graph.events.archive(eventId, NOW)
         checkState(false, null)
@@ -309,9 +310,9 @@ class ScheduleViewModelTest {
     @Test
     fun dateFilterUsesInclusiveStartAndExclusiveEnd() {
         val end = FUTURE + TimeUnit.DAYS.toMillis(1)
-        graph.items.create(item("Before", null).copy(due = ScheduleTime.iso(FUTURE - 1)), NOW)
-        graph.items.create(item("End", null).copy(due = ScheduleTime.iso(end)), NOW)
-        graph.items.create(item("Last instant", null).copy(due = ScheduleTime.iso(end - 1)), NOW)
+        graph.items.create(item("Before", null).copy(due = ScheduleTime.iso(FUTURE - 1), dueAt = ScheduleTime.iso(FUTURE - 1)), NOW)
+        graph.items.create(item("End", null).copy(due = ScheduleTime.iso(end), dueAt = ScheduleTime.iso(end)), NOW)
+        graph.items.create(item("Last instant", null).copy(due = ScheduleTime.iso(end - 1), dueAt = ScheduleTime.iso(end - 1)), NOW)
         graph.items.create(item("Start", null), NOW)
 
         viewModel.filterDates(FUTURE, end)
@@ -376,7 +377,7 @@ class ScheduleViewModelTest {
 
     @Test
     fun explicitReloadPreservesTextAndDatesAndRefreshesMatchesFromStorage() {
-        graph.items.create(item("matching outside date range", null).copy(due = ScheduleTime.iso(FUTURE - 1)), NOW)
+        graph.items.create(item("matching outside date range", null).copy(due = ScheduleTime.iso(FUTURE - 1), dueAt = ScheduleTime.iso(FUTURE - 1)), NOW)
         graph.items.create(item("unrelated inside date range", null), NOW)
         viewModel.search("matching")
         viewModel.filterDates(FUTURE, FUTURE + TimeUnit.DAYS.toMillis(1))

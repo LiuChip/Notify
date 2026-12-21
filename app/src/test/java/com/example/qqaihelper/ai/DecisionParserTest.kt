@@ -3,6 +3,7 @@ package com.example.qqaihelper.ai
 import com.example.qqaihelper.data.Action
 import com.example.qqaihelper.data.Decision
 import com.example.qqaihelper.data.ItemType
+import com.example.qqaihelper.data.NotificationChangeKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -17,8 +18,8 @@ import org.robolectric.annotation.Config
  *
  * 解析器只负责 JSON→Decision 映射与结构校验：
  * - 输入必须是单个 JSON object（额外正文 / Markdown 围栏 / 数组根一律拒绝）；
- * - 字段白名单：action / target_event_id / confidence / reason
- *   + update 载荷最小集 title / due_text / type / content / due_raw（snake_case，与
+ * - 字段白名单：action / target_event_id / target_item_id / change_kind / confidence / reason
+ *   + title / due_text / type / content / due_raw（snake_case，与
  *   DESIGN 的 target_event_id 命名约定一致）；未知字段拒绝；
  * - action 只接受 create / update / ignore（小写精确匹配，link 不在最终契约内）；
  * - confidence 必须是 0..1 内的数值；reason 必填。
@@ -118,6 +119,39 @@ class DecisionParserTest {
         assertEquals(ItemType.TASK, decision.type)
         assertEquals("牙医预约（改期）", decision.title)
         assertEquals("周五上午十点", decision.dueText)
+    }
+
+    @Test
+    fun parsesStructuredNotificationChangeKindsAndTargetItem() {
+        val cases = listOf(
+            "supplement" to NotificationChangeKind.SUPPLEMENT,
+            "replace" to NotificationChangeKind.REPLACE,
+            "reschedule" to NotificationChangeKind.RESCHEDULE,
+            "cancel" to NotificationChangeKind.CANCEL,
+        )
+        cases.forEach { (kind, expected) ->
+            val decision = parseOrFail(
+                """{"action":"update","target_item_id":42,"change_kind":"$kind","confidence":0.9,"reason":"notice"}"""
+            )
+            assertEquals(expected, decision.changeKind)
+            assertEquals(42L, decision.targetItemId)
+        }
+
+        val add = parseOrFail(
+            """{"action":"create","change_kind":"add","confidence":0.9,"reason":"new notice"}"""
+        )
+        assertEquals(NotificationChangeKind.ADD, add.changeKind)
+        assertNull(add.targetItemId)
+    }
+
+    @Test
+    fun defaultsTargetedUpdateToSupplementForBackwardCompatibility() {
+        val decision = parseOrFail(
+            """{"action":"update","target_item_id":9,"confidence":0.9,"reason":"more details"}"""
+        )
+
+        assertEquals(NotificationChangeKind.SUPPLEMENT, decision.changeKind)
+        assertEquals(9L, decision.targetItemId)
     }
 
     @Test
@@ -260,6 +294,30 @@ class DecisionParserTest {
         assertRejected(
             """{"action": "update", "target_event_id": 12.5, "confidence": 0.9, "reason": "r"}""",
             "target_event_id"
+        )
+    }
+
+    @Test
+    fun rejectsInvalidNotificationChangeCombinations() {
+        assertRejected(
+            """{"action":"create","target_item_id":7,"confidence":0.9,"reason":"r"}""",
+            "target_item_id"
+        )
+        assertRejected(
+            """{"action":"create","change_kind":"cancel","confidence":0.9,"reason":"r"}""",
+            "只能与 action=update"
+        )
+        assertRejected(
+            """{"action":"update","change_kind":"add","confidence":0.9,"reason":"r"}""",
+            "只能与 action=create"
+        )
+        assertRejected(
+            """{"action":"update","change_kind":"delete","confidence":0.9,"reason":"r"}""",
+            "change_kind"
+        )
+        assertRejected(
+            """{"action":"update","target_item_id":0,"confidence":0.9,"reason":"r"}""",
+            "正整数"
         )
     }
 

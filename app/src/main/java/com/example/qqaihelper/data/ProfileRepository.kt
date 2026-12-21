@@ -9,7 +9,10 @@ import android.database.sqlite.SQLiteOpenHelper
 data class ProfileFact(
     val id: Long,
     val fact: String,
-    val confidence: Double
+    val confidence: Double,
+    val category: String = "general",
+    val profileKey: String? = null,
+    val description: String? = null
 )
 
 /** 管理端的完整条目；时间字段均为 epoch milliseconds。 */
@@ -23,7 +26,11 @@ data class ProfileEntry(
     val expiresAt: Long?,
     val status: String,
     val createdAt: Long,
-    val isExpired: Boolean
+    val isExpired: Boolean,
+    val category: String = "general",
+    val profileKey: String? = null,
+    val description: String? = null,
+    val updatedAt: Long = createdAt
 )
 
 /**
@@ -34,19 +41,35 @@ data class ProfileEntry(
 class ProfileRepository(private val helper: SQLiteOpenHelper) {
 
     /** 兼容任务 10 的直接插入。新用户操作走 [upsertUserFact]，Agent 仅走 [propose]。 */
-    fun insert(fact: String, confidence: Double, source: String?, expiresAt: Long?, now: Long): Long =
-        insertFact(helper.writableDatabase, factValues(fact, confidence, source, expiresAt), ACTIVE, now)
+    fun insert(
+        fact: String,
+        confidence: Double,
+        source: String?,
+        expiresAt: Long?,
+        now: Long,
+        category: String = "general",
+        profileKey: String? = null,
+        description: String? = null
+    ): Long = insertFact(helper.writableDatabase, factValues(fact, confidence, source, expiresAt, category, profileKey, description), ACTIVE, now)
 
     /** Agent 推断只保存到待确认队列，不能隐式更新或替换现有事实。 */
-    fun propose(fact: String, confidence: Double, source: String?, expiresAt: Long?, now: Long): Long =
-        insertFact(helper.writableDatabase, factValues(fact, confidence, source, expiresAt), PENDING, now)
+    fun propose(
+        fact: String,
+        confidence: Double,
+        source: String?,
+        expiresAt: Long?,
+        now: Long,
+        category: String = "general",
+        profileKey: String? = null,
+        description: String? = null
+    ): Long = insertFact(helper.writableDatabase, factValues(fact, confidence, source, expiresAt, category, profileKey, description), PENDING, now)
 
     /** 只能确认待确认事实；已过期事实仍须调整过期时间才能注入。 */
     fun confirm(id: Long, now: Long): Boolean {
         val db = helper.writableDatabase
         return db.inTransaction {
             val updated = db.update(
-                TABLE, ContentValues().apply { put("status", ACTIVE) },
+                TABLE, ContentValues().apply { put("status", ACTIVE); put("updated_at", ScheduleTime.iso(now)) },
                 "id = ? AND status = 'pending' AND $USER_FACT", arrayOf(id.toString())
             ) != 0
             if (updated) trimActive(db, id, ScheduleTime.iso(now))
@@ -64,9 +87,13 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
         confidence: Double,
         source: String?,
         expiresAt: Long?,
-        now: Long
+        now: Long,
+        category: String = "general",
+        profileKey: String? = null,
+        description: String? = null
     ): Long? {
-        val values = factValues(fact, confidence, source, expiresAt)
+        val values = factValues(fact, confidence, source, expiresAt, category, profileKey, description)
+        values.put("updated_at", ScheduleTime.iso(now))
         val db = helper.writableDatabase
         return db.inTransaction {
             val savedId = if (id == null) {
@@ -96,7 +123,7 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
         return db.inTransaction {
             downgradeExpired(db, nowIso)
             db.rawQuery(
-                "SELECT * FROM profile WHERE $USER_FACT ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, $LRU_ORDER",
+                "SELECT * FROM profile WHERE $USER_FACT ORDER BY category, CASE WHEN status = 'pending' THEN 0 ELSE 1 END, $LRU_ORDER",
                 null
             ).use { cursor ->
                 buildList {
@@ -111,7 +138,7 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
         if (limit <= 0) return emptyList()
         return helper.readableDatabase.rawQuery(
             """
-            SELECT id, fact, confidence FROM profile
+            SELECT id, fact, confidence, category, profile_key, description FROM profile
             WHERE $EFFECTIVE
             ORDER BY $LRU_ORDER
             LIMIT ?
@@ -119,9 +146,23 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
             arrayOf(ScheduleTime.iso(now), limit.coerceAtMost(MAX_ACTIVE).toString())
         ).use { cursor ->
             buildList {
-                while (cursor.moveToNext()) add(ProfileFact(cursor.getLong(0), cursor.getString(1), cursor.getDouble(2)))
+                while (cursor.moveToNext()) add(ProfileFact(
+                    cursor.getLong(0), cursor.getString(1), cursor.getDouble(2), cursor.getString(3),
+                    if (cursor.isNull(4)) null else cursor.getString(4),
+                    if (cursor.isNull(5)) null else cursor.getString(5)
+                ))
             }
         }
+    }
+
+    /** Returns only facts relevant to this request, keeping unrelated profile details out of prompts. */
+    fun queryRelevant(limit: Int, now: Long, source: InputSource, requestText: String): List<ProfileFact> {
+        if (limit <= 0) return emptyList()
+        val text = normalize(requestText)
+        return queryTop(MAX_ACTIVE, now).asSequence()
+            .filter { entry -> isRelevant(entry, source, text) }
+            .take(limit.coerceAtMost(MAX_ACTIVE))
+            .toList()
     }
 
     /** 保留已有协调器的调用签名。 */
@@ -155,9 +196,22 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
         )
     }
 
-    private fun factValues(fact: String, confidence: Double, source: String?, expiresAt: Long?) =
+    private fun factValues(
+        fact: String,
+        confidence: Double,
+        source: String?,
+        expiresAt: Long?,
+        category: String,
+        profileKey: String?,
+        description: String?
+    ) =
         ContentValues().apply {
-            put("fact", fact)
+            require(fact.isNotBlank())
+            require(confidence in 0.0..1.0)
+            put("fact", fact.trim())
+            put("category", category.trim().ifBlank { "general" })
+            put("profile_key", profileKey?.trim()?.takeIf(String::isNotEmpty))
+            put("description", description?.trim()?.takeIf(String::isNotEmpty))
             put("confidence", confidence)
             put("source", source)
             put("expires_at", expiresAt?.let(ScheduleTime::iso))
@@ -166,11 +220,12 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
     private fun insertFact(db: SQLiteDatabase, values: ContentValues, status: String, now: Long): Long {
         values.put("status", status)
         values.put("created_at", ScheduleTime.iso(now))
+        values.put("updated_at", ScheduleTime.iso(now))
         return db.insertOrThrow(TABLE, null, values)
     }
 
     private fun downgradeExpired(db: SQLiteDatabase, nowIso: String): Int = db.update(
-        TABLE, ContentValues().apply { put("confidence", EXPIRED_CONFIDENCE) },
+        TABLE, ContentValues().apply { put("confidence", EXPIRED_CONFIDENCE); put("updated_at", nowIso) },
         "expires_at < ? AND confidence > ?", arrayOf(nowIso, EXPIRED_CONFIDENCE.toString())
     )
 
@@ -178,7 +233,7 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
     private fun trimActive(db: SQLiteDatabase, savedId: Long, nowIso: String) {
         db.execSQL(
             """
-            UPDATE profile SET status = 'inactive'
+            UPDATE profile SET status = 'inactive', updated_at = ?
             WHERE EXISTS (SELECT 1 FROM profile WHERE id = ? AND $EFFECTIVE)
               AND id IN (
                 SELECT id FROM profile
@@ -187,12 +242,13 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
                 LIMIT -1 OFFSET ?
               )
             """.trimIndent(),
-            arrayOf(savedId.toString(), nowIso, savedId.toString(), nowIso, (MAX_ACTIVE - 1).toString())
+            arrayOf(nowIso, savedId.toString(), nowIso, savedId.toString(), nowIso, (MAX_ACTIVE - 1).toString())
         )
     }
 
     private fun mapEntry(cursor: Cursor, now: Long): ProfileEntry = with(cursor) {
-        fun timestamp(column: String): Long? = getString(getColumnIndexOrThrow(column))?.let(ScheduleTime::epoch)
+        fun timestamp(column: String): Long? = getString(getColumnIndexOrThrow(column))
+            ?.takeIf(String::isNotBlank)?.let(ScheduleTime::epoch)
         val expiresAt = timestamp("expires_at")
         ProfileEntry(
             id = getLong(getColumnIndexOrThrow("id")),
@@ -204,9 +260,40 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
             expiresAt = expiresAt,
             status = getString(getColumnIndexOrThrow("status")),
             createdAt = ScheduleTime.epoch(getString(getColumnIndexOrThrow("created_at"))),
-            isExpired = expiresAt != null && expiresAt < now
+            isExpired = expiresAt != null && expiresAt < now,
+            category = getString(getColumnIndexOrThrow("category")),
+            profileKey = getString(getColumnIndexOrThrow("profile_key")),
+            description = getString(getColumnIndexOrThrow("description")),
+            updatedAt = timestamp("updated_at") ?: timestamp("created_at")!!
         )
     }
+
+    private fun isRelevant(entry: ProfileFact, source: InputSource, normalizedText: String): Boolean {
+        if (normalizedText.isBlank()) return false
+        val category = normalize(entry.category)
+        val aliases = CATEGORY_SIGNALS.entries
+            .firstOrNull { (name, signals) ->
+                category == name || category.contains(name) || name.contains(category) || signals.any(category::contains)
+            }
+            ?.value
+            .orEmpty()
+        val mentionedCategory = aliases.any(normalizedText::contains) || category.length >= 2 && normalizedText.contains(category)
+        if (mentionedCategory) return true
+
+        val fields = listOfNotNull(entry.profileKey, entry.description, entry.fact).map(::normalize)
+        val exactPhraseMatch = fields.any { field ->
+            field.length >= 3 && (normalizedText.contains(field) || field.split(Regex("\\s+"))
+                .filter { it.length >= 4 }.any(normalizedText::contains))
+        }
+        if (exactPhraseMatch) return true
+
+        // Eligibility notices commonly mention the audience while the stored fact names the user.
+        // Include only audience-related categories for that classification decision.
+        return source == InputSource.NOTIFICATION &&
+            AUDIENCE_SIGNALS.any(normalizedText::contains) && category in AUDIENCE_CATEGORIES
+    }
+
+    private fun normalize(value: String): String = value.trim().lowercase()
 
     private companion object {
         const val TABLE = "profile"
@@ -218,5 +305,19 @@ class ProfileRepository(private val helper: SQLiteOpenHelper) {
         const val EFFECTIVE = "status = 'active' AND $USER_FACT AND (expires_at IS NULL OR expires_at >= ?)"
         const val LRU_ORDER = "COALESCE(last_used, created_at) DESC, id ASC"
         const val INCREMENT_USAGE = "last_used = MAX(COALESCE(last_used, ?), ?), use_count = use_count + 1"
+        val AUDIENCE_CATEGORIES = setOf("identity", "身份", "role", "职责", "responsibility", "student", "学业", "course", "课程", "registration", "报名", "membership", "成员")
+        val AUDIENCE_SIGNALS = listOf("only", "仅", "限", "student", "学生", "本科", "研究生", "报名", "注册", "申请", "成员", "负责人", "组织者", "staff", "employee", "participant", "报名者", "适用对象")
+        val CATEGORY_SIGNALS = mapOf(
+            "identity" to listOf("identity", "身份", "student", "学生", "本科", "研究生"),
+            "role" to listOf("role", "职责", "负责人", "组织者", "工作", "position"),
+            "responsibility" to listOf("responsibility", "职责", "负责人", "组织者", "coordinator"),
+            "student" to listOf("student", "学生", "本科", "研究生", "学业"),
+            "education" to listOf("education", "学业", "专业", "课程", "course", "major"),
+            "course" to listOf("course", "课程", "class", "学期", "semester"),
+            "registration" to listOf("registration", "报名", "注册", "申请", "applicant", "participant"),
+            "membership" to listOf("membership", "成员", "member", "student", "学生", "participant"),
+            "location" to listOf("location", "地点", "校区", "地址", "教室", "campus", "room"),
+            "reminder" to listOf("reminder", "提醒", "通知", "alarm", "preference", "偏好")
+        )
     }
 }

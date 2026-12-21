@@ -2,6 +2,8 @@ package com.example.qqaihelper.agent
 
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeFalse
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -10,6 +12,10 @@ import org.junit.rules.TemporaryFolder
 
 class TermuxPythonRunnerTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Before fun requirePosixShell() {
+        assumeFalse("This fixture creates executable POSIX shell scripts", isWindows())
+    }
 
     @Test fun executesOnlyScriptsInConfiguredSnapshot() = runBlocking {
         val home = temp.newFolder("home")
@@ -61,4 +67,6 @@ class TermuxPythonRunnerTest {
             .run(listOf("python3", script.absolutePath), 5_000)
         assertEquals(PythonResult.Completed(0, "${stdlib.absolutePath}${File.pathSeparator}${packages.absolutePath}", ""), result)
     }
+
+    private fun isWindows() = System.getProperty("os.name")?.startsWith("Windows", ignoreCase = true) == true
 }

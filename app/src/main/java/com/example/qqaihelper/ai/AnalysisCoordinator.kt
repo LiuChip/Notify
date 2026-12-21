@@ -46,7 +46,9 @@ class AnalysisCoordinator(
     private val itemRepository: ItemRepository,
     private val profileRepository: ProfileRepository,
     private val llmClient: LlmClient,
-    private val clock: Clock
+    private val clock: Clock,
+    private val notificationClient: LlmClient = llmClient,
+    private val documentClient: LlmClient = llmClient,
 ) {
 
     suspend fun analyze(request: AnalysisRequest): AnalysisResult =
@@ -69,22 +71,28 @@ class AnalysisCoordinator(
             DocumentAttempt(decisions, exposures)
         }
 
+
     private suspend fun analyzeDecision(
         request: AnalysisRequest,
         onModelReply: (List<Long>) -> Unit
     ): Decision {
         val now = clock.now()
         val effective = itemRepository.queryEffective(now)
-        val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
+        val profile = profileRepository.queryRelevant(AnalysisPrompt.PROFILE_LIMIT, now, request.source, request.rawContent)
         AppLogger.d("Analyze[${request.source}] 注入日程 ${effective.size} 条 + 画像 ${profile.size} 条")
         val user = AnalysisPrompt.user(request, effective, profile, null, now)
-        val raw = llmClient.complete(AnalysisPrompt.SYSTEM, user, FIRST_CONTENT_TIMEOUT_MS)
+        val client = when (request.source) {
+            com.example.qqaihelper.data.InputSource.NOTIFICATION -> notificationClient
+            com.example.qqaihelper.data.InputSource.DOCUMENT -> documentClient
+            else -> llmClient
+        }
+        val raw = client.complete(AnalysisPrompt.SYSTEM, user, FIRST_CONTENT_TIMEOUT_MS)
         onModelReply(profile.map { it.id })
         return DecisionParser.parse(raw)
     }
 
     internal data class NotificationAttempt(
-        val decision: Decision,
+        val decisions: List<Decision>,
         val context: NotificationContext
     )
 
@@ -109,7 +117,7 @@ class AnalysisCoordinator(
     ): NotificationContext {
         val effective = itemRepository.queryEffective(now)
         val containers = effective.mapNotNull { it.eventId }.distinct().sorted().mapNotNull(eventRepository::get)
-        val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
+        val profile = profileRepository.queryRelevant(AnalysisPrompt.PROFILE_LIMIT, now, request.source, request.rawContent)
         return NotificationContext(
             request, AnalysisPrompt.modelData(effective, profile, containers, now),
             Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()), effective,
@@ -123,9 +131,9 @@ class AnalysisCoordinator(
     ): NotificationAttempt {
         AppLogger.d("Analyze[NOTIFICATION] 注入日程 ${context.effective.size} 条 + 画像 ${context.exposedProfileIds.size} 条")
         val prompt = AnalysisPrompt.user(context.request, context.modelData, context.time)
-        val raw = llmClient.complete(AnalysisPrompt.NOTIFICATION_SYSTEM, prompt, FIRST_CONTENT_TIMEOUT_MS)
+        val raw = notificationClient.complete(AnalysisPrompt.NOTIFICATION_SYSTEM, prompt, FIRST_CONTENT_TIMEOUT_MS)
         onModelReply(context.exposedProfileIds)
-        return NotificationAttempt(DecisionParser.parse(raw), context)
+        return NotificationAttempt(DecisionBatchParser.parse(raw, allowLegacySingle = true), context)
     }
 
     internal fun recordExposure(ids: List<Long>) {

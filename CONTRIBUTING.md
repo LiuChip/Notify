@@ -4,7 +4,7 @@
 
 ## 1. 先从 Issue 开始
 
-提交代码前，先搜索现有 [Issues](https://github.com/LiuChip/messageAIHelper/issues)：
+提交代码前，先搜索现有 [Issues](https://github.com/LiuChip/Notify/issues)：
 
 - Bug 使用 Bug 模板；
 - 新功能使用 Feature 模板；
@@ -21,10 +21,12 @@
 ## 3. 常用检查
 
 ```bash
-./gradlew :app:testDebugUnitTest
+./gradlew :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.ItemEditIntegrationTest'
 ./gradlew :app:lintDebug
 ./gradlew :app:assembleDebug
 ```
+
+普通开发按改动范围运行定向测试，不需要每次启动全量回归。验收分层和 Release 门槛见 [docs/ACCEPTANCE-MATRIX.md](docs/ACCEPTANCE-MATRIX.md)。
 
 Release 构建和签名的约束见 [DEVELOPMENT.md](DEVELOPMENT.md)；签名配置缺失时不要把产物当作可分发的正式包。
 
@@ -55,6 +57,7 @@ Release 构建和签名的约束见 [DEVELOPMENT.md](DEVELOPMENT.md)；签名配
 - `CONTRIBUTING.md`：协作规则；
 - `DEVELOPMENT.md`：开发机环境与构建指南；
 - `CHANGELOG.md`：面向用户的版本变化；
+- `docs/ACCEPTANCE-MATRIX.md`：主机、模拟器、真机和发布验收要求；
 - 许可证、行为准则、Issue/PR 模板。
 
 以下内容不应提交：

@@ -20,24 +20,29 @@ data class ChatTransportLimits(
     val requestBytes: Long = 2 * 1024 * 1024,
     val responseBytes: Long = 1024 * 1024,
     val streamBytes: Long = 8 * 1024 * 1024,
+    // Allow base64 overhead on the default transport, while honoring explicit smaller limits.
+    val multimodalRequestBytes: Long = if (requestBytes == 2L * 1024 * 1024) 14L * 1024 * 1024 else requestBytes,
 ) {
     init {
         require(connectMs in 1..Int.MAX_VALUE.toLong() && idleMs > 0 && totalMs > 0)
-        require(requestBytes > 0 && responseBytes in 1..streamBytes && streamBytes < Long.MAX_VALUE)
+        require(requestBytes > 0 && multimodalRequestBytes > 0 && responseBytes in 1..streamBytes && streamBytes < Long.MAX_VALUE)
     }
 
     /** The envelope already contains the system prompt and tool schemas. Keep a contiguous
      * suffix of whole user turns so an assistant call cannot be separated from its results. */
-    internal fun encode(payload: JSONObject, messages: List<LlmMessage>): String {
+    internal fun encode(payload: JSONObject, messages: List<LlmMessage>, capabilities: ProviderCapabilities = ProviderCapabilities()): String {
         val rows = payload.getJSONArray("messages")
-        var remaining = requestBytes - payload.toString().utf8Size()
+        val files = messages.flatMap { it.attachments }
+        if (files.size > 8 || files.sumOf { it.bytes.size.toLong() } > 8L * 1024 * 1024) requestTooLarge()
+        val limit = if (files.isEmpty()) requestBytes else multimodalRequestBytes
+        var remaining = limit - payload.toString().utf8Size()
         val kept = ArrayDeque<JSONObject>()
         var start = messages.size
         for (index in messages.indices.reversed()) {
             val message = messages[index]
             // One comma per additional row, including the first row after the system prompt.
             if (message.content.utf8Size() >= remaining) break
-            val row = message.toChatJson()
+            val row = message.toChatJson(capabilities)
             remaining -= row.toString().utf8Size() + 1
             if (remaining < 0) break
             kept.addFirst(row)
@@ -45,7 +50,7 @@ data class ChatTransportLimits(
         }
         if (start == messages.size) requestTooLarge()
         kept.takeLast(messages.size - start).forEach { rows.put(it) }
-        return payload.toString().also { if (it.utf8Size() > requestBytes) requestTooLarge() }
+        return payload.toString().also { if (it.utf8Size() > limit) requestTooLarge() }
     }
 
     private fun requestTooLarge(): Nothing =

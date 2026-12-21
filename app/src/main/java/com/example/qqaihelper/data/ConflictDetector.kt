@@ -28,9 +28,9 @@ object ConflictDetector {
     fun findConflict(proposedStartEpoch: Long, effective: List<Item>): Item? {
         val proposedEnd = proposedStartEpoch + DEFAULT_DURATION_MS
         return effective.asSequence()
-            .filter { !it.dueInferred && it.allDayLabel() == null }
+            .filter { !it.dueInferred && it.dueAt != null && it.allDayLabel() == null }
             .firstOrNull { item ->
-                val start = ScheduleTime.epoch(item.nextOccurrence ?: item.due)
+                val start = ScheduleTime.epoch(item.nextOccurrence ?: item.dueAt!!)
                 val end = start + DEFAULT_DURATION_MS
                 proposedStartEpoch < end && start < proposedEnd
             }

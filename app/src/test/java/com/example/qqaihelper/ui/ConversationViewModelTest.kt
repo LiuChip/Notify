@@ -33,7 +33,9 @@ class ConversationViewModelTest {
     private lateinit var client: RecordingClient
 
     @Before fun setUp() {
+        context.getSharedPreferences(com.example.qqaihelper.AiOptionsActivity.PREFS_NAME, 0).edit().clear().commit()
         context.deleteDatabase("agent_conversations.db")
+        context.filesDir.resolve("attachments").deleteRecursively()
         store = ConversationStore(context)
         client = RecordingClient()
         viewModelStore = ViewModelStore()
@@ -46,6 +48,7 @@ class ConversationViewModelTest {
     }
 
     @After fun tearDown() {
+        context.getSharedPreferences(com.example.qqaihelper.AiOptionsActivity.PREFS_NAME, 0).edit().clear().commit()
         viewModelStore.clear()
         context.deleteDatabase("agent_conversations.db")
     }
@@ -88,6 +91,16 @@ class ConversationViewModelTest {
         assertTrue(system.contains("没有可用工具"))
         assertFalse(system.contains("create_schedule"))
         assertTrue(viewModel.state.value.messages.last().events.any { it.contains("未调用工具") })
+    }
+
+    @Test fun sharedAgentPromptDocumentsReminderToolsAndRequiresExplicitUserTiming() {
+        val prompt = ConversationViewModel.SYSTEM_PROMPT
+        assertTrue(prompt.contains("list_reminders"))
+        assertTrue(prompt.contains("create_reminder"))
+        assertTrue(prompt.contains("cancel_reminder"))
+        assertTrue(prompt.contains("明确提醒时间"))
+        assertTrue(prompt.contains("逐项确认"))
+        assertFalse(prompt.contains("不能设置提醒"))
     }
 
     @Test fun editingAndResendingUpdatesOneUserTurnInsteadOfAppendingADuplicate() {
@@ -141,6 +154,111 @@ class ConversationViewModelTest {
 
         assertEquals(1, viewModel.state.value.sessions.size)
         assertTrue(viewModel.state.value.messages.isEmpty())
+    }
+
+    @Test fun unconfiguredProviderLeavesSharedAttachmentsInComposerWithoutModelCall() {
+        val uri = android.net.Uri.parse("content://samples/provider-disabled")
+        shadowOf(context.contentResolver).registerInputStream(uri, "private".byteInputStream())
+        viewModel.attach(listOf(uri))
+        awaitCondition { !viewModel.state.value.importing }
+        assertFalse(viewModel.send("review", attachments = viewModel.state.value.pendingFiles))
+        assertTrue(client.calls.isEmpty())
+        assertEquals(1, viewModel.state.value.pendingFiles.size)
+        assertTrue(viewModel.state.value.error.orEmpty().contains("明确启用"))
+    }
+
+    @Test fun followUpTurnKeepsPreviouslySentAttachmentBoundToItsUserMessage() {
+        context.getSharedPreferences(com.example.qqaihelper.AiOptionsActivity.PREFS_NAME, 0).edit()
+            .putString(com.example.qqaihelper.AiOptionsActivity.KEY_API_URL, "https://provider.example/v1")
+            .putString(com.example.qqaihelper.AiOptionsActivity.KEY_MODEL_NAME, "model")
+            .putString(com.example.qqaihelper.ai.ModelCredentials.IDENTITY, "test").commit()
+        com.example.qqaihelper.ai.ModelCapabilitiesStore(
+            context.getSharedPreferences(com.example.qqaihelper.AiOptionsActivity.PREFS_NAME, 0),
+        )
+            .save(com.example.qqaihelper.ai.ProviderCapabilities(fileInput = true))
+        val uri = android.net.Uri.parse("content://samples/followup")
+        shadowOf(context.contentResolver).registerInputStream(uri, "original".byteInputStream())
+        viewModel.attach(listOf(uri))
+        awaitCondition { !viewModel.state.value.importing }
+        val refs = viewModel.state.value.pendingFiles
+        assertTrue(viewModel.send("review", attachments = refs))
+        awaitCondition { !viewModel.state.value.sending }
+        assertTrue(viewModel.send("what do you think?"))
+        awaitCondition { !viewModel.state.value.sending }
+        val repeated = client.calls.last().filter { it.role == "user" }
+        assertEquals(2, repeated.size)
+        assertEquals("original", repeated.first().attachments.single().bytes.decodeToString())
+        assertEquals("what do you think?", repeated.last().content)
+        assertTrue(repeated.last().attachments.isEmpty())
+    }
+
+    @Test fun sharedDraftSurvivesSessionChangeAndIsOnlySentOnceWithThisTurn() {
+        context.getSharedPreferences(com.example.qqaihelper.AiOptionsActivity.PREFS_NAME, 0).edit()
+            .putString(com.example.qqaihelper.AiOptionsActivity.KEY_API_URL, "https://provider.example/v1")
+            .putString(com.example.qqaihelper.AiOptionsActivity.KEY_MODEL_NAME, "model")
+            .putString(com.example.qqaihelper.ai.ModelCredentials.IDENTITY, "test")
+            .commit()
+        com.example.qqaihelper.ai.ModelCapabilitiesStore(
+            context.getSharedPreferences(com.example.qqaihelper.AiOptionsActivity.PREFS_NAME, 0),
+        )
+            .save(com.example.qqaihelper.ai.ProviderCapabilities(imageInput = true, fileInput = true))
+        val first = android.net.Uri.parse("content://samples/first")
+        val second = android.net.Uri.parse("content://samples/second")
+        val resolver = shadowOf(context.contentResolver)
+        resolver.registerInputStream(first, "one".byteInputStream())
+        resolver.registerInputStream(second, "two".byteInputStream())
+        val session = requireNotNull(viewModel.state.value.sessionId)
+        viewModel.attach(listOf(first, second), fromShare = true)
+        awaitCondition { !viewModel.state.value.importing }
+        val refs = viewModel.state.value.pendingFiles
+        assertEquals(2, refs.size)
+        assertTrue(refs.all { it.source == "share" })
+        assertTrue(client.calls.isEmpty())
+        viewModel.newConversation()
+        awaitCondition { viewModel.state.value.sessionId != session }
+        assertTrue(viewModel.state.value.pendingFiles.isEmpty())
+        viewModel.selectConversation(session)
+        awaitCondition { viewModel.state.value.sessionId == session }
+        assertEquals(refs, viewModel.state.value.pendingFiles)
+        viewModel.removePending(refs.first().id)
+        awaitCondition { !viewModel.state.value.importing }
+        assertFalse(context.filesDir.resolve("attachments/" + refs.first().id).exists())
+        assertTrue(viewModel.send("review", attachments = viewModel.state.value.pendingFiles))
+        awaitCondition { !viewModel.state.value.sending }
+        assertEquals("two", client.calls.single().single().attachments.single().bytes.decodeToString())
+        assertTrue(store.pending(session).isEmpty())
+        val id = store.messages(session).first().id
+        viewModel.editAndResend(id, "edit")
+        awaitCondition { !viewModel.state.value.sending }
+        assertEquals("two", client.calls.last().single().attachments.single().bytes.decodeToString())
+        assertTrue(viewModel.send("follow up"))
+        awaitCondition { !viewModel.state.value.sending }
+        assertEquals("two", client.calls.last().first { it.role == "user" }.attachments.single().bytes.decodeToString())
+        viewModel.retract(id)
+        awaitCondition { viewModel.state.value.messages.isEmpty() }
+        assertFalse(context.filesDir.resolve("attachments/" + refs.last().id).exists())
+    }
+
+    @Test fun inaccessibleOrDamagedPrivateCopyDoesNotSendEvenThePrompt() {
+        context.getSharedPreferences(com.example.qqaihelper.AiOptionsActivity.PREFS_NAME, 0).edit()
+            .putString(com.example.qqaihelper.AiOptionsActivity.KEY_API_URL, "https://provider.example/v1")
+            .putString(com.example.qqaihelper.AiOptionsActivity.KEY_MODEL_NAME, "model")
+            .putString(com.example.qqaihelper.ai.ModelCredentials.IDENTITY, "test").commit()
+        com.example.qqaihelper.ai.ModelCapabilitiesStore(
+            context.getSharedPreferences(com.example.qqaihelper.AiOptionsActivity.PREFS_NAME, 0),
+        )
+            .save(com.example.qqaihelper.ai.ProviderCapabilities(fileInput = true))
+        val uri = android.net.Uri.parse("content://samples/missing")
+        shadowOf(context.contentResolver).registerInputStream(uri, "temporary".byteInputStream())
+        viewModel.attach(listOf(uri))
+        awaitCondition { !viewModel.state.value.importing }
+        val ref = viewModel.state.value.pendingFiles.single()
+        context.filesDir.resolve("attachments/" + ref.id).writeText("tampering")
+        assertTrue(viewModel.send("review", attachments = listOf(ref)))
+        awaitCondition { !viewModel.state.value.sending }
+        assertTrue(client.calls.isEmpty())
+        assertTrue(viewModel.state.value.messages.last().complete)
+        assertTrue(viewModel.state.value.messages.last().content.contains("附件"))
     }
 
     private fun awaitCondition(condition: () -> Boolean) {

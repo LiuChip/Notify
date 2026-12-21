@@ -17,6 +17,9 @@ import com.example.qqaihelper.ai.DiscoveredModel
 import com.example.qqaihelper.ai.CloudModelSettings
 import com.example.qqaihelper.ai.ModelEndpointException
 import com.example.qqaihelper.ai.OpenAiModelCatalogClient
+import com.example.qqaihelper.ai.ModelCapabilitiesStore
+import com.example.qqaihelper.ai.ModelBindingStore
+import com.example.qqaihelper.ai.ProviderCapabilities
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
@@ -33,12 +36,17 @@ class ModelEndpointActivity : BaseActivity() {
     private lateinit var endpointInput: TextInputEditText
     private lateinit var keyInput: TextInputEditText
     private lateinit var modelInput: TextInputEditText
+    private lateinit var imageInput: android.widget.CheckBox
+    private lateinit var fileInput: android.widget.CheckBox
     private lateinit var statusText: TextView
     private lateinit var progress: ProgressBar
     private lateinit var connectionButton: View
     private lateinit var discoveryButton: View
+    private lateinit var taskBindingButton: View
     private var requestJob: Job? = null
-    private var initialValues = EndpointValues("", "", "")
+    private var selectingTaskBinding = false
+    private var taskCatalogIdentity: String? = null
+    private var initialValues = EndpointValues("", "", "", false, false)
     private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,15 +57,26 @@ class ModelEndpointActivity : BaseActivity() {
         endpointInput = findViewById(R.id.modelEndpointUrl)
         keyInput = findViewById(R.id.modelEndpointKey)
         modelInput = findViewById(R.id.modelEndpointModel)
+        imageInput = findViewById(R.id.modelEndpointImageInput)
+        fileInput = findViewById(R.id.modelEndpointFileInput)
         statusText = findViewById(R.id.modelEndpointStatus)
         progress = findViewById(R.id.modelEndpointProgress)
         connectionButton = findViewById(R.id.modelEndpointTestConnection)
         discoveryButton = findViewById(R.id.modelEndpointDiscoverModels)
+        taskBindingButton = findViewById(R.id.modelEndpointTaskModels)
+        taskBindingButton.setOnClickListener {
+            if (saveValues()) {
+                selectingTaskBinding = true
+                runEndpointRequest(discover = true)
+            }
+        }
 
         val loaded = readValues()
         endpointInput.setText(loaded.endpoint)
         clearKey = bindModelKeyOptions(cloud, keyInput)
         modelInput.setText(loaded.model)
+        imageInput.isChecked = loaded.imageInput
+        fileInput.isChecked = loaded.fileInput
         initialValues = loaded
 
         connectionButton.setOnClickListener { runEndpointRequest(discover = false) }
@@ -82,12 +101,16 @@ class ModelEndpointActivity : BaseActivity() {
         preferences.getString(AiOptionsActivity.KEY_API_URL, "").orEmpty(),
         "",
         preferences.getString(AiOptionsActivity.KEY_MODEL_NAME, "").orEmpty(),
+        preferences.getBoolean(KEY_IMAGE_INPUT, false),
+        preferences.getBoolean(KEY_FILE_INPUT, false),
     )
 
     private fun currentValues() = EndpointValues(
         endpointInput.text?.toString()?.trim().orEmpty(),
         keyInput.text?.toString()?.trim().orEmpty(),
         modelInput.text?.toString()?.trim().orEmpty(),
+        imageInput.isChecked,
+        fileInput.isChecked,
     )
 
     private fun saveValues(): Boolean {
@@ -96,6 +119,9 @@ class ModelEndpointActivity : BaseActivity() {
             Snackbar.make(findViewById(R.id.modelEndpointSave), R.string.config_key_error, Snackbar.LENGTH_LONG).show()
             return false
         }
+        ModelCapabilitiesStore(preferences).save(
+            ProviderCapabilities(imageInput = values.imageInput, fileInput = values.fileInput),
+        )
         return true
     }
 
@@ -128,6 +154,8 @@ class ModelEndpointActivity : BaseActivity() {
             return
         }
         requestJob?.cancel()
+        val requestValues = values
+        val requestIdentity = if (selectingTaskBinding) ModelBindingStore(preferences).fingerprint() else null
         busy = true
         renderBusy()
         statusText.text = if (discover) "正在读取模型列表…" else "正在测试连接…"
@@ -139,7 +167,17 @@ class ModelEndpointActivity : BaseActivity() {
                         statusText.text = "连接成功，但没有发现可用模型"
                     } else {
                         statusText.text = "连接成功，发现 ${result.models.size} 个模型"
-                        showModelPicker(result.models)
+                        if (selectingTaskBinding) {
+                            selectingTaskBinding = false
+                            if (requestValues != currentValues() ||
+                                requestIdentity != ModelBindingStore(preferences).fingerprint()
+                            ) {
+                                statusText.text = "端点或设置在请求期间改变，未应用过期的模型列表。请重新检索。"
+                            } else {
+                                taskCatalogIdentity = requestIdentity
+                                showTaskPurposePicker(result.models)
+                            }
+                        } else showModelPicker(result.models)
                     }
                 } else {
                     statusText.text = "连接成功 · HTTP ${result.httpCode} · ${result.models.size} 个模型可见"
@@ -151,6 +189,7 @@ class ModelEndpointActivity : BaseActivity() {
             } catch (_: Exception) {
                 statusText.text = "连接失败，请稍后重试"
             } finally {
+                if (requestIdentity != null) selectingTaskBinding = false
                 busy = false
                 renderBusy()
             }
@@ -161,6 +200,12 @@ class ModelEndpointActivity : BaseActivity() {
         progress.visibility = if (busy) View.VISIBLE else View.GONE
         connectionButton.isEnabled = !busy
         discoveryButton.isEnabled = !busy
+        taskBindingButton.isEnabled = !busy
+        endpointInput.isEnabled = !busy
+        keyInput.isEnabled = !busy
+        modelInput.isEnabled = !busy
+        imageInput.isEnabled = !busy
+        fileInput.isEnabled = !busy
     }
 
     private fun showModelPicker(models: List<DiscoveredModel>) {
@@ -248,9 +293,66 @@ class ModelEndpointActivity : BaseActivity() {
         dialog.window?.setLayout(-1, dp(560))
     }
 
+    private fun showTaskPurposePicker(models: List<DiscoveredModel>) {
+        val bindings = ModelBindingStore(preferences)
+        val identity = taskCatalogIdentity ?: return
+        bindings.refresh(identity, models.map { it.id }.toSet())
+        val labels = ModelBindingStore.purposes.map { purpose ->
+            val name = when (purpose) {
+                "notification_filter" -> "通知过滤"
+                "notification" -> "通知整理"
+                "analysis" -> "事项分析"
+                "document" -> "文档处理"
+                "organizer" -> "工作区整理"
+                "subtask_decomposition" -> "子任务拆解"
+                "tool_learning" -> "工具学习"
+                "tool_relearn" -> "工具重新学习"
+                else -> purpose
+            }
+            val selection = bindings.selection(purpose)
+            val state = when (selection.source) {
+                ModelBindingStore.Source.PRIMARY -> "跟随主模型：${selection.model}"
+                ModelBindingStore.Source.EXPLICIT -> "专用：${selection.model}"
+                ModelBindingStore.Source.INVALID -> "失效，待重新选择"
+            }
+            "$name · $state"
+        }.toTypedArray()
+        MaterialAlertDialogBuilder(this).setTitle("选择 AI 任务")
+            .setItems(labels) { _, index ->
+                showTaskModelPicker(ModelBindingStore.purposes[index], models, bindings)
+            }.setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun showTaskModelPicker(
+        purpose: String,
+        models: List<DiscoveredModel>,
+        bindings: ModelBindingStore,
+    ) {
+        val options = listOf("跟随主模型（当前 ${preferences.getString(AiOptionsActivity.KEY_MODEL_NAME, "").orEmpty()}）") +
+            models.map { "${it.id} · ${it.provider}" }
+        MaterialAlertDialogBuilder(this).setTitle("专用任务模型")
+            .setItems(options.toTypedArray()) { _, index ->
+                if (index == 0) bindings.clear(purpose)
+                else {
+                    val selected = models[index - 1]
+                    check(bindings.bind(purpose, selected.id, taskCatalogIdentity ?: return@setItems)) { "任务模型设置未保存" }
+                }
+                statusText.text = if (index == 0) "此任务将跟随主模型" else "已设置专用任务模型"
+                showTaskPurposePicker(models)
+            }.setNegativeButton(android.R.string.cancel, null).show()
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private data class EndpointValues(val endpoint: String, val apiKey: String, val model: String) {
+    private data class EndpointValues(
+        val endpoint: String, val apiKey: String, val model: String,
+        val imageInput: Boolean, val fileInput: Boolean,
+    ) {
         override fun toString() = "EndpointValues([redacted])"
+    }
+
+    internal companion object {
+        const val KEY_IMAGE_INPUT = "provider_image_input_confirmed"
+        const val KEY_FILE_INPUT = "provider_file_input_confirmed"
     }
 }

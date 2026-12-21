@@ -21,7 +21,7 @@ import org.robolectric.annotation.SQLiteMode
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class ImageModelBackupIsolationTest {
     @Test
-    fun scheduleBackupOmitsImageConfigurationAndDoesNotReplaceNewLocalConfiguration() {
+    fun backupOmitsImageSettingsAndPreservesLocalValues() {
         val context = RuntimeEnvironment.getApplication()
         val imageSettings = ImageModelSettings(context, testCredentials())
         val imagePrefs = context.getSharedPreferences("image_model_settings", 0)

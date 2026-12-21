@@ -1,4 +1,4 @@
-Third-party software notices for messageAIHelper
+Third-party software notices for Notify
 
 This distribution may contain locally modified or integrated upstream components.
 Copyright and license notices are retained with their respective components;

@@ -5,9 +5,11 @@ import com.example.qqaihelper.security.CapabilityPolicy
 
 /** Keep model-visible names separate from the organizer's proposal/transaction namespace. */
 internal enum class ChatCapability(vararg val tools: String) {
-    CREATE(CreateScheduleTool.NAME),
-    QUERY("query_schedule"),
+    CREATE(CreateScheduleTool.NAME, "confirm_schedule_proposal"),
+    QUERY("query_schedule", "query_subtasks"),
     EDIT("update_schedule", "delete_schedule"),
+    REMINDERS("list_reminders", "create_reminder", "update_reminder", "cancel_reminder"),
+    AVAILABILITY("find_free_slots", "check_schedule_conflicts"),
     FILES("list_files", "read_file", "write_file"),
     PACKAGES("list_tools", "get_tool_info", "create_tool", "update_tool", "import_tool", "run_tool"),
     PYTHON("run_python", "install_dependency"),

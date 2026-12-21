@@ -9,7 +9,7 @@
 - 可直接利用的请求、路径或脚本；
 - 未修复漏洞的完整复现细节。
 
-优先通过 GitHub 的 [Private vulnerability reporting](https://github.com/LiuChip/messageAIHelper/security/advisories/new) 提交。如果该入口不可用，请先通过维护者可见的私下渠道联系项目维护者，并在公开内容中只保留脱敏后的现象描述。
+优先通过 GitHub 的 [Private vulnerability reporting](https://github.com/LiuChip/Notify/security/advisories/new) 提交。如果该入口不可用，请先通过维护者可见的私下渠道联系项目维护者，并在公开内容中只保留脱敏后的现象描述。
 
 报告应包含：
 

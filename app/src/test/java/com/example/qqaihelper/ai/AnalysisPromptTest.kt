@@ -19,7 +19,8 @@ class AnalysisPromptTest {
     @Test fun bothPromptsDemonstrateAParseableDecisionWithVagueTime() {
         for (prompt in listOf(AnalysisPrompt.SYSTEM, AnalysisPrompt.NOTIFICATION_SYSTEM)) {
             val example = prompt.lineSequence().single { it.startsWith("{") }
-            val decision = DecisionParser.parse(example)
+            val decision = if (prompt == AnalysisPrompt.NOTIFICATION_SYSTEM) DecisionBatchParser.parse(example).single()
+                else DecisionParser.parse(example)
             assertEquals(Action.CREATE, decision.action)
             assertEquals(ItemType.TASK, decision.type)
             assertTrue(decision.reason.isNotBlank())
@@ -55,5 +56,17 @@ class AnalysisPromptTest {
         assertTrue(prompt.contains("重复通知用 ignore"))
         assertTrue(prompt.contains("低于 0.7"))
         assertFalse(prompt.contains("降级为 create"))
+    }
+
+    @Test fun notificationDistinguishesItemTargetsAndStructuredChangeSemantics() {
+        val prompt = AnalysisPrompt.NOTIFICATION_SYSTEM
+        assertTrue(prompt.contains("target_item_id 必须引用条目 id"))
+        assertTrue(prompt.contains("target_event_id 仅是容器 id"))
+        assertTrue(prompt.contains("change_kind=supplement"))
+        assertTrue(prompt.contains("change_kind=replace"))
+        assertTrue(prompt.contains("change_kind=reschedule"))
+        assertTrue(prompt.contains("change_kind=cancel"))
+        assertTrue(prompt.contains("change_kind=add"))
+        assertTrue(prompt.contains("普通提及不改变目标"))
     }
 }

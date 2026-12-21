@@ -3,6 +3,10 @@ package com.example.qqaihelper
 import android.content.Context
 import android.net.Uri
 import com.example.qqaihelper.data.SqliteBackup
+import com.example.qqaihelper.data.ApplicationBackup
+import com.example.qqaihelper.data.BackupPart
+import com.example.qqaihelper.data.BackupPreview
+import com.example.qqaihelper.data.RestoreMode
 import com.example.qqaihelper.reminder.ReminderRecoveryWorker
 import java.util.zip.ZipInputStream
 
@@ -23,6 +27,33 @@ object DataImporter {
         true
     } catch (error: Exception) {
         AppLogger.e("备份还原失败: ${error.javaClass.simpleName}")
+        false
+    }
+
+    fun previewApplicationBackup(context: Context, sourceUri: Uri, mode: RestoreMode,
+        password: CharArray? = null, selected: Set<BackupPart>? = null): BackupPreview {
+        val graph = HomeActivity.graphFor(context)
+        return requireNotNull(context.contentResolver.openInputStream(sourceUri)).use { input ->
+            ApplicationBackup(context, graph.helper).preview(input, mode, password, selected)
+        }
+    }
+
+    fun restoreApplicationBackup(context: Context, sourceUri: Uri, mode: RestoreMode,
+        password: CharArray?, expected: BackupPreview): Boolean = try {
+        val graph = HomeActivity.graphFor(context)
+        requireNotNull(context.contentResolver.openInputStream(sourceUri)).use { input ->
+            ApplicationBackup(context, graph.helper) {
+                try {
+                    ReminderRecoveryWorker.enqueueIfPending(context, graph.helper)
+                } catch (error: Exception) {
+                    AppLogger.e("还原后提醒恢复调度失败: ${error.javaClass.simpleName}")
+                }
+                ReminderRecoveryWorker.drain(context, graph.helper)
+            }.restore(input, mode, password, expected)
+        }
+        true
+    } catch (error: Exception) {
+        AppLogger.e("应用备份还原失败: ${error.javaClass.simpleName}")
         false
     }
 

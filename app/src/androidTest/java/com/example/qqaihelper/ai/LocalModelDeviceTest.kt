@@ -98,7 +98,7 @@ class LocalModelDeviceTest {
         @JvmStatic @BeforeClass fun installFixture() {
             if (InstrumentationRegistry.getArguments().getString("localModel") != "true") return
             val context = InstrumentationRegistry.getInstrumentation().targetContext
-            check(context.packageName == "com.example.qqaihelper.automation")
+            check(context.packageName == "com.github.liuchip.notify.automation")
             val directory = File(PluginManager.pluginsRoot(context), MODEL_ID)
             check(!directory.exists()) { "Refusing to replace installed model" }
             val zip = File(context.filesDir, "qa-fixtures/qa-qwen15.zip")

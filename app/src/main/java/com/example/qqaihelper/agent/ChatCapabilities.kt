@@ -35,7 +35,7 @@ internal class ChatCapabilities(
         return true
     }
 
-    fun tools(): List<AgentTool> = fileTools() + scheduleTools() + packageTools() + runtimeTools()
+    fun tools(): List<AgentTool> = fileTools() + scheduleTools() + reminderTools() + availabilityTools() + packageTools() + runtimeTools()
 
     private fun fileTools() = listOf(
         function("list_files", "列出当前对话工作区的文件和字节数。只能操作用户选入或本对话创建的文件。") {

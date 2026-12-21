@@ -9,8 +9,6 @@ import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import com.example.qqaihelper.ai.DeferredLlmClient
-import com.example.qqaihelper.ai.OpenAiCompatibleClient
 import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.filter.CapturedNotification
 import com.example.qqaihelper.filter.NotificationBatchProcessor
@@ -64,9 +62,9 @@ class QQNotificationListener : NotificationListenerService() {
         }
     }
 
-    private val batchProcessor = NotificationBatchProcessor(
-        GenericFilter(DeferredLlmClient { OpenAiCompatibleClient.from(this) })
-    )
+    private val batchProcessor by lazy {
+        NotificationBatchProcessor(GenericFilter(HomeActivity.graphFor(this).trackedModelClient("notification_filter")))
+    }
     private val genericBatcher by lazy {
         BurstBatcher<String, CapturedNotification>(serviceScope) { packageName, entries ->
             if (!capabilities.captureAllowed() || !isWithinSchedule()) return@BurstBatcher
@@ -74,7 +72,12 @@ class QQNotificationListener : NotificationListenerService() {
             batchProcessor.process(
                 current, entries,
                 record = { day, delta -> recordRuleStats(packageName, day, delta) },
-                deliver = { deliverMessage(packageName, it) }
+                deliver = { deliverMessage(packageName, it) },
+                ignored = { entry, reason ->
+                    HomeActivity.graphFor(this).notificationProcessing.recordIgnored(
+                        entry.app, entry.sender, reason, HomeActivity.graphFor(this).clock.now()
+                    )
+                }
             )
         }
     }
@@ -140,13 +143,12 @@ class QQNotificationListener : NotificationListenerService() {
             val rule = graph.captureRules.get(packageName)?.takeIf { it.enabled } ?: return@launch
             val entry = NotificationContent.extract(sbn.notification, packageName, day) ?: return@launch
             val message = entry.message
-            val route = NotificationPipeline.route(rule, message)
-            if (route == FilterDecision.DROP) return@launch
             if (!deduplicator.accept(packageName, entry.sender.orEmpty(), message, SystemClock.elapsedRealtime())) return@launch
+            val route = NotificationPipeline.route(rule, message)
             val keywordHit = route == FilterDecision.ANALYZE && NotificationPipeline.matchesKeywords(rule, message)
             recordRuleStats(packageName, day, RuleStats(captured = 1, keywordHit = if (keywordHit) 1 else 0))
             when (route) {
-                FilterDecision.DROP -> Unit
+                FilterDecision.DROP -> graph.notificationProcessing.recordFiltered(packageName, entry.sender, graph.clock.now())
                 FilterDecision.ANALYZE -> deliverMessage(packageName, entry)
                 FilterDecision.GENERIC -> genericBatcher.enqueue(packageName, entry)
             }

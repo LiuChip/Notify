@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_backup_compatibility">兼容备份格式 1 和 2，数据库版本 %1$s</string>
+    <string name="app_backup_migration">从旧版迁移到 Notify 时，请先在旧应用中导出备份，再在新应用中预览并合并。若旧版没有此备份入口，请先更新到包含备份功能的过渡版本。建议加密备份。核对数据并重新配置授权前，请保留旧应用和备份。</string>
+    <string name="app_backup_legacy">旧版格式 1 仅恢复所选日程数据、草稿、画像、过滤规则和定时设置。会话、工具脚本、运行记录和撤销操作不会迁移。</string>
+    <string name="app_backup_scope">不迁移 API Key、端点密钥或工具授权。导入的工具需重新审核。保留已有文件。选择附件或工作区时，请同时选择对应会话。</string>
+    <string name="app_backup_missing"> · 文件不可用</string>
+    <string name="app_backup_empty">请至少选择一项内容。</string>
+    <string name="app_backup_version">备份格式 %1$d</string>
+    <string name="app_backup_failed">恢复失败。请检查可用空间，并重新预览备份。</string>
+</resources>

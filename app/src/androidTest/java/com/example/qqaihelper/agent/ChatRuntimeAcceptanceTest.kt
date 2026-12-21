@@ -25,7 +25,7 @@ class ChatRuntimeAcceptanceTest {
     private val installed = mutableListOf<Long>()
 
     @Before fun setup() {
-        assumeTrue(context.packageName == "com.example.qqaihelper.automation")
+        assumeTrue(context.packageName == "com.github.liuchip.notify.automation")
         assumeTrue(InstrumentationRegistry.getArguments().getString("packagedPython") == "true")
         graph = AppGraph(context)
         space = ChatWorkspace(context, UUID.randomUUID().toString())

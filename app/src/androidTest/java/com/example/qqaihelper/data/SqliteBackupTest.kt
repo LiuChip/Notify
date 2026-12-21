@@ -139,6 +139,36 @@ class SqliteBackupTest {
     }
 
     @Test
+    fun restoresVersionThirteenBackupAndAddsNotificationCandidateCount() {
+        val file = java.io.File.createTempFile("backup-v13-", ".db", context.cacheDir)
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
+                helper.createSchema(old, 13)
+                old.version = 13
+                old.execSQL(
+                    """INSERT INTO notification_processing(
+                        id,source_app,source_sender,raw_content,status,created_at,updated_at
+                    ) VALUES('legacy-notice','chat.app','Morgan','One plan','SUCCEEDED',?,?)""",
+                    arrayOf("2027-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")
+                )
+            }
+            SqliteBackup(context, helper).restore(ByteArrayInputStream(zipOf(
+                "manifest.json" to manifest(13),
+                "schedule.db" to file.readBytes(),
+                "prefs.json" to "{}".toByteArray()
+            )))
+
+            assertEquals(1L, DatabaseUtils.longForQuery(
+                db,
+                "SELECT candidate_count FROM notification_processing WHERE id='legacy-notice'",
+                null
+            ))
+        } finally {
+            SQLiteDatabase.deleteDatabase(file)
+        }
+    }
+
+    @Test
     fun restoresVersionTwoBackupWithLegacyTransactionDefaults() {
         val file = java.io.File.createTempFile("backup-v2-", ".db", context.cacheDir)
         try {

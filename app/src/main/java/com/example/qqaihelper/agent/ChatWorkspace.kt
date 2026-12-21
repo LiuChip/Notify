@@ -73,7 +73,7 @@ internal class ChatWorkspace(context: Context, session: String) {
         }
     }
 
-    private companion object {
+    companion object {
         const val MAX_FILE = 8 * 1024 * 1024
         val lock = Any()
         fun valid(name: String) = name.length in 1..96 && name.toByteArray().size <= 240 &&

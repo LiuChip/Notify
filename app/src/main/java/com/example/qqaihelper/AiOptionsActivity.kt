@@ -20,6 +20,7 @@ import com.example.qqaihelper.ai.ImageModelSettings
 import com.example.qqaihelper.localllm.LocalLlmEngine
 import com.example.qqaihelper.localllm.LocalLlmManager
 import com.example.qqaihelper.localllm.PluginManager
+import com.example.qqaihelper.data.StorageUsage
 import com.example.qqaihelper.ui.ImageModelSettingsDialog
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -366,12 +367,14 @@ class AiOptionsActivity : BaseActivity() {
             }
             val plugin = try {
                 ctx.contentResolver.openInputStream(uri)?.use { input ->
-                    PluginManager.installFromZip(ctx, input, zipSize) { name, done, total ->
-                        runOnUiThread {
-                            tvLocalModelStatus.text = getString(R.string.ai_plugin_extracting, name)
-                            if (total > 0) {
-                                val pct = (done * 100 / total).toInt().coerceIn(0, 100)
-                                pbLocalModel.progress = pct
+                    StorageUsage.withBudgetLock {
+                        PluginManager.installFromZip(ctx, input, zipSize, remainingModelStorage(ctx)) { name, done, total ->
+                            runOnUiThread {
+                                tvLocalModelStatus.text = getString(R.string.ai_plugin_extracting, name)
+                                if (total > 0) {
+                                    val pct = (done * 100 / total).toInt().coerceIn(0, 100)
+                                    pbLocalModel.progress = pct
+                                }
                             }
                         }
                     }
@@ -503,10 +506,12 @@ class AiOptionsActivity : BaseActivity() {
             withContext(Dispatchers.Main) {
                 tvLocalModelStatus.text = getString(R.string.ai_plugin_extracting, file.name)
             }
-            val plugin = PluginManager.installFromZipFile(ctx, file) { name, done, total ->
-                runOnUiThread {
-                    tvLocalModelStatus.text = getString(R.string.ai_plugin_extracting, name)
-                    if (total > 0) pbLocalModel.progress = (done * 100 / total).toInt().coerceIn(0, 100)
+            val plugin = StorageUsage.withBudgetLock {
+                PluginManager.installFromZipFile(ctx, file, remainingModelStorage(ctx)) { name, done, total ->
+                    runOnUiThread {
+                        tvLocalModelStatus.text = getString(R.string.ai_plugin_extracting, name)
+                        if (total > 0) pbLocalModel.progress = (done * 100 / total).toInt().coerceIn(0, 100)
+                    }
                 }
             }
             if (plugin != null) {
@@ -691,6 +696,11 @@ class AiOptionsActivity : BaseActivity() {
     }
 
     /** 安装扫描到的插件包（后台解压 + 进度显示） */
+    private fun remainingModelStorage(context: Context): Long {
+        val usage = StorageUsage.enforceCacheLimit(context)
+        return (usage.hardLimitBytes - usage.appBytes).coerceAtLeast(0)
+    }
+
     private fun installFoundPlugin(f: PluginManager.FoundPlugin) {
         if (installing) return
         installing = true
@@ -706,11 +716,13 @@ class AiOptionsActivity : BaseActivity() {
             withContext(Dispatchers.Main) {
                 tvLocalModelStatus.text = getString(R.string.ai_scan_installing, f.name)
             }
-            val plugin = PluginManager.installFromZipFile(ctx, f.zipFile) { name, done, total ->
-                runOnUiThread {
-                    tvLocalModelStatus.text = getString(R.string.ai_plugin_extracting, name)
-                    if (total > 0) {
-                        pbLocalModel.progress = (done * 100 / total).toInt().coerceIn(0, 100)
+            val plugin = StorageUsage.withBudgetLock {
+                PluginManager.installFromZipFile(ctx, f.zipFile, remainingModelStorage(ctx)) { name, done, total ->
+                    runOnUiThread {
+                        tvLocalModelStatus.text = getString(R.string.ai_plugin_extracting, name)
+                        if (total > 0) {
+                            pbLocalModel.progress = (done * 100 / total).toInt().coerceIn(0, 100)
+                        }
                     }
                 }
             }

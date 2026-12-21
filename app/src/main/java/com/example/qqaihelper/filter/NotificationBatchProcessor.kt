@@ -13,13 +13,17 @@ internal class NotificationBatchProcessor(private val genericFilter: GenericFilt
         current: CaptureRule?,
         entries: List<CapturedNotification>,
         record: (LocalDate, RuleStats) -> Unit,
-        deliver: suspend (CapturedNotification) -> Unit
+        deliver: suspend (CapturedNotification) -> Unit,
+        ignored: (CapturedNotification, String) -> Unit = { _, _ -> }
     ) {
         if (current?.enabled != true) return
         val pending = entries.filter { entry ->
             currentCoroutineContext().ensureActive()
             when (NotificationPipeline.route(current, entry.message)) {
-                FilterDecision.DROP -> false
+                FilterDecision.DROP -> {
+                    ignored(entry, "RuleFiltered")
+                    false
+                }
                 FilterDecision.GENERIC -> true
                 FilterDecision.ANALYZE -> {
                     if (NotificationPipeline.matchesKeywords(current, entry.message)) {
@@ -36,6 +40,7 @@ internal class NotificationBatchProcessor(private val genericFilter: GenericFilt
             val keep = decisions.getOrNull(index)?.keep != false
             record(entry.day, RuleStats(genericJudged = 1, genericKept = if (keep) 1 else 0))
             if (keep) deliver(entry)
+            else ignored(entry, "GenericFilter")
         }
     }
 }

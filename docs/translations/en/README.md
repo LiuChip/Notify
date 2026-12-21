@@ -1,0 +1,73 @@
+# Notify
+
+[简体中文](../../../README.md) · **English** · [日本語](../ja/README.md) · [한국어](../ko/README.md) · [Español](../es/README.md)
+
+Notify is a lightweight Android assistant centered on notifications. It keeps schedules, tasks, notes, and conversations on the device by default, and uses an AI model selected by the user to help organize information.
+
+## Project scope
+
+- Cloud model requests and tool actions require user configuration and authorization.
+- The app focuses on notification capture, schedules, tasks, reminders, and AI-assisted organization.
+- The display name is `Notify` and the Android application ID is `com.github.liuchip.notify`. The Kotlin namespace and source package remain `com.example.qqaihelper` to avoid unrelated package-path changes.
+- The old and new application IDs do not share app data automatically. Export from the old app, import and verify in the new app, and keep the old installation until the review is complete.
+- Each Release APK and AAB must stay at or below 100,000,000 bytes. App, model, database, attachment, runtime, and cache storage has a 300,000,000-byte hard limit. User tool packages and their dedicated dependencies are measured separately.
+
+## Features
+
+### Notifications and schedules
+
+- Capture notifications from apps selected by the user, with filtering, processing history, and safe retry.
+- Organize a notification into one or more schedule, task, or note candidates for individual review.
+- Use shared data rules for schedules, tasks, and notes, with source history, reminders, subtasks, and recycle-bin recovery.
+- The five main destinations are Today, Schedule and Tasks, AI Chat, Tools, and Settings. A task without a due date requires a user-selected one-time or recurring reminder.
+- Import and export standard iCalendar files. The app database remains the source of truth.
+
+### AI chat and input
+
+- Use OpenAI-compatible model endpoints, local conversations, and optional per-task model bindings.
+- The Agent uses native model tool calls for schedule, reminder, query, and tool actions. The app rechecks permissions and tool state before execution.
+- Share text, images, and files from Android apps, then review attachments before sending.
+- View model call counts and token usage. Token values are marked accurate only when a provider returns them.
+- The optional `localllm` module provides local-model support. Model weights are not bundled in the main APK by default.
+
+### Tools and data protection
+
+- Import, review, enable, disable, and delete user tool packages. Third-party code runs with app permissions and is not an operating-system sandbox.
+- Use controlled Python and document-processing entry points. Python runtimes and large models initialize on demand.
+- Preview and restore full backups, recover deleted items, and migrate data between devices. API keys, endpoint secrets, and third-party authorization are excluded from ordinary backup migration.
+- File and storage operations follow the 300 MB app-data budget. When over budget, cleanable cache is handled first and user data is preserved.
+
+## Privacy and permissions
+
+Notification access, notification display, exact alarms, microphone access, app queries, and Agent tools may require user enablement or confirmation. Requirements depend on the feature and Android version.
+
+Never put API keys, endpoint secrets, or personal app data in source code, test fixtures, logs, or public Issues. Backups, attachments, notifications, and tool workspaces may contain sensitive information. See [SECURITY.md](SECURITY.md) for reporting and data boundaries.
+
+## Build from source
+
+The current toolchain uses JDK 21, the Gradle Wrapper, Android API 37, NDK 27.2.12479018, and CMake 3.22.1. See [DEVELOPMENT.md](DEVELOPMENT.md) for setup, signing, and test guidance.
+
+```bash
+./gradlew --version
+./gradlew :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.ItemEditIntegrationTest'
+./gradlew :app:lintDebug
+./gradlew :app:assembleDebug
+```
+
+Run tests affected by a change during normal development. Broader regression runs are for completed release batches, necessary integration checks, or explicit requests. A developer must designate a physical device for device checks. Emulator results do not cover manufacturer background policies.
+
+## Project documents
+
+| Document | Purpose |
+| --- | --- |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Toolchain, builds, and release preparation |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution process and code requirements |
+| [SECURITY.md](SECURITY.md) | Security boundaries and vulnerability reporting |
+| [../../../docs/ACCEPTANCE-MATRIX.md](../../../docs/ACCEPTANCE-MATRIX.md) | Host, emulator, device, and release acceptance |
+| [GitHub Issues](https://github.com/LiuChip/Notify/issues) | Product requirements and task status |
+
+Implementation plans, temporary logs, device screenshots, host paths, and private handoff notes are not public product documentation and should not be committed.
+
+## License
+
+Notify is licensed under [GPL-3.0](../../../LICENSE). See the corresponding source and bundled license files for third-party components and runtimes.

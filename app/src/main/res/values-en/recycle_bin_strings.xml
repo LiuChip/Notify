@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recycle_bin_title">Recycle bin</string>
+    <string name="recycle_bin_description">Deleted schedules, tasks, and notes are kept for 30 days and can be restored during that period. They are permanently deleted after the retention period.</string>
+    <string name="recycle_bin_empty">The recycle bin is empty</string>
+    <string name="recycle_bin_type">Type: %1$s</string>
+    <string name="recycle_bin_type_schedule">Schedule</string>
+    <string name="recycle_bin_type_task">Task</string>
+    <string name="recycle_bin_type_memo">Note</string>
+    <string name="recycle_bin_deleted_at">Deleted: %1$s</string>
+    <string name="recycle_bin_source">Source: %1$s</string>
+    <string name="recycle_bin_source_notification_sender">Notification · %1$s (%2$s)</string>
+    <string name="recycle_bin_source_notification_app">Notification · %1$s</string>
+    <string name="recycle_bin_source_ai">Notify AI</string>
+    <string name="recycle_bin_source_user">Entered manually</string>
+    <string name="recycle_bin_summary">Summary: %1$s</string>
+    <string name="recycle_bin_summary_due">Time: %1$s</string>
+    <string name="recycle_bin_summary_empty">No additional details</string>
+    <string name="recycle_bin_unknown_date">Unknown</string>
+    <string name="recycle_bin_restore">Restore</string>
+    <string name="recycle_bin_delete_permanently">Delete permanently</string>
+    <string name="recycle_bin_purge_confirmation_title">Delete item permanently?</string>
+    <string name="recycle_bin_purge_confirmation_message">“%1$s” will be permanently deleted and cannot be restored.</string>
+    <string name="recycle_bin_cancel">Cancel</string>
+    <string name="recycle_bin_restore_success">Item restored</string>
+    <string name="recycle_bin_restore_reminder_pending">Item restored, but its reminder could not be synchronized. Restart the app to retry.</string>
+    <string name="recycle_bin_purge_success">Item permanently deleted</string>
+    <string name="recycle_bin_action_failed">The action could not be completed. The item may have changed.</string>
+</resources>

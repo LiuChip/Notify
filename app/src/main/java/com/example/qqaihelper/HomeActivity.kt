@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcelable
+import android.content.Intent
 import android.view.View
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -18,14 +20,15 @@ import com.example.qqaihelper.ui.ConversationFragment
 import com.example.qqaihelper.ui.ScheduleFragment
 import com.example.qqaihelper.ui.SettingsFragment
 import com.example.qqaihelper.ui.ToolsFragment
+import com.example.qqaihelper.ui.TodayFragment
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import kotlinx.coroutines.launch
 
 /**
- * 应用主入口：纯导航壳（任务 8，DESIGN.md:80-210 四栏结构）。
+ * 应用主入口：纯导航壳（任务 8，DESIGN.md:80-210 五栏结构）。
  *
  * 职责边界：
- * - 只负责四栏导航（日程/AI 对话/工具/设置）与 fragment 容器切换，
+ * - 只负责五栏导航（今日/日程/AI 对话/工具/设置）与 fragment 容器切换，
  *   不承载业务 UI；各栏内容由对应 Fragment 自行实现（当前为占位壳）；
  * - 生命周期注意（继承自批 0 任务 7）：
  *   - AppLogger 在此初始化（用户打开 App 后最先到达的页面）；
@@ -34,7 +37,7 @@ import kotlinx.coroutines.launch
  *     [AppGraph.ensureColdStart] 在 IO 线程幂等执行，绝不阻塞主线程。
  *
  * 导航行为：
- * - 默认选中 schedule；
+ * - 默认选中今日，接收系统分享时选中对话；
  * - 点击以 tag 替换容器 fragment，重复点击不叠加、不回栈；
  * - 重建（旋转等）后按 savedInstanceState 恢复选中栏。
  */
@@ -87,7 +90,8 @@ class HomeActivity : BaseActivity() {
         ReminderNotifier.createChannel(this)
 
         val bottomNav = findViewById<BottomNavigationView>(R.id.bottomNav)
-        val selectedTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, R.id.schedule) ?: R.id.schedule
+        val shared = savedInstanceState == null && handleShareIntent(intent)
+        val selectedTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, R.id.today) ?: if (shared) R.id.chat else R.id.today
         bottomNav.selectedItemId = selectedTab
         val initialFragment = fragmentFor(selectedTab)
         // Only install the initial fragment when there is no state to restore. Replacing a
@@ -107,11 +111,30 @@ class HomeActivity : BaseActivity() {
         )
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        intent ?: return
+        setIntent(intent)
+        if (handleShareIntent(intent)) findViewById<BottomNavigationView>(R.id.bottomNav).selectedItemId = R.id.chat
+    }
+
+    private fun handleShareIntent(intent: Intent): Boolean {
+        val shared = parseSharedInput(intent) ?: return false
+        supportFragmentManager.setFragmentResult(
+            SHARE_RESULT, Bundle().apply {
+                putString("text", shared.text)
+                putParcelableArrayList("streams", ArrayList(shared.streams))
+            }
+        )
+        return true
+    }
+
     /**
      * 以 tag 替换容器内 fragment：同一栏重复选择不叠加、不重建视图；
-     * 不加入回栈——底部四栏是平级导航，返回键应直接退出应用。
+     * 不加入回栈——底部五栏是平级导航，返回键应直接退出应用。
      */
     private fun showFragment(fragment: Fragment) {
+        if (supportFragmentManager.findFragmentById(R.id.fragmentContainer)?.javaClass == fragment.javaClass) return
         supportFragmentManager
             .beginTransaction()
             .replace(R.id.fragmentContainer, fragment, fragment::class.java.name)
@@ -119,6 +142,7 @@ class HomeActivity : BaseActivity() {
     }
 
     private fun fragmentFor(itemId: Int): Fragment = when (itemId) {
+        R.id.today -> TodayFragment()
         R.id.schedule -> ScheduleFragment()
         R.id.chat -> ConversationFragment()
         R.id.tools -> ToolsFragment()
@@ -136,6 +160,7 @@ class HomeActivity : BaseActivity() {
 
         private const val KEY_SELECTED_TAB = "home_selected_tab"
         private const val REQUEST_POST_NOTIFICATIONS = 1001
+        internal const val SHARE_RESULT = "notify_share_result"
 
         /**
          * 进程级组合根。UI 各处共用同一 helper/仓库实例。
@@ -162,4 +187,25 @@ class HomeActivity : BaseActivity() {
     }
 
     private val appGraph: AppGraph get() = graphFor(this)
+}
+
+internal data class SharedInput(val text: String, val streams: List<android.net.Uri>)
+
+internal fun parseSharedInput(intent: Intent): SharedInput? {
+    if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return null
+    val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        ?: intent.clipData?.let { clip ->
+            (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).text?.toString() }.joinToString("\n")
+        }.orEmpty()
+    val streams = mutableListOf<android.net.Uri>()
+    when (intent.action) {
+        Intent.ACTION_SEND -> (intent.getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM) as? android.net.Uri)?.let(streams::add)
+        Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Parcelable>(Intent.EXTRA_STREAM)
+            .orEmpty().mapNotNullTo(streams) { it as? android.net.Uri }
+    }
+    intent.clipData?.let { clip ->
+        for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(streams::add)
+    }
+    val ordered = streams.distinct()
+    return if (text.isBlank() && ordered.isEmpty()) null else SharedInput(text, ordered)
 }
