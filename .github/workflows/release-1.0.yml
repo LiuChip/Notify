@@ -30,12 +30,11 @@ jobs:
             exit 1
           fi
 
-      # Run this workflow from dev. Build the immutable historical v1.0.0 tag,
-      # rather than silently labeling current development code as version 1.0.
+      # Build the immutable commit selected when this workflow was dispatched.
       - name: Check out v1.0.0 source
         uses: actions/checkout@v4
         with:
-          ref: v1.0.0
+          ref: ${{ github.sha }}
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -76,6 +75,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if ! gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create v1.0.0 --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "Notify 1.0.0"
+          fi
           gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null
           gh release upload v1.0.0 release-assets/* --repo "$GITHUB_REPOSITORY"
 
