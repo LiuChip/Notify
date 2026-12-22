@@ -17,6 +17,10 @@ La primera versión oficial de Notify tiene el valor `1.0` en `versionName` y `1
 - El ID de aplicación cambió de `com.example.qqaihelper` a `com.github.liuchip.notify`. Previsualiza y combina una copia de seguridad. Comprueba los datos y recordatorios antes de retirar la aplicación anterior. Si la versión anterior carece de exportación o tienes una compilación Debug con el mismo ID y otra firma, lee primero la [sección 8 de la guía de desarrollo](DEVELOPMENT.md).
 - Se añadió **Settings → Import legacy memos**. Elige `memo_list.txt` si está disponible. Los ZIP antiguos pueden contener claves. No los compartas.
 
+### Capacidades del modelo y límites de las solicitudes
+
+- Las capacidades del catálogo y los ajustes manuales se guardan por separado. Notify avisa antes del envío si una capacidad necesaria figura como no disponible. Cuando se fija un límite de contexto, reserva espacio para la respuesta y recorta turnos completos del historial. Las estimaciones no se incluyen en las estadísticas de uso.
+
 ### Seguridad
 
 - Android Keystore protege las claves de los modelos de texto e imagen. Las claves guardadas solo se migran al actualizar la misma instalación con un ID de aplicación idéntico y una firma compatible. Vuelve a introducirlas al migrar entre aplicaciones o cambiar de endpoint. Ajustes oculta las claves guardadas.

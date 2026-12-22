@@ -27,6 +27,7 @@ Notify is a lightweight Android assistant centered on notifications. It keeps sc
 ### AI chat and input
 
 - Use OpenAI-compatible model endpoints, local conversations, and optional per-task model bindings.
+- Review capabilities reported by `/models` in cloud model settings. Adjust tool calling, streaming, protocol format, and context and output limits. Confirm image and file support separately before sending attachments.
 - The Agent uses native model tool calls for schedule, reminder, query, and tool actions. The app rechecks permissions and tool state before execution.
 - Share text, images, and files from Android apps, then review attachments before sending.
 - View model call counts and token usage. Token values are marked accurate only when a provider returns them.

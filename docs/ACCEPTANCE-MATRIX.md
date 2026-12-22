@@ -39,9 +39,9 @@ The designated device ran Android API 37 at 1080 × 2400. Interactive and destru
 | #12 | TalkBack focus and activation | Passed for Today, Schedule, AI Chat, Tools and Settings. Speech output was not verified. Accessibility and display settings were restored. |
 | #13 | Create, edit, complete, search, restore, cancel deletion, delete, undo and restore from trash | Passed with synthetic entries. Both schedule and Today Espresso journeys also passed on the device and on an API 30 emulator. |
 | #24 | One-time reminder on a task without a due date | Passed. An inexact notification appeared and the reminder was recorded as delivered. Exact timing, reboot, time-zone changes and permission revocation/re-enable remain untested on this device. |
-| #34 | Fresh signed install, storage breakdown | Passed. The app reported 18.9 MB for the installation and 494.6 KB of data. Models, attachments, cache and user tools were empty. Storage pressure was not simulated on the phone. |
+| #34 | Fresh signed install, storage breakdown | Passed. The first install reported 18.9 MB for the installation and 494.6 KB of data. After the final signed update it reported 18.9 MB and 567.6 KB respectively. Models, attachments, cache and user tools were empty. Storage pressure was not simulated on the phone. |
 | #35 | Migration and rollback using synthetic legacy records | Passed all eight tests in NotifyMigrationDeviceTest and LegacyExportDeviceTest, including schedule v5, chat v2, a legacy v1 archive, memo TXT/ZIP, encrypted export, error handling and retry. Old secrets and tool trust were excluded. |
-| #35 | Signed installation and existing users | Notify 1.0 started after a clean install. The installed APK matched the signed file. The old signing key was unavailable and the maintainer chose a fresh start. The original installation's private data was not migrated. Upgrading the original legacy installation with the exporter and re-enabling grants were not tested. |
+| #35 | Signed installation and existing users | Notify 1.0 started after a clean install. The final signed build replaced the initial 1.0 build in place, preserving the first install time. The installed APK matched the signed file. The old signing key was unavailable and the maintainer chose a fresh start. The original installation's private data was not migrated. Upgrading the original legacy installation with the exporter and re-enabling grants were not tested. |
 | #8, #16 | Model requests, tool execution and pending approvals across process death, lock screen and network changes | Not exercised in this batch. |
 | #21–#23 | Real notification payload expansion, grouping, retry and partial candidate review | Not exercised in this batch. |
 | #9, #15 | Background tool execution, permission revocation and constrained storage or network | Not exercised in this batch. |
@@ -50,9 +50,11 @@ The designated device ran Android API 37 at 1080 × 2400. Interactive and destru
 
 ### Signed artifacts and update path
 
-Both signed artifacts use version 1.0 (version code 10) and the same release certificate. The APK measured **11,074,945 bytes** and the AAB **13,431,918 bytes**. Each passed the 100,000,000-byte file limit.
+Both signed artifacts use version 1.0 (version code 10) and the same release certificate. The APK measured **11,099,577 bytes** and the AAB **13,492,415 bytes**. Each passed the 100,000,000-byte file limit.
 
-On an API 30 emulator, a synthetic predecessor with the same Notify application ID, release certificate and version code 9 was upgraded in place to version code 10. The original installation time and a test schedule entry were preserved. Changing the application ID requires the separate [export and import procedure](../DEVELOPMENT.md).
+On an API 30 emulator, a synthetic predecessor with the same Notify application ID, release certificate and version code 9 was upgraded in place to version code 10. The original installation time and a test schedule entry were preserved through the upgrade and the final signed 1.0 refresh. Opening Android settings from Notify to grant and revoke notification access updated the permission status in the app on both returns. Changing the application ID requires the separate [export and import procedure](../DEVELOPMENT.md).
+
+The provider checks used a local mock server for catalog metadata, manual settings, streaming and non-streaming requests, tool support, protocol differences and context limits. The signed emulator build also exposed the capability controls and save action. No production provider or real credentials were used for this check.
 
 ## Targeted command examples
 

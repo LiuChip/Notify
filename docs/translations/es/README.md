@@ -27,6 +27,7 @@ Notify es un asistente ligero para Android centrado en las notificaciones. Guard
 ### Chat con IA y entrada de contenido
 
 - Admite endpoints de modelos compatibles con OpenAI, conversaciones locales y asignaciones opcionales de modelo por tarea.
+- En los ajustes del modelo en la nube puedes consultar las capacidades de `/models` y ajustar el uso de herramientas, la transmisión de respuestas, el protocolo y los límites de contexto y salida. Confirma por separado la compatibilidad con imágenes y archivos antes de enviarlos.
 - El Agent usa llamadas nativas del modelo a herramientas para gestionar agendas, recordatorios, consultas y herramientas. La aplicación vuelve a comprobar permisos y estado antes de ejecutar.
 - Permite compartir texto, imágenes y archivos desde otras aplicaciones de Android y revisar los adjuntos antes de enviarlos.
 - Muestra el número de llamadas al modelo y el uso de tokens. Solo considera exactos los tokens que devuelve el proveedor.

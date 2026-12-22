@@ -17,6 +17,10 @@ Notify’s first official release has `versionName` `1.0` and Android `versionCo
 - The app ID changed from `com.example.qqaihelper` to `com.github.liuchip.notify`. Preview and merge a backup, then verify data and reminders before removing the old app. For older builds without export or a Debug build with the same app ID and a different signature, first read [section 8 of the development guide](DEVELOPMENT.md).
 - Added **Settings → Import legacy memos**. Prefer `memo_list.txt` and keep old ZIP archives private because they may contain keys.
 
+### Model capabilities and request limits
+
+- Catalog declarations and manual overrides are stored separately. Notify warns before sending if a required capability is explicitly unavailable. When a context limit is set, Notify reserves output space and trims whole turns from history. Estimates are excluded from usage statistics.
+
 ### Security
 
 - Android Keystore protects text and image model keys. Existing keys migrate only during an in-place update with the same app ID and a compatible signature. Re-enter keys when migrating between apps or changing endpoints. Settings hides saved keys.
