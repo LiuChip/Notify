@@ -64,6 +64,7 @@ class SettingsFragment : Fragment() {
             startActivity(Intent(requireContext(), LogViewerActivity::class.java))
         }
         view.findViewById<View>(R.id.storageUsageButton).setOnClickListener { showStorageUsage() }
+        view.findViewById<View>(R.id.legacyMemosButton).setOnClickListener { backup.importLegacy() }
         view.findViewById<View>(R.id.applicationBackupButton).setOnClickListener { backup.show() }
         view.findViewById<View>(R.id.icalExchangeButton).setOnClickListener {
             startActivity(Intent(requireContext(), IcalendarActivity::class.java))

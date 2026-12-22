@@ -41,6 +41,25 @@ internal class BackupController(private val host: Fragment) {
         if (uri != null) chooseRestore(uri)
     }
 
+    private val legacy = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val appContext = app
+            host.viewLifecycleOwner.lifecycleScope.launch {
+                val imported = withContext(Dispatchers.IO) { DataImporter.importLegacyMemos(appContext, uri) }
+                toast(if (imported) R.string.backup_legacy_memos_success else R.string.backup_legacy_memos_failure)
+            }
+        }
+    }
+
+    fun importLegacy() {
+        dialog().setTitle(R.string.settings_import_legacy_memos)
+            .setMessage(R.string.legacy_memos_warning)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                legacy.launch(arrayOf("text/plain", "application/zip", "application/octet-stream"))
+            }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
     fun show() {
         dialog().setTitle(R.string.app_backup_title)
             .setMessage(compatibility + "\n\n" + text(R.string.app_backup_scope) +

@@ -58,23 +58,28 @@ object DataImporter {
     }
 
     fun importLegacyMemos(context: Context, sourceUri: Uri): Boolean = try {
-        val text = requireNotNull(context.contentResolver.openInputStream(sourceUri)).buffered().use { input ->
-            input.mark(4)
-            val isZip = input.read() == 'P'.code && input.read() == 'K'.code
-            input.reset()
-            if (isZip) readLegacyZip(input) else readLegacyText(input)
-        }
-        require(MemoParser.splitMemos(text).any { memo ->
-            val lines = memo.lines()
-            MemoParser.extract(lines, MemoParser.FIELD_SUMMARY) != null ||
-                MemoParser.extract(lines, MemoParser.FIELD_CONTENT) != null
-        })
+        val text = requireNotNull(context.contentResolver.openInputStream(sourceUri)).use(::readLegacyMemos)
         val graph = HomeActivity.graphFor(context)
         com.example.qqaihelper.data.LegacyMemoMigrator(context, graph.helper, graph.clock).importText(text)
         true
     } catch (error: Exception) {
         AppLogger.e("旧备忘导入失败: ${error.javaClass.simpleName}")
         false
+    }
+
+    /** The pre-SQLite exporter included all preferences, including credentials. Read only the memos. */
+    internal fun readLegacyMemos(source: java.io.InputStream): String {
+        val input = source.buffered()
+        input.mark(4)
+        val isZip = input.read() == 'P'.code && input.read() == 'K'.code
+        input.reset()
+        val text = if (isZip) readLegacyZip(input) else readLegacyText(input)
+        require(MemoParser.splitMemos(text).any { memo ->
+            val lines = memo.lines()
+            MemoParser.extract(lines, MemoParser.FIELD_SUMMARY) != null ||
+                MemoParser.extract(lines, MemoParser.FIELD_CONTENT) != null
+        })
+        return text
     }
 
     private fun readLegacyZip(input: java.io.InputStream): String {
@@ -92,7 +97,7 @@ object DataImporter {
                         require(memo == null) { "Duplicate legacy memo entry" }
                         memo = readLegacyText(zip)
                     }
-                    "prefs.json" -> drainBounded(zip)
+                    "prefs.json" -> readBounded(zip, discard = true)
                     else -> error("Unrecognized legacy backup entry")
                 }
                 zip.closeEntry()
@@ -104,18 +109,16 @@ object DataImporter {
     private fun readLegacyText(input: java.io.InputStream): String =
         Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(readBounded(input))).toString()
 
-    private fun drainBounded(input: java.io.InputStream) {
-        readBounded(input)
-    }
-
-    private fun readBounded(input: java.io.InputStream): ByteArray {
+    private fun readBounded(input: java.io.InputStream, discard: Boolean = false): ByteArray {
         val buffer = ByteArray(8192)
         val output = java.io.ByteArrayOutputStream()
+        var total = 0
         while (true) {
             val size = input.read(buffer)
             if (size < 0) break
-            require(output.size() + size <= MAX_LEGACY_ENTRY_BYTES) { "Legacy memo input is too large" }
-            output.write(buffer, 0, size)
+            total += size
+            require(total <= MAX_LEGACY_ENTRY_BYTES) { "Legacy memo input is too large" }
+            if (!discard) output.write(buffer, 0, size)
         }
         return output.toByteArray()
     }

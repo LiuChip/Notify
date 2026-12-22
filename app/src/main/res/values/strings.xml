@@ -551,6 +551,7 @@
     <string name="schedule_task_done_named">完成任务，%1$s</string>
     <string name="schedule_loading">正在加载日程…</string>
     <string name="schedule_load_retry">日程加载失败，点按重试</string>
+    <string name="legacy_memos_warning">仅合并旧备忘。请优先选择 memo_list.txt。旧 ZIP 中的设置可能包含密钥，Notify 会跳过这些设置。请勿分享原始 ZIP。</string>
     <string name="schedule_heading">日程与待办</string>
     <string name="schedule_subheading">安排每天要做的事</string>
     <string name="schedule_drafts">草稿箱</string>

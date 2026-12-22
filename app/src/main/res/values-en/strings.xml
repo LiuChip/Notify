@@ -551,6 +551,7 @@
     <string name="schedule_task_done_named">Complete task, %1$s</string>
     <string name="schedule_loading">Loading schedule…</string>
     <string name="schedule_load_retry">Could not load schedule. Tap to retry.</string>
+    <string name="legacy_memos_warning">Only legacy memos will be merged. Choose memo_list.txt when available. Older ZIP archives may contain keys in settings, which Notify skips. Keep the original ZIP private.</string>
     <string name="schedule_heading">Schedule</string>
     <string name="schedule_subheading">Plan your day</string>
     <string name="schedule_drafts">Drafts</string>

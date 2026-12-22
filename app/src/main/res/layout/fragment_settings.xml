@@ -181,6 +181,15 @@
                     />
 
                 <com.google.android.material.button.MaterialButton
+                    android:id="@+id/legacyMemosButton"
+                    style="@style/Widget.Notify.SettingsAction"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_import_legacy_memos"
+                    app:icon="@drawable/ic_receipt"
+                    app:iconGravity="textStart" />
+
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/storageUsageButton"
                     style="@style/Widget.Notify.SettingsAction"
                     android:layout_width="match_parent"

@@ -7,6 +7,21 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+// A separate unsigned APK for installations that predate Notify and have no reachable exporter.
+// Never reuse Notify's signing configuration for the old application identity.
+val legacyExport = providers.gradleProperty("legacyExport").orNull == "true"
+val acceptanceTarget = providers.gradleProperty("acceptanceTarget").orNull
+if (legacyExport) {
+    require(acceptanceTarget == null) { "Legacy export and acceptance targets cannot be combined" }
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/legacy-export"))
+    androidComponents.beforeVariants { variant ->
+        if (variant.buildType != "release") variant.enable = false
+    }
+    tasks.matching { it.name == "bundleRelease" || it.name == "installRelease" }.configureEach {
+        doFirst { error("The legacy exporter is for manual offline signing and APK installation only") }
+    }
+}
+
 // ===== Release 签名配置 =====
 // 从 local.properties 读取（该文件已 gitignore，不入库）。
 // CI 环境没有该文件时 hasSigningConfig=false，构建照常进行（只是不生成签名包）。
@@ -14,7 +29,8 @@ val keystoreProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-val hasSigningConfig =
+val hasSigningConfig = !legacyExport &&
+    !keystoreProps.getProperty("RELEASE_KEY_ALIAS").isNullOrBlank() &&
     !keystoreProps.getProperty("RELEASE_STORE_FILE").isNullOrBlank() &&
     !keystoreProps.getProperty("RELEASE_STORE_PASSWORD").isNullOrBlank() &&
     !keystoreProps.getProperty("RELEASE_KEY_PASSWORD").isNullOrBlank()
@@ -63,6 +79,15 @@ if (termuxPayload != null) {
 }
 
 android {
+    if (legacyExport) {
+        sourceSets.getByName("main") {
+            manifest.srcFile("src/legacyExport/AndroidManifest.xml")
+            kotlin.srcDir("src/legacyExport/java")
+        }
+    } else if (acceptanceTarget == "automation") {
+        sourceSets.getByName("debug").kotlin.srcDir("src/legacyExport/java")
+        sourceSets.getByName("androidTest").kotlin.srcDir("src/legacyExportAndroidTest/java")
+    }
     sourceSets.getByName("main").assets.srcDir("src/main/python")
     sourceSets.getByName("debug").assets.srcDir("src/debug/python")
     if (termuxPayload != null) {
@@ -92,6 +117,7 @@ android {
 
     defaultConfig {
         applicationId = "com.github.liuchip.notify"
+        if (legacyExport) applicationId = "com.example.qqaihelper"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 37
@@ -122,7 +148,7 @@ android {
     buildTypes {
         debug {
             // Instrumentation owns its database and may finish activities between tests.
-            when (val target = providers.gradleProperty("acceptanceTarget").orNull) {
+            when (val target = acceptanceTarget) {
                 null -> Unit
                 "manual", "automation" -> {
                     applicationIdSuffix = if (target == "manual") ".acceptance" else ".automation"
