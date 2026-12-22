@@ -22,6 +22,7 @@ import com.example.qqaihelper.localllm.LocalLlmManager
 import com.example.qqaihelper.localllm.PluginManager
 import com.example.qqaihelper.data.StorageUsage
 import com.example.qqaihelper.ui.ImageModelSettingsDialog
+import com.google.android.material.color.MaterialColors
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -269,6 +270,9 @@ class AiOptionsActivity : BaseActivity() {
 
     // ==================== 插件列表 ====================
 
+    private fun themeColor(attribute: Int, fallbackColor: Int): Int =
+        MaterialColors.getColor(this, attribute, fallbackColor)
+
     private fun rebuildPluginList() {
         llPluginList.removeAllViews()
         val ctx = applicationContext
@@ -296,13 +300,21 @@ class AiOptionsActivity : BaseActivity() {
             val title = TextView(this).apply {
                 text = (if (isCurrent) "✅ " else "○ ") + p.name
                 textSize = 14f
-                setTextColor(if (isCurrent) 0xFF1976D2.toInt() else 0xFF212121.toInt())
+                setTextColor(
+                    if (isCurrent) {
+                        themeColor(com.google.android.material.R.attr.colorPrimary, 0xFF6750A4.toInt())
+                    } else {
+                        themeColor(com.google.android.material.R.attr.colorOnSurface, 0xFF1D1B20.toInt())
+                    }
+                )
                 setTypeface(null, android.graphics.Typeface.BOLD)
             }
             val sub = TextView(this).apply {
                 text = "id=" + p.id + " · v" + p.version + " · " + p.abi + " · " + PluginManager.humanSize(p.sizeBytes)
                 textSize = 11f
-                setTextColor(0xFF757575.toInt())
+                setTextColor(
+                    themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFF49454F.toInt())
+                )
             }
             val actions = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -450,14 +462,16 @@ class AiOptionsActivity : BaseActivity() {
             text = model.description + "\n\n" + ModelCatalog.humanSize(model.sizeBytes) +
                 "\nSHA-256: " + model.sha256.take(16) + "…"
             textSize = 13f
-            setTextColor(0xFF424242.toInt())
+            setTextColor(
+                themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFF49454F.toInt())
+            )
         }
         container.addView(info)
 
         val threadLabel = TextView(ctx).apply {
             text = getString(R.string.ai_download_threads_label, ModelDownloader.MIN_THREADS, ModelDownloader.MAX_THREADS)
             textSize = 13f
-            setTextColor(0xFF212121.toInt())
+            setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, 0xFF1D1B20.toInt()))
             setPadding(0, 28, 0, 0)
         }
         container.addView(threadLabel)
@@ -678,13 +692,15 @@ class AiOptionsActivity : BaseActivity() {
             val title = TextView(this).apply {
                 text = (if (already) "✅ " else "📦 ") + f.name + (if (already) getString(R.string.ai_scan_installed_tag) else "")
                 textSize = 14f
-                setTextColor(0xFF212121.toInt())
+                setTextColor(themeColor(com.google.android.material.R.attr.colorOnSurface, 0xFF1D1B20.toInt()))
                 setTypeface(null, android.graphics.Typeface.BOLD)
             }
             val sub = TextView(this).apply {
                 text = f.zipFile.name + " · v" + f.version + " · " + f.abi + " · " + PluginManager.humanSize(f.sizeBytes)
                 textSize = 11f
-                setTextColor(0xFF757575.toInt())
+                setTextColor(
+                    themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFF49454F.toInt())
+                )
             }
             row.addView(title)
             row.addView(sub)

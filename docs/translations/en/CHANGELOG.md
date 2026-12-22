@@ -56,6 +56,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ### Changed
 
 - Unified adaptive launcher icons on Android 8 and later with legacy system bitmaps around the same Material 3 message-card design.
+- Aligned local-model settings and diagnostic logs with Material 3 color roles and shared card styling, including system light and dark themes.
 - Measure text-model connection, first output, subsequent idle time, and total request time separately. Start the idle timer after receiving a reasoning, answer, or tool-call chunk. Do not treat a partial answer as complete if the model disconnects or reports incomplete generation.
 - Measure chat request size in actual UTF-8 bytes. When over budget, remove the oldest complete history turns while retaining the current question and this turn’s tool calls and results. If the request remains too large, ask the user to shorten the input.
 - After changing the model endpoint or clearing a key, notification filtering, schedule analysis, and tool learning use the new configuration on the next request.

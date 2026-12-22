@@ -56,6 +56,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) y este
 ### Cambiado
 
 - Se unificaron los iconos adaptables del launcher en Android 8 y versiones posteriores con las imágenes de sistemas antiguos mediante el mismo diseño de tarjetas de mensajes de Material 3.
+- Se armonizaron la configuración del modelo local y los registros de diagnóstico con los roles de color y el estilo de tarjeta compartido de Material 3, respetando los temas claro y oscuro del sistema.
 - Se miden por separado la conexión con el modelo de texto, la primera salida, los siguientes periodos de inactividad y el tiempo total de solicitud. El temporizador de inactividad comienza al recibir un fragmento de razonamiento, respuesta o llamada a herramienta. Si el modelo se desconecta o informa de una generación incompleta, una respuesta parcial ya no se considera completa.
 - El tamaño de las solicitudes de chat se calcula en bytes UTF-8 reales. Al superar el límite, se eliminan los turnos completos más antiguos del historial y se conservan la pregunta actual, las llamadas a herramientas de este turno y sus resultados. Si la solicitud sigue siendo demasiado grande, se pide al usuario que acorte el texto.
 - Tras cambiar el endpoint del modelo o borrar una clave, el filtrado de notificaciones, el análisis de agenda y el aprendizaje de herramientas usan la nueva configuración en la siguiente solicitud.
