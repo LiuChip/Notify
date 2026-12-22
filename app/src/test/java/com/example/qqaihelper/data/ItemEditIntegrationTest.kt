@@ -163,6 +163,40 @@ class ItemEditIntegrationTest {
     }
 
     @Test
+    fun deletingAnItemMovesItToRecycleBinAndUndoRestoresIt() {
+        val original = createItem()
+        val editor = open(original.id)
+        await { editor.state.value.draft != null || editor.state.value.error != null }
+
+        editor.setTitle("Unsaved draft")
+        assertEquals(original.title, editor.state.value.persistedTitle)
+        editor.delete()
+        await { editor.state.value.deleted || editor.state.value.error != null }
+
+        assertEquals(null, editor.state.value.error)
+        assertEquals(original.id, editor.state.value.deletedItemId)
+        editor.setTitle("Post-delete edit")
+        editor.save()
+        assertEquals("Unsaved draft", editor.state.value.draft?.title)
+        assertEquals(false, editor.state.value.saving)
+        assertEquals(false, graph.items.deleteAvailable(original.id, now + 1))
+        assertEquals(original.title, graph.recycleBin.list().single().title)
+        assertEquals(false, graph.items.search(original.title).any { it.id == original.id })
+        assertEquals(original.id, graph.recycleBin.list().single().id)
+        assertEquals(true, graph.recycleBin.restore(original.id, now + 1))
+        assertEquals(null, graph.items.get(original.id)?.deletedAt)
+        assertEquals(true, graph.items.search(original.title).any { it.id == original.id })
+    }
+
+    @Test
+    fun staleDeletionConfirmationCannotRemoveRenamedItem() {
+        val original = createItem()
+        assertEquals(false, graph.items.deleteAvailable(original.id, now, "Different title"))
+        assertEquals(null, graph.items.get(original.id)?.deletedAt)
+        assertEquals(true, graph.recycleBin.list().isEmpty())
+    }
+
+    @Test
     fun cancelingOrInvalidatingDraftEditorKeepsProposalPendingAndWritesNothing() {
         val draftId = graph.drafts.insertDraft(
             "NOTIFICATION", "unclear reminder",
@@ -580,6 +614,25 @@ class ItemEditIntegrationTest {
         val localDay = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val nextSunday = localDay.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY))
         assertEquals(nextSunday.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1, editor.state.value.draft?.due)
+    }
+
+    @Test
+    fun longRowsBoundPreviewsAndClearRecycledNotes() {
+        val themed = androidx.appcompat.view.ContextThemeWrapper(context, com.example.qqaihelper.R.style.Theme_QQAIHelper)
+        val holder = com.example.qqaihelper.ui.ScheduleItemAdapter({ _, _ -> })
+            .onCreateViewHolder(android.widget.FrameLayout(themed), 0)
+        val item = createItem().copy(type = ItemType.TASK, title = "Long title ".repeat(45), content = "Notes ".repeat(120))
+        holder.bind(item, { _, _ -> }, null)
+        val title = holder.itemView.findViewById<android.widget.TextView>(com.example.qqaihelper.R.id.scheduleItemTitle)
+        val note = holder.itemView.findViewById<android.widget.TextView>(com.example.qqaihelper.R.id.scheduleItemNote)
+        assertEquals(2, title.maxLines)
+        assertEquals(2, note.maxLines)
+        assertEquals(item.content?.trim(), note.text.toString())
+        assertEquals(true, holder.itemView.findViewById<android.widget.CheckBox>(
+            com.example.qqaihelper.R.id.scheduleItemDone).contentDescription.contains(item.title))
+        holder.bind(item.copy(content = null), { _, _ -> }, null)
+        assertEquals(android.view.View.GONE, note.visibility)
+        assertEquals("", note.text.toString())
     }
 
     @Test

@@ -11,6 +11,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.setPadding
 import androidx.lifecycle.lifecycleScope
@@ -48,6 +49,19 @@ class SubtaskActivity : AppCompatActivity() {
     private var parentReminderSpecs = emptyList<ReminderStore.Spec>()
     private val pending = mutableListOf<PendingChild>()
     private var suggesting = false
+    private var pendingEditorChild: Pair<Long, Int>? = null
+
+    private val editChildLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val deletedId = result.data?.getLongExtra(ItemEditActivity.EXTRA_DELETED_ITEM_ID, 0L) ?: 0L
+        val deletedChild = pendingEditorChild
+        pendingEditorChild = null
+        refreshChildren()
+        if (result.resultCode == android.app.Activity.RESULT_OK && deletedId > 0L && deletedChild?.first == deletedId) {
+            showChildUndo(deletedId, deletedChild.second)
+        }
+    }
 
     private data class PendingChild(
         var title: String,
@@ -73,6 +87,10 @@ class SubtaskActivity : AppCompatActivity() {
         setContentView(R.layout.activity_subtasks)
         title = getString(R.string.subtasks_title)
         parentId = savedInstanceState?.getLong(STATE_PARENT) ?: intent.getLongExtra(EXTRA_PARENT_ID, 0)
+        if (savedInstanceState != null) {
+            val childId = savedInstanceState.getLong(STATE_EDIT_CHILD_ID, 0L)
+            if (childId > 0L) pendingEditorChild = childId to savedInstanceState.getInt(STATE_EDIT_CHILD_ORDER, 0)
+        }
         if (savedInstanceState != null) pending.addAll(decodeDrafts(savedInstanceState.getString(STATE_DRAFTS).orEmpty()))
         findViewById<MaterialButton>(R.id.subtasksSuggest).setOnClickListener { suggest() }
         findViewById<MaterialButton>(R.id.subtasksAdd).setOnClickListener {
@@ -89,6 +107,10 @@ class SubtaskActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putLong(STATE_PARENT, parentId)
         outState.putString(STATE_DRAFTS, encodeDrafts())
+        pendingEditorChild?.let { (id, order) ->
+            outState.putLong(STATE_EDIT_CHILD_ID, id)
+            outState.putInt(STATE_EDIT_CHILD_ORDER, order)
+        }
         super.onSaveInstanceState(outState)
     }
 
@@ -162,7 +184,10 @@ class SubtaskActivity : AppCompatActivity() {
                 isClickable = true
                 isFocusable = true
                 contentDescription = getString(R.string.subtasks_edit) + " " + (index + 1) + ": " + child.title
-                setOnClickListener { startActivity(ItemEditActivity.createIntent(this@SubtaskActivity, child.id)) }
+                setOnClickListener {
+                    pendingEditorChild = child.id to index
+                    editChildLauncher.launch(ItemEditActivity.createIntent(this@SubtaskActivity, child.id))
+                }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             header.addView(CheckBox(this).apply {
                 text = getString(R.string.subtasks_done)
@@ -209,15 +234,19 @@ class SubtaskActivity : AppCompatActivity() {
                 if (repository.delete(parentId, childId, graph.clock.now())) {
                     scheduler.reconcile(childId)
                     refreshChildren()
-                    Snackbar.make(findViewById(R.id.subtasksRoot), R.string.subtasks_deleted, Snackbar.LENGTH_LONG)
-                        .setAction(R.string.subtasks_restore) {
-                            if (restoreChild(childId, oldOrder)) {
-                                scheduler.reconcile(childId)
-                                refreshChildren()
-                                status(getString(R.string.subtasks_restored))
-                            } else status(getString(R.string.subtasks_undo_failed))
-                        }.show()
+                    showChildUndo(childId, oldOrder)
                 }
+            }.show()
+    }
+
+    private fun showChildUndo(childId: Long, oldOrder: Int) {
+        Snackbar.make(findViewById(R.id.subtasksRoot), R.string.subtasks_deleted, Snackbar.LENGTH_LONG)
+            .setAction(R.string.subtasks_restore) {
+                if (restoreChild(childId, oldOrder)) {
+                    val synced = runCatching { scheduler.reconcile(childId) }.isSuccess
+                    refreshChildren()
+                    status(getString(if (synced) R.string.subtasks_restored else R.string.recycle_bin_restore_reminder_pending))
+                } else status(getString(R.string.subtasks_undo_failed))
             }.show()
     }
 
@@ -559,6 +588,8 @@ class SubtaskActivity : AppCompatActivity() {
         const val EXTRA_PARENT_ID = "parentId"
         private const val STATE_PARENT = "stateParent"
         private const val STATE_DRAFTS = "stateDrafts"
+        private const val STATE_EDIT_CHILD_ID = "stateEditChildId"
+        private const val STATE_EDIT_CHILD_ORDER = "stateEditChildOrder"
         private const val MAX_CHILDREN = 20
         private const val DAY_MILLIS = 24 * 60 * 60 * 1_000L
         private const val HOUR_MILLIS = 60 * 60 * 1_000L

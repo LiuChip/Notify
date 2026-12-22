@@ -293,25 +293,28 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
 
     /** 软删除（置 deleted_at，物理行保留，审计与回滚依赖它）。 */
     fun softDelete(id: Long, now: Long) {
+        check(deleteAvailable(id, now)) { "Item $id unavailable for softDelete" }
+    }
+
+    /** Check availability and the confirmed title under the same lock as the history write. */
+    internal fun deleteAvailable(id: Long, now: Long, expectedTitle: String? = null): Boolean {
         val db = helper.writableDatabase
-        db.inTransaction {
-            val eventId = eventIdOf(db, id)
-            val before = load(db, id)
+        return db.inTransaction {
+            val before = load(db, id) ?: return@inTransaction false
+            if (before.deletedAt != null || before.mergedInto != null ||
+                (expectedTitle != null && expectedTitle != before.title)
+            ) return@inTransaction false
             val isoNow = ScheduleTime.iso(now)
             val values = ContentValues().apply {
                 put("deleted_at", isoNow)
                 put("updated_at", isoNow)
             }
-            val updated = db.update("item", values, "id = ?", arrayOf(id.toString()))
-            check(updated == 1) { "Item $id not found for softDelete" }
-            EventArchiveRefresher.refresh(db, eventId, now)
-            db.rawQuery("SELECT * FROM item WHERE id = ?", arrayOf(id.toString())).use {
-                if (it.moveToFirst()) {
-                    val after = mapItem(it)
-                    ReminderStore.record(db, after, now)
-                    before?.let { old -> recordHistory(db, after, "deleted", old, after, now) }
-                }
-            }
+            check(db.update("item", values, "id = ?", arrayOf(id.toString())) == 1)
+            EventArchiveRefresher.refresh(db, before.eventId, now)
+            val after = checkNotNull(load(db, id))
+            ReminderStore.record(db, after, now)
+            recordHistory(db, after, "deleted", before, after, now)
+            true
         }
     }
 

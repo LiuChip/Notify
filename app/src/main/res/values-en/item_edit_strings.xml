@@ -25,6 +25,10 @@
     <string name="item_edit_uncategorized">Uncategorized</string>
     <string name="item_edit_content">Content</string>
     <string name="item_edit_save">Save</string>
+    <string name="item_edit_delete">Move to recycle bin</string>
+    <string name="item_edit_delete_title">Move this item to the recycle bin?</string>
+    <string name="item_edit_delete_message">“%1$s” will remain in the recycle bin for 30 days and can be restored.</string>
+    <string name="item_edit_delete_failed">Could not delete this item. Please try again.</string>
     <string name="item_edit_close">Cancel</string>
     <string name="item_edit_loading">Loading item…</string>
     <string name="item_edit_saving">Saving…</string>

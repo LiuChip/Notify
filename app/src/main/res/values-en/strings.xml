@@ -105,6 +105,10 @@
     <string name="schedule_undo_ai">Undo AI</string>
     <string name="schedule_undo_ai_done">Undid %1$d AI-created item(s)</string>
     <string name="schedule_undo_ai_none">No AI items to undo</string>
+    <string name="schedule_item_deleted">Item moved to the recycle bin</string>
+    <string name="schedule_undo_delete">Undo</string>
+    <string name="schedule_delete_undo_done">Item restored</string>
+    <string name="schedule_delete_undo_failed">Could not undo. Check the recycle bin in Settings.</string>
     <string name="reminder_inexact_title">Reminder may be approximate</string>
     <string name="reminder_inexact_message">Exact-alarm access is unavailable. This reminder uses a system-approved approximate time and may be delayed.</string>
     <string name="input_placeholder">Input (placeholder) — text input and unified analysis land in Task 12</string>
@@ -544,4 +548,11 @@
     <string name="ical_no_end">No end time</string>
     <string name="ical_changed">Data changed after preview. Reopen and preview the file again.</string>
     <string name="ical_invalid">Could not read or save the calendar file</string>
+    <string name="schedule_task_done_named">Complete task, %1$s</string>
+    <string name="schedule_loading">Loading schedule…</string>
+    <string name="schedule_load_retry">Could not load schedule. Tap to retry.</string>
+    <string name="schedule_heading">Schedule</string>
+    <string name="schedule_subheading">Plan your day</string>
+    <string name="schedule_drafts">Drafts</string>
+    <string name="schedule_new_item">New</string>
 </resources>

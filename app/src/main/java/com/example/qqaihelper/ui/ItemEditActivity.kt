@@ -97,6 +97,15 @@ class ItemEditActivity : AppCompatActivity() {
                     .setPositiveButton(android.R.string.ok) { _, _ -> viewModel.save() }.show()
             } else viewModel.save()
         }
+        findViewById<View>(R.id.itemEditDelete).setOnClickListener {
+            val title = viewModel.state.value.persistedTitle ?: return@setOnClickListener
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.item_edit_delete_title)
+                .setMessage(getString(R.string.item_edit_delete_message, title))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.item_edit_delete) { _, _ -> viewModel.delete() }
+                .show()
+        }
         findViewById<View>(R.id.itemEditDate).setOnClickListener { showPicker(ItemEditPickerDialog.DATE) }
         findViewById<View>(R.id.itemEditTime).setOnClickListener { showPicker(ItemEditPickerDialog.TIME) }
         findViewById<View>(R.id.itemEditConfirmDue).setOnClickListener { showPicker(ItemEditPickerDialog.SHORTCUT) }
@@ -137,7 +146,13 @@ class ItemEditActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.state.collect { state ->
                     back.isEnabled = state.saving
-                    if (state.saved) {
+                    if (state.deleted) {
+                        if (state.reminderFailed) {
+                            Toast.makeText(this@ItemEditActivity, R.string.item_edit_reminder_failed, Toast.LENGTH_LONG).show()
+                        }
+                        setResult(RESULT_OK, Intent().putExtra(EXTRA_DELETED_ITEM_ID, requireNotNull(state.deletedItemId)))
+                        finish()
+                    } else if (state.saved) {
                         if (state.reminderFailed) {
                             Toast.makeText(this@ItemEditActivity, R.string.item_edit_reminder_failed, Toast.LENGTH_LONG).show()
                         }
@@ -164,6 +179,8 @@ class ItemEditActivity : AppCompatActivity() {
         val draft = state.draft
         findViewById<View>(R.id.itemEditForm).isVisible = draft != null
         findViewById<View>(R.id.itemEditSave).isVisible = draft != null
+        findViewById<View>(R.id.itemEditDelete).isVisible = itemId > 0L && draft != null && state.changeTarget == null
+        findViewById<View>(R.id.itemEditDelete).isEnabled = !state.saving
         findViewById<View>(R.id.itemEditClose).isEnabled = !state.saving
         val message = when (state.error) {
             ItemEditViewModel.Error.UNAVAILABLE -> R.string.item_edit_unavailable
@@ -177,6 +194,7 @@ class ItemEditActivity : AppCompatActivity() {
             ItemEditViewModel.Error.REMINDER_REQUIRED -> R.string.item_edit_reminder_required
             ItemEditViewModel.Error.REMINDER_PAST -> R.string.item_edit_reminder_past
             ItemEditViewModel.Error.SAVE -> R.string.item_edit_save_failed
+            ItemEditViewModel.Error.DELETE -> R.string.item_edit_delete_failed
             else -> R.string.item_edit_loading.takeIf { draft == null }
         }
         findViewById<TextView>(R.id.itemEditStatus).apply {
@@ -437,6 +455,7 @@ class ItemEditActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_ITEM_ID = "item_id"
+        const val EXTRA_DELETED_ITEM_ID = "deleted_item_id"
         private const val EXTRA_DRAFT_ID = "draft_id"
         private const val EXTRA_CHANGE_TARGET = "change_target"
         private const val EXTRA_CONFIRM_INFERRED = "confirm_inferred"

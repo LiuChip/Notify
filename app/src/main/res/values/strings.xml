@@ -105,6 +105,10 @@
     <string name="schedule_undo_ai">撤销AI</string>
     <string name="schedule_undo_ai_done">已撤销 %1$d 条 AI 创建的条目</string>
     <string name="schedule_undo_ai_none">没有可撤销的 AI 条目</string>
+    <string name="schedule_item_deleted">事项已移入回收站</string>
+    <string name="schedule_undo_delete">撤销删除</string>
+    <string name="schedule_delete_undo_done">事项已恢复</string>
+    <string name="schedule_delete_undo_failed">无法撤销删除。请在设置中的回收站查看。</string>
     <string name="reminder_inexact_title">提醒可能不精准</string>
     <string name="reminder_inexact_message">未获精确闹钟权限，此提醒将使用系统允许的近似时间，可能延后。</string>
     <string name="input_placeholder">录入页（占位）—— 批 1 任务 12 接入文字录入与统一分析</string>
@@ -544,4 +548,11 @@
     <string name="ical_no_end">无结束时间</string>
     <string name="ical_changed">预览后数据已变化，请重新选择并预览文件</string>
     <string name="ical_invalid">无法读取或保存日历文件</string>
+    <string name="schedule_task_done_named">完成任务，%1$s</string>
+    <string name="schedule_loading">正在加载日程…</string>
+    <string name="schedule_load_retry">日程加载失败，点按重试</string>
+    <string name="schedule_heading">日程与待办</string>
+    <string name="schedule_subheading">安排每天要做的事</string>
+    <string name="schedule_drafts">草稿箱</string>
+    <string name="schedule_new_item">新建</string>
 </resources>

@@ -20,6 +20,8 @@
 
             <TextView
                 android:id="@+id/eventTitle"
+                android:maxLines="2"
+                android:ellipsize="end"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"

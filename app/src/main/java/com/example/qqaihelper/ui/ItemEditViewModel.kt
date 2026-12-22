@@ -59,8 +59,10 @@ class ItemEditViewModel(
         val error: Error? = null,
         val saving: Boolean = false,
         val saved: Boolean = false,
+        val persistedTitle: String? = null,
         val reminderFailed: Boolean = false,
         val savedItemId: Long? = null,
+        val deletedItemId: Long? = null,
         val windowStart: Long? = null,
         val createsEventByDefault: Boolean = false,
         val reminders: List<ReminderStore.Reminder> = emptyList(),
@@ -69,9 +71,11 @@ class ItemEditViewModel(
         val changeHistory: List<ItemChangeHistory> = emptyList(),
         val changeKind: NotificationChangeKind? = null,
         val changeTarget: Item? = null,
-    )
+    ) {
+        val deleted: Boolean get() = deletedItemId != null
+    }
 
-    enum class Error { UNAVAILABLE, INVALID_PROPOSAL, LOAD, TITLE, DUE, PAST, EVENT, CONFLICT, RECURRENCE, REMINDER_REQUIRED, REMINDER_PAST, SAVE }
+    enum class Error { UNAVAILABLE, INVALID_PROPOSAL, LOAD, TITLE, DUE, PAST, EVENT, CONFLICT, RECURRENCE, REMINDER_REQUIRED, REMINDER_PAST, SAVE, DELETE }
     enum class Shortcut { TODAY, TOMORROW, WEEK, MONTH, SIX_MONTHS }
 
     private val scheduler = ReminderScheduler(graph.appContextValue)
@@ -95,6 +99,7 @@ class ItemEditViewModel(
                     } else {
                         State(
                             draft = item.toDraft(), events = graph.events.listWithSummary(), dueRaw = item.dueRaw,
+                            persistedTitle = item.title,
                             reminders = ReminderStore.list(graph.helper.readableDatabase, item.id)
                                 .filter { it.status in setOf("scheduled", "paused") },
                             sourceApp = item.sourceApp,
@@ -164,10 +169,33 @@ class ItemEditViewModel(
         setDue(date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1)
     }
 
+    fun delete() {
+        val current = mutableState.value
+        if (itemId <= 0L || current.saving || current.saved || current.deleted || current.draft == null || current.changeTarget != null) return
+        mutableState.value = current.copy(saving = true, error = null)
+        viewModelScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    val title = current.persistedTitle ?: return@withContext current.copy(error = Error.UNAVAILABLE)
+                    if (!graph.items.deleteAvailable(itemId, graph.clock.now(), title)) {
+                        return@withContext current.copy(error = Error.UNAVAILABLE)
+                    }
+                    val reminderFailed = runCatching { scheduler.reconcile(itemId) }.isFailure
+                    current.copy(deletedItemId = itemId, reminderFailed = reminderFailed)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                current.copy(error = Error.DELETE)
+            }
+            mutableState.value = result.copy(saving = false)
+        }
+    }
+
     fun save() {
         val current = mutableState.value
         val draft = current.draft ?: return
-        if (current.saving || current.saved) return
+        if (current.saving || current.saved || current.deleted) return
         val baseline = requireNotNull(savedState.get<Bundle>(BASELINE_KEY)).toDraft()
         val cancel = current.changeKind == NotificationChangeKind.CANCEL
         if (!cancel && (draft.title.isBlank() || (draft.due == null && draft.type != ItemType.TASK))) {
@@ -385,7 +413,7 @@ class ItemEditViewModel(
 
     private fun change(transform: Draft.() -> Draft) {
         val current = mutableState.value
-        if (current.saving || current.saved) return
+        if (current.saving || current.saved || current.deleted) return
         val updated = current.draft?.transform() ?: return
         if (updated == current.draft) return
         savedState[DRAFT_KEY] = updated.toBundle()

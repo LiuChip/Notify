@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="today_loading">Today’s plans are loading…</string>
+    <string name="today_load_failed">Today’s plans could not be loaded</string>
+    <string name="today_retry">Try again</string>
+    <string name="today_nothing_due">Today is clear</string>
+    <string name="today_all_finished">Today’s plans are complete</string>
+    <string name="today_tomorrow_preview">Tomorrow at a glance</string>
+    <string name="today_tomorrow_empty">Nothing planned for tomorrow</string>
+    <string name="today_tomorrow_count">Plans for tomorrow · %1$d</string>
+    <string name="today_first_item">First up · %1$s</string>
+    <string name="today_evening_review">Evening review</string>
+    <string name="today_weekly_review">Weekly review</string>
+    <string name="today_review_empty">No tasks due or events ending today</string>
+    <string name="today_week_empty">No tasks due or events ending in the past seven days</string>
+    <string name="today_review_stats">Tasks due today · %1$d/%2$d complete\nEvents ending today · %3$d</string>
+    <string name="today_week_stats">Tasks due in the past seven days · %1$d/%2$d complete\nEvents ending in that period · %3$d</string>
+    <string name="today_earlier_title">Overdue from earlier days</string>
+    <string name="today_earlier_count">Tasks still open · %1$d</string>
+    <string name="today_review_error">Review unavailable</string>
+    <string name="today_review_schedules">Events ending today · %1$d</string>
+    <string name="today_week_schedules">Events ending in the past seven days · %1$d</string>
+</resources>

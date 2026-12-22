@@ -2,6 +2,7 @@ package com.example.qqaihelper
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
@@ -29,7 +30,7 @@ import kotlinx.coroutines.launch
  *
  * 职责边界：
  * - 只负责五栏导航（今日/日程/AI 对话/工具/设置）与 fragment 容器切换，
- *   不承载业务 UI；各栏内容由对应 Fragment 自行实现（当前为占位壳）；
+ *   不承载业务 UI；各栏内容由对应 Fragment 自行实现；
  * - 生命周期注意（继承自批 0 任务 7）：
  *   - AppLogger 在此初始化（用户打开 App 后最先到达的页面）；
  *   - 应用语言也在此恢复（AppCompatDelegate 中用户上次的选择）；
@@ -49,8 +50,9 @@ class HomeActivity : BaseActivity() {
         setContentView(R.layout.activity_home)
         val root = findViewById<View>(R.id.homeRoot)
         WindowInsetsControllerCompat(window, root).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
+            val light = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             applySystemBarInsets(view, insets)

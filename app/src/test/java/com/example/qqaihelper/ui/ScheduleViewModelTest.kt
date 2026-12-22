@@ -79,6 +79,16 @@ class ScheduleViewModelTest {
     }
 
     @Test
+    fun groupsFollowTheirNextOccurrenceEvenWhenUncategorized() {
+        val event = graph.events.create(event("Trip"), NOW)
+        val later = graph.items.create(item("Evening", event), NOW)
+        val firstDue = ScheduleTime.iso(NOW + 1000)
+        val earlier = graph.items.create(item("Morning", null).copy(due = firstDue, dueAt = firstDue), NOW)
+        viewModel.loadSchedule()
+        assertEquals(listOf(earlier, later), awaitState().events.map { it.items.first().id })
+    }
+
+    @Test
     fun overdueTasksSurviveMidnightAndReopeningButPastSchedulesStayHistory() {
         val zone = ZoneId.of("America/New_York")
         val midnight = java.time.LocalDate.of(2026, 11, 2).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -389,6 +399,20 @@ class ScheduleViewModelTest {
         assertEquals("matching", viewModel.uiState.value?.searchQuery)
         assertEquals(true, viewModel.uiState.value?.hasDateFilter)
         assertEquals(listOf(added), viewModel.uiState.value?.searchResults?.map { it.id })
+    }
+
+    @Test
+    fun failedReadCanRetryWithTheSameFilter() {
+        val db = graph.helper.writableDatabase
+        db.execSQL("ALTER TABLE audit_log RENAME TO unavailable_audit")
+        viewModel.filterDates(NOW, FUTURE)
+        awaitCondition { viewModel.uiState.value?.loadFailed == true }
+        assertEquals(true, viewModel.uiState.value?.hasDateFilter)
+        db.execSQL("ALTER TABLE unavailable_audit RENAME TO audit_log")
+        viewModel.loadSchedule()
+        val state = awaitState()
+        assertEquals(false, state.loadFailed)
+        assertEquals(true, state.hasDateFilter)
     }
 
     @Test

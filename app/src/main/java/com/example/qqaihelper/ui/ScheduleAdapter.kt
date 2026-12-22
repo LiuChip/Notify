@@ -119,6 +119,7 @@ internal class ScheduleItemAdapter(
 
     class ItemViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         private val title: TextView = view.findViewById(R.id.scheduleItemTitle)
+        private val note: TextView = view.findViewById(R.id.scheduleItemNote)
         private val due: TextView = view.findViewById(R.id.scheduleItemDue)
         private val dueRaw: TextView = view.findViewById(R.id.scheduleItemDueRaw)
         private val type: Chip = view.findViewById(R.id.scheduleItemType)
@@ -135,6 +136,9 @@ internal class ScheduleItemAdapter(
             })
             inferred.isClickable = onItemSelected != null
             title.text = item.title
+            note.text = item.content?.trim()?.takeIf { it.isNotBlank() && it != item.title }
+            note.visibility = if (note.text.isEmpty()) View.GONE else View.VISIBLE
+            done.contentDescription = done.context.getString(R.string.schedule_task_done_named, item.title)
             due.text = item.allDayLabel() ?: item.dueAt?.let { text ->
                 runCatching {
                     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)

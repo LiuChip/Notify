@@ -5,8 +5,18 @@
     <TextView android:id="@+id/todayTitle" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:text="@string/tab_today" android:textAppearance="?attr/textAppearanceHeadlineMedium" android:textStyle="bold" />
     <TextView android:id="@+id/todaySummary" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginTop="4dp" android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:layout_marginTop="@dimen/notify_space_xs" android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:text="@string/today_loading" android:accessibilityLiveRegion="polite"
         android:textColor="?attr/colorOnSurfaceVariant" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/todayRetry"
+        style="@style/Widget.Material3.Button.OutlinedButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/notify_space_sm"
+        android:minHeight="@dimen/notify_touch_target_min"
+        android:text="@string/today_retry"
+        android:visibility="gone" />
     <androidx.recyclerview.widget.RecyclerView android:id="@+id/todayList" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="12dp" />
+        android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="@dimen/notify_space_md" />
 </LinearLayout>

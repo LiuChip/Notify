@@ -25,6 +25,10 @@
     <string name="item_edit_uncategorized">未归类</string>
     <string name="item_edit_content">内容</string>
     <string name="item_edit_save">保存</string>
+    <string name="item_edit_delete">删除并移入回收站</string>
+    <string name="item_edit_delete_title">删除此事项？</string>
+    <string name="item_edit_delete_message">“%1$s”将在 30 天内保留，可从回收站恢复。</string>
+    <string name="item_edit_delete_failed">未能删除此事项。请重试。</string>
     <string name="item_edit_close">取消</string>
     <string name="item_edit_loading">正在加载条目…</string>
     <string name="item_edit_saving">正在保存…</string>

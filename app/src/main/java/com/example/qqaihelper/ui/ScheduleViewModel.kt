@@ -27,6 +27,7 @@ data class ScheduleUiState(
     val searchQuery: String = "",
     val searchResults: List<Item>? = null,
     val hasDateFilter: Boolean = false,
+    internal val loadFailed: Boolean = false,
     internal val loaded: Boolean = false
 )
 
@@ -83,20 +84,27 @@ class ScheduleViewModel(
         val end = until
         readJob = viewModelScope.launch {
             if (debounce) delay(300)
-            _uiState.value = withContext(Dispatchers.IO) {
-                val now = graph.clock.now()
-                val searching = text.isNotBlank() || start != null || end != null
-                val results = if (searching) graph.items.search(text, start, end) else null
-                val groups = if (searching) emptyList() else loadGroups(now)
-                ScheduleUiState(
-                    events = groups,
-                    todayAudit = loadTodayAudit(now),
-                    isEmpty = results?.isEmpty() ?: groups.all { it.items.isEmpty() },
-                    searchQuery = text,
-                    searchResults = results,
-                    hasDateFilter = start != null || end != null,
-                    loaded = true
-                )
+            if (_uiState.value?.loadFailed == true) {
+                _uiState.value = ScheduleUiState(searchQuery = text, hasDateFilter = start != null || end != null)
+            }
+            _uiState.value = try {
+                withContext(Dispatchers.IO) {
+                    val now = graph.clock.now()
+                    val searching = text.isNotBlank() || start != null || end != null
+                    val results = if (searching) graph.items.search(text, start, end) else null
+                    val groups = if (searching) emptyList() else loadGroups(now)
+                    ScheduleUiState(
+                        events = groups,
+                        todayAudit = loadTodayAudit(now),
+                        isEmpty = results?.isEmpty() ?: groups.all { it.items.isEmpty() },
+                        searchQuery = text,
+                        searchResults = results,
+                        hasDateFilter = start != null || end != null,
+                        loaded = true
+                    )
+                }
+            } catch (_: android.database.SQLException) {
+                ScheduleUiState(searchQuery = text, hasDateFilter = start != null || end != null, loadFailed = true)
             }
         }
     }
@@ -127,7 +135,11 @@ class ScheduleViewModel(
                 }
             }
             itemsByEvent[null]?.let { add(group(event = null, items = it)) }
-        }
+        }.sortedWith(compareByDescending<EventGroup> { it.overdue }.thenBy {
+            // queryEffective already orders each group's entries by their next occurrence.
+            val first = it.items.first()
+            first.nextOccurrence ?: first.dueAt ?: first.due
+        })
     }
 
     fun setDone(id: Long, done: Boolean) {
