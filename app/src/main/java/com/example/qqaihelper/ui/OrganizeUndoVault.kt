@@ -1,15 +1,12 @@
 package com.example.qqaihelper.ui
 
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
+import com.example.qqaihelper.security.DeviceKey
 import android.util.AtomicFile
 import com.example.qqaihelper.agent.ChangeTransactionStore
 import java.io.File
 import java.io.FileNotFoundException
-import java.security.KeyStore
 import java.util.UUID
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
@@ -66,23 +63,11 @@ internal class OrganizeUndoVault(private val directory: File) {
         UUID.fromString(id).toString() == id
     } catch (_: IllegalArgumentException) { false }
 
-    private fun key(create: Boolean): SecretKey? = synchronized(keyLock) {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return@synchronized it }
-        if (!create) return@synchronized null
-        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build())
-        }.generateKey()
-    }
+    private fun key(create: Boolean): SecretKey? = DeviceKey.get(ALIAS, create)
 
     private companion object {
         const val ALIAS = "organizer-undo-v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_BYTES = 12
-        val keyLock = Any()
     }
 }

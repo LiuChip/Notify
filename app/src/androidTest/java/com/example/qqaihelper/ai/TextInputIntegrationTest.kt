@@ -148,7 +148,7 @@ class TextInputIntegrationTest {
                 )
                 for (entry in retained) {
                     expected += graph.analyzeNotification(
-                        AnalysisRequest(InputSource.NOTIFICATION, entry.message, entry.app, entry.title, null), coordinator
+                        AnalysisRequest(InputSource.NOTIFICATION, entry.message, entry.app, entry.sender, null), coordinator
                     ).single()
                 }
             }
@@ -427,9 +427,10 @@ class TextInputIntegrationTest {
 
     @Test
     fun failedCloudTurnRemainsInConversationForEditing() {
-        org.junit.Assume.assumeTrue(context.packageName == "com.example.qqaihelper.automation")
+        org.junit.Assume.assumeTrue(context.packageName == "com.github.liuchip.notify.automation")
         val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
-        val keys = listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME)
+        val keys = listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME,
+            ModelCredentials.SEALED)
         val local = AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED
         val saved = prefs.all.filterKeys { it in keys || it == local }
         val text = "近期交周报"
@@ -442,6 +443,7 @@ class TextInputIntegrationTest {
                     check(prefs.edit().putBoolean(local, false)
                         .putString(AiOptionsActivity.KEY_API_URL, "http://127.0.0.1:${server.localPort}/qa")
                         .putString(AiOptionsActivity.KEY_API_KEY, "qa-only")
+                        .remove(ModelCredentials.SEALED)
                         .putString(AiOptionsActivity.KEY_MODEL_NAME, "qa").commit())
                     ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
                         scenario.onActivity { activity ->
@@ -618,7 +620,7 @@ class TextInputIntegrationTest {
         Intent(ReminderScheduler.ACTION_REMINDER)
             .setPackage(context.packageName)
             .setClass(context, com.example.qqaihelper.reminder.ReminderReceiver::class.java)
-            .setData(android.net.Uri.parse("qqaihelper://reminder/$itemId"))
+            .setData(android.net.Uri.parse("notify://deadline/$itemId"))
             .putExtra(ReminderScheduler.EXTRA_ITEM_ID, itemId),
         PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
     )

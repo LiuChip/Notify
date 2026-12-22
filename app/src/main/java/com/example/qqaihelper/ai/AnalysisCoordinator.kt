@@ -9,6 +9,9 @@ import com.example.qqaihelper.data.EventRepository
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemRepository
 import com.example.qqaihelper.data.ProfileRepository
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -16,11 +19,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * 统一分析入口（任务 10；DESIGN.md:1789-1913 铁律：所有分析路径必须附上全量有效日程）。
+ * 统一分析入口：所有分析路径必须附上全量有效日程。
  *
  * 三条输入路径（NOTIFICATION / TEXT / DOCUMENT）共用这一个协调器；有效集与画像在
  * 入口内部查询——构造函数不提供 events 默认参数，调用方连「忘记注入」的机会
- * 都没有（DESIGN.md:1836-1863：❌ analyze(rawContent, events = emptyList())）。
+ * 都没有：调用方不能跳过有效日程查询。
  * 批量大小的取舍：一次 analyze 恰好查一次 queryEffective + 一次画像 top30，
  * 约 1ms 的查询换「永远不漏」；120 条紧凑 JSON ≈ 14–15KB ≈ 4–5k token，安全区。
  *
@@ -34,7 +37,7 @@ import kotlinx.coroutines.withContext
  *
  * 失败契约：[LlmException]（传输/超时/非 2xx）与 [DecisionParseException]
  * （决策 JSON 非法）按原类型向上抛——调用方应捕获这两类并按保守路径处理
- * （DESIGN 1756-1766：任何失败都偏向保留，不偏向丢弃）。
+ * （任何失败都偏向保留数据，不偏向丢弃）。
  *
  * 线程契约：内部把 DB 查询与日志落盘切到 [Dispatchers.IO]，调用方即使在
  * Main 上调用也不会阻塞主线程（AppGraph 同一约定：绝不在主线程读 SQLite）。
@@ -43,7 +46,9 @@ class AnalysisCoordinator(
     private val itemRepository: ItemRepository,
     private val profileRepository: ProfileRepository,
     private val llmClient: LlmClient,
-    private val clock: Clock
+    private val clock: Clock,
+    private val notificationClient: LlmClient = llmClient,
+    private val documentClient: LlmClient = llmClient,
 ) {
 
     suspend fun analyze(request: AnalysisRequest): AnalysisResult =
@@ -66,31 +71,44 @@ class AnalysisCoordinator(
             DocumentAttempt(decisions, exposures)
         }
 
+
     private suspend fun analyzeDecision(
         request: AnalysisRequest,
         onModelReply: (List<Long>) -> Unit
     ): Decision {
         val now = clock.now()
         val effective = itemRepository.queryEffective(now)
-        val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
+        val profile = profileRepository.queryRelevant(AnalysisPrompt.PROFILE_LIMIT, now, request.source, request.rawContent)
         AppLogger.d("Analyze[${request.source}] 注入日程 ${effective.size} 条 + 画像 ${profile.size} 条")
         val user = AnalysisPrompt.user(request, effective, profile, null, now)
-        val raw = llmClient.complete(AnalysisPrompt.SYSTEM, user, FIRST_CONTENT_TIMEOUT_MS)
+        val client = when (request.source) {
+            com.example.qqaihelper.data.InputSource.NOTIFICATION -> notificationClient
+            com.example.qqaihelper.data.InputSource.DOCUMENT -> documentClient
+            else -> llmClient
+        }
+        val raw = client.complete(AnalysisPrompt.SYSTEM, user, FIRST_CONTENT_TIMEOUT_MS)
         onModelReply(profile.map { it.id })
         return DecisionParser.parse(raw)
     }
 
     internal data class NotificationAttempt(
-        val decision: Decision,
+        val decisions: List<Decision>,
         val context: NotificationContext
     )
 
-    internal data class NotificationContext(
-        val prompt: String,
+    internal class NotificationContext(
+        val request: AnalysisRequest,
+        val modelData: String,
+        val time: ZonedDateTime,
         val effective: List<Item>,
         val containerIds: Set<Long>,
         val exposedProfileIds: List<Long>
-    )
+    ) {
+        // The same queued input is used throughout. Relative times refer to the planning
+        // instant, but a zone change can alter their interpretation.
+        fun matches(other: NotificationContext): Boolean =
+            time.zone == other.time.zone && modelData == other.modelData
+    }
 
     internal fun notificationContext(
         request: AnalysisRequest,
@@ -99,9 +117,10 @@ class AnalysisCoordinator(
     ): NotificationContext {
         val effective = itemRepository.queryEffective(now)
         val containers = effective.mapNotNull { it.eventId }.distinct().sorted().mapNotNull(eventRepository::get)
-        val profile = profileRepository.listTopN(now, AnalysisPrompt.PROFILE_LIMIT)
+        val profile = profileRepository.queryRelevant(AnalysisPrompt.PROFILE_LIMIT, now, request.source, request.rawContent)
         return NotificationContext(
-            AnalysisPrompt.user(request, effective, profile, containers, now), effective,
+            request, AnalysisPrompt.modelData(effective, profile, containers, now),
+            Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()), effective,
             containers.map { it.id }.toSet(), profile.map { it.id }
         )
     }
@@ -111,9 +130,10 @@ class AnalysisCoordinator(
         onModelReply: (List<Long>) -> Unit
     ): NotificationAttempt {
         AppLogger.d("Analyze[NOTIFICATION] 注入日程 ${context.effective.size} 条 + 画像 ${context.exposedProfileIds.size} 条")
-        val raw = llmClient.complete(AnalysisPrompt.NOTIFICATION_SYSTEM, context.prompt, FIRST_CONTENT_TIMEOUT_MS)
+        val prompt = AnalysisPrompt.user(context.request, context.modelData, context.time)
+        val raw = notificationClient.complete(AnalysisPrompt.NOTIFICATION_SYSTEM, prompt, FIRST_CONTENT_TIMEOUT_MS)
         onModelReply(context.exposedProfileIds)
-        return NotificationAttempt(DecisionParser.parse(raw), context)
+        return NotificationAttempt(DecisionBatchParser.parse(raw, allowLegacySingle = true), context)
     }
 
     internal fun recordExposure(ids: List<Long>) {

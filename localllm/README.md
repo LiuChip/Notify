@@ -1,46 +1,43 @@
-# localllm —— 本地模型插件
+# Notify 本地模型运行模块
 
-给 `messageAIHelper` 提供**离线本地大模型**能力的独立模块（Gradle library module）。
+`localllm` 是 Notify 的可选 Android Library 模块，用于在设备上运行本地语言模型。它通过 MNN 原生运行时提供推理能力，目前仅为 `arm64-v8a` 设备提供原生库。
 
-## 它做什么
+## 运行方式
 
-- 用 MNN 引擎在手机本地运行 **Qwen2.5-1.5B-Instruct（4bit 量化）**；
-- 在 `127.0.0.1` 的**预留端口**（默认 `8090`）上暴露 **OpenAI 兼容**接口
-  `POST /v1/chat/completions`，主 App 无需改动协议即可在「本地 / 云端」之间切换；
-- 模型权重随 APK 一起分发（`src/main/assets/models/qwen2.5-1.5b-instruct-mnn`），
-  首次使用解压到应用私有目录。
+- APK 不内置模型权重。用户可在 AI 模型设置页导入模型插件 ZIP。
+- 导入的插件保存在应用私有目录 `filesDir/plugins`。插件包含 `plugin.json` 和入口配置引用的模型文件。
+- 当前模型在首次需要时加载。切换模型时会释放此前加载的引擎。
+- 本地 OpenAI-compatible HTTP 服务仅绑定 `127.0.0.1`，默认端口为 `8090`。
+- 服务提供 `POST /v1/chat/completions` 文本请求和 `GET /v1/models`。它不会监听局域网，也不提供图片输入。
+- 本地模型插件计入应用数据 300 MB 硬上限。用户工具包和专属依赖单独计量。
 
-## 目录结构
+## 模块结构
 
-```
+```text
 localllm/
-├── build.gradle.kts              # 库模块配置（arm64-v8a，禁止压缩模型）
-├── build_native.ps1              # 离线构建原生库的脚本
+├── build.gradle.kts
+├── build_native.ps1
+├── mnn-source.json
 └── src/main/
-    ├── assets/models/...         # 打包进 APK 的模型（~880MB，不入库）
-    ├── cpp/
-    │   ├── llm_jni.cpp           # MNN Llm 的 JNI 桥
-    │   └── CMakeLists.txt
-    ├── jniLibs/arm64-v8a/        # 预编译产物：libMNN.so / liblocalllm.so / libc++_shared.so
+    ├── cpp/llm_jni.cpp
+    ├── jniLibs/arm64-v8a/
+    │   ├── libMNN.so
+    │   ├── liblocalllm.so
+    │   └── libc++_shared.so
     └── java/com/example/qqaihelper/localllm/
-        ├── LocalLlmEngine.kt     # JNI 桥接 + 引擎生命周期
-        ├── ModelInstaller.kt     # assets -> filesDir 解压
-        ├── LocalLlmServer.kt     # 本地 OpenAI 兼容服务
-        └── LocalLlmManager.kt    # 对外总控 API
+        ├── LocalLlmEngine.kt
+        ├── LocalLlmManager.kt
+        ├── LocalLlmServer.kt
+        └── PluginManager.kt
 ```
 
-## 主 App 接入点
+Kotlin namespace 作为内部源码标识保留。Android applicationId 和产品显示名称见根目录的 [README](../README.md)。
 
-- `AiOptionsActivity`：模型运行位置二选一（云端 / 本地）、端口、安装/加载、状态；
-- `QQNotificationListener`：按设置决定把 AI 请求发往云端还是本地服务。
+## 重建原生库
 
-## 构建原生库
+仓库中包含预编译原生库。重建时需要 Android NDK `28.2.13676358`、CMake `3.22` 或更高版本，以及 Ninja。`mnn-source.json` 锁定 MNN 仓库及提交。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\localllm\build_native.ps1
-```
-
-需要 Android NDK r28c（28.2.13676358；默认检查 `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT`，再查找 `$ANDROID_SDK_ROOT/ndk`、`$ANDROID_HOME/ndk`，否则查找 `%LOCALAPPDATA%\Android\Sdk\ndk`）、CMake（>=3.22）和 Ninja。项目在 [`mnn-source.json`](mnn-source.json) 锁定 MNN 3.6.1 源码版本和 commit；从 `messageAIHelper` 根目录用 PowerShell 执行以下命令准备干净源码：
+在 Notify 仓库根目录的 PowerShell 中运行以下命令。
 
 ```powershell
 $lock = Get-Content .\localllm\mnn-source.json -Raw | ConvertFrom-Json
@@ -50,12 +47,4 @@ git -C .\localllm\build\mnn-src checkout --detach $lock.commit
 powershell -ExecutionPolicy Bypass -File .\localllm\build_native.ps1
 ```
 
-脚本校验源码 commit 与锁文件一致，构建仅限 `arm64-v8a`、默认最多两个并行任务；`-NdkRoot` 可覆盖 NDK 路径、`-Jobs` 可调整并行度、`-Clean` 可清除本地构建目录。MNN 与 JNI 都启用 `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON` 和 `-Wl,-z,max-page-size=16384`，且 `verify_16kb.py` 在构建成功后检查所有 PT_LOAD，失败时不拷贝产物。`libc++_shared.so` 使用 Android NDK 预编译版本。注意：本流程验证 ELF 对齐；APK ZIP 对齐和真实设备行为仍需单独验证。
-
-## 移除方式
-
-1. 删除 `:localllm` 的 `implementation(project(":localllm"))`；
-2. 删除 `settings.gradle.kts` 中的 `include(":localllm")`；
-3. 删除 `localllm/` 目录。
-
-主 App 其余逻辑（云端模型）不受影响。
+脚本会校验锁定的源码提交，只构建 `arm64-v8a`，并在拷贝产物前验证 ELF 段的 16 KiB 对齐。`-NdkRoot`、`-Jobs` 和 `-Clean` 可分别指定 NDK 路径、并行任务数和本地构建清理。ELF 对齐检查不替代 APK ZIP 对齐检查或设备验收。

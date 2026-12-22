@@ -46,6 +46,37 @@ class WhisperModelStoreTest {
         assertNull(store.verifiedModel())
     }
 
+    @Test fun rejectsImportWhenItWouldCrossTheApplicationStorageBudget() {
+        val modelBytes = "model".toByteArray()
+        val store = WhisperModelStore(
+            File(temporary.root, "models"),
+            WhisperModelStore.Spec("ggml-base.bin", sha256(modelBytes), 1024),
+            appUsageBytes = { 1022L },
+            appLimitBytes = 1024L,
+        )
+
+        assertThrows(IllegalArgumentException::class.java) { store.importModel(modelBytes.inputStream()) }
+        assertNull(store.verifiedModel())
+        assertFalse(File(temporary.root, "models/ggml-base.bin.part").exists())
+    }
+
+    @Test fun replacementMustFitAlongsideTheExistingModelUntilAtomicPublish() {
+        val modelBytes = "model".toByteArray()
+        var appUsage = 0L
+        val store = WhisperModelStore(
+            File(temporary.root, "models"),
+            WhisperModelStore.Spec("ggml-base.bin", sha256(modelBytes), 1024),
+            appUsageBytes = { appUsage },
+            appLimitBytes = 10L,
+        )
+        val existing = store.importModel(modelBytes.inputStream())
+        appUsage = 6L
+
+        assertThrows(IllegalArgumentException::class.java) { store.importModel(modelBytes.inputStream()) }
+        assertEquals(modelBytes.toList(), existing.readBytes().toList())
+        assertEquals(existing, store.verifiedModel())
+    }
+
     @Test fun removesModelThatFailsRevalidation() {
         val modelBytes = "model".toByteArray()
         val store = store(modelBytes)

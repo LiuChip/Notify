@@ -34,13 +34,11 @@ class ToolRepository(
         val db = helper.writableDatabase
         db.beginTransaction()
         try {
-            val eligible = db.rawQuery(
-                "SELECT status, builtin FROM tool WHERE id=?",
-                arrayOf(id.toString()),
-            ).use { cursor ->
-                cursor.moveToFirst() && cursor.getString(0) == STATUS_NORMAL && cursor.getInt(1) == 0
+            val tool = get(id)
+            if (tool == null || tool.builtin || tool.status != STATUS_NORMAL ||
+                extension !in tool.extensions || approvalFor(id) == null) {
+                throw DocumentToolUnavailableException(extension)
             }
-            if (!eligible) throw DocumentToolUnavailableException(extension)
             val result = start()
             db.setTransactionSuccessful()
             return result
@@ -67,6 +65,25 @@ class ToolRepository(
     )
 
     data class Approval(val approvedBy: String, val approvedAt: String)
+
+    enum class Lifecycle { IMPORTED, PENDING_REVIEW, APPROVED, ENABLED, DISABLED, UPDATING, FAILED, DELETED }
+    data class Dependency(val name: String, val version: String, val sharedBy: Set<Long>)
+
+    fun lifecycle(tool: Tool): Lifecycle = when (tool.status) {
+        STATUS_PENDING -> Lifecycle.PENDING_REVIEW
+        STATUS_NORMAL -> if (tool.builtin) Lifecycle.ENABLED else Lifecycle.APPROVED
+        STATUS_STALE -> Lifecycle.FAILED
+        STATUS_REJECTED -> Lifecycle.DISABLED
+        else -> Lifecycle.IMPORTED
+    }
+
+    /** Shared pip packages are app-wide. Removing a tool never uninstalls a dependency. */
+    fun dependencyDirectory(): File = File(toolsDirectory.parentFile, "pip-packages").canonicalFile
+
+    fun dependencyBytes(): Long {
+        val root = dependencyDirectory()
+        return if (!root.exists()) 0L else root.walkTopDown().filter(File::isFile).sumOf(File::length)
+    }
 
     internal data class PendingReview(val tool: Tool, val source: String)
 

@@ -43,7 +43,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 统一分析入口的铁律测试（DESIGN.md:1789-1913、1936-1956；任务 10）。
+ * 统一分析入口测试，确保通知、文字和文档路径均注入完整有效日程。
  *
  * 铁律「所有分析路径都必须附上有效日程」由代码强制：
  * - 三条输入路径（NOTIFICATION / TEXT / DOCUMENT）共用同一个 [AnalysisCoordinator]，
@@ -130,21 +130,21 @@ class AnalysisCoordinatorTest {
         val malformed = capture("unparseable reply case")
         val record: (LocalDate, RuleStats) -> Unit = { date, delta -> stats.record(packageName, date, delta) }
 
-        processor.process(rules.get("example.unselected"), mixed, record) { delivered.add(it) }
+        processor.process(rules.get("example.unselected"), mixed, record, deliver = { delivered.add(it) })
         assertTrue(genericRequests.isEmpty())
         assertTrue(delivered.isEmpty())
         assertEquals(RuleStats(), stats.lastSevenDays(packageName, day))
 
         // Capture accounting is performed by the listener before it queues the batch.
         stats.record(packageName, day, RuleStats(captured = 4))
-        processor.process(rules.get(packageName), mixed, record) { delivered.add(it) }
-        processor.process(rules.get(packageName), listOf(malformed), record) { delivered.add(it) }
+        processor.process(rules.get(packageName), mixed, record, deliver = { delivered.add(it) })
+        processor.process(rules.get(packageName), listOf(malformed), record, deliver = { delivered.add(it) })
 
         assertEquals(listOf(listOf("sale promotion", "interview invitation"), listOf(malformed.message)), genericRequests)
         assertEquals(listOf(mixed[0], mixed[2], malformed), delivered)
         assertTrue(profiles.listForManagement(NOW).all { it.useCount == 0L && it.lastUsed == null })
         for (entry in delivered) {
-            coordinator.analyze(request(InputSource.NOTIFICATION, entry.message, entry.app, entry.title))
+            coordinator.analyze(request(InputSource.NOTIFICATION, entry.message, entry.app, entry.sender))
         }
         assertEquals(delivered.size, fakeLlm.calls.size)
         fakeLlm.calls.zip(delivered).forEach { (call, entry) ->
@@ -183,8 +183,9 @@ class AnalysisCoordinatorTest {
         val e6 = createItem("交材料", NOW + 90 * DAY, type = ItemType.TASK)
         val e7 = createItem("远期答辩", NOW + 180 * DAY, type = ItemType.SCHEDULE)
         val e8 = createItem("买礼物", NOW + 60 * DAY)
-        // 噪声行：五种失效方式都不许进入有效集（ItemRepositoryTest 已测查询本身）
-        createItem("过期任务", NOW - DAY, type = ItemType.TASK)
+        val overdue = createItem("逾期待办", NOW - DAY, type = ItemType.TASK)
+        // 只有已结束的日程、已完成、已删、已合并和已归档的条目应被排除。
+        createItem("昨天的会议", NOW - DAY, type = ItemType.SCHEDULE)
         createItem("已完成 memo", NOW + DAY, done = true)
         createItem("已删 memo", NOW + DAY, deletedAt = NOW)
         createItem("已合并 memo", NOW + DAY, mergedInto = e8)
@@ -215,40 +216,40 @@ class AnalysisCoordinatorTest {
         assertTrue(call.system.contains("target_event_id"))
         assertTrue(call.system.contains("due_text"))
         assertTrue(call.system.contains("due_raw"))
-        assertEquals(30_000L, call.timeoutMs)
+        assertEquals(AnalysisCoordinator.FIRST_CONTENT_TIMEOUT_MS, call.timeoutMs)
 
         // 用户提示词：原文与来源注入
         assertTrue(call.user.contains("明天下午3点开会"))
         assertTrue(call.user.contains("com.tencent.mm"))
         assertTrue(call.user.contains("张三"))
 
-        // 有效集全量（8 条）且恰好 8 条：无 top-N、无截断、噪声不混入
+        // 有效集包括逾期待办，无截断和重复。
         val array = effectiveArray(call.user)
-        assertEquals(8, array.length())
+        assertEquals(9, array.length())
         val injectedIds = (0 until array.length()).map { array.getJSONObject(it).getLong("id") }
-        assertEquals(listOf(e1, e2, e3, e4, e5, e6, e7, e8).sorted(), injectedIds.sorted())
-        assertEquals(8, injectedIds.toSet().size) // 无重复
+        assertEquals(listOf(e1, e2, e3, e4, e5, e6, e7, e8, overdue).sorted(), injectedIds.sorted())
+        assertEquals(9, injectedIds.toSet().size)
         // 远期（180 天后）不被时间窗裁掉
         assertTrue(injectedIds.contains(e7))
 
         // 条目 JSON 的最小字段集
-        val first = array.getJSONObject(0)
+        val byId = (0 until array.length())
+            .map { array.getJSONObject(it) }
+            .associateBy { it.getLong("id") }
+        assertTrue(byId.getValue(overdue).getBoolean("overdue"))
         val keys = mutableSetOf<String>()
-        first.keys().forEach { keys.add(it) }
+        byId.getValue(e1).keys().forEach { keys.add(it) }
         assertEquals(
             setOf("id", "type", "title", "due", "next_occurrence", "rrule", "event_id"),
             keys
         )
-        val byId = (0 until array.length())
-            .map { array.getJSONObject(it) }
-            .associateBy { it.getLong("id") }
         assertEquals("FREQ=WEEKLY;BYDAY=MO", byId.getValue(e2).getString("rrule"))
         assertEquals(activeEvent, byId.getValue(e3).getLong("event_id"))
 
         // 第 2 层保障：注入量日志
         assertTrue(
             "日志需含注入量行",
-            logText().contains("Analyze[NOTIFICATION] 注入日程 8 条 + 画像 0 条")
+            logText().contains("Analyze[NOTIFICATION] 注入日程 9 条 + 画像 0 条")
         )
 
         // 协调器本任务保持纯净：只解析决策，不落库不建草稿

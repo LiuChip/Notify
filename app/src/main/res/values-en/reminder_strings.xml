@@ -1,0 +1,6 @@
+<resources>
+    <string name="reminder_channel_title">Reminders</string>
+    <string name="reminder_channel_description">Local reminders for tasks and events</string>
+    <string name="reminder_default_content">Reminder</string>
+    <string name="reminder_snooze">Snooze for %1$d minutes</string>
+</resources>

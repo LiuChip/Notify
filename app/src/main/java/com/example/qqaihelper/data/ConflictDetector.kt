@@ -5,7 +5,7 @@ import java.util.concurrent.TimeUnit
 /**
  * 冲突检测：判定「提议时间」是否与已有有效条目重叠。
  *
- * 规则（DESIGN.md「与已有事件时间重叠 → 标注可能冲突，而不是覆盖」）：
+ * 与已有事件时间重叠时标注可能冲突，不覆盖现有条目。
  * - 区间为半开区间 `[start, end)`：首尾相接不算冲突。
  * - item 没有 end_at，统一默认时长 60 分钟（design-notes 决议 #4）。
  * - 只读检测，绝不写系统日历、绝不改动已有条目。
@@ -28,9 +28,9 @@ object ConflictDetector {
     fun findConflict(proposedStartEpoch: Long, effective: List<Item>): Item? {
         val proposedEnd = proposedStartEpoch + DEFAULT_DURATION_MS
         return effective.asSequence()
-            .filter { !it.dueInferred && it.allDayLabel() == null }
+            .filter { !it.dueInferred && it.dueAt != null && it.allDayLabel() == null }
             .firstOrNull { item ->
-                val start = ScheduleTime.epoch(item.nextOccurrence ?: item.due)
+                val start = ScheduleTime.epoch(item.nextOccurrence ?: item.dueAt!!)
                 val end = start + DEFAULT_DURATION_MS
                 proposedStartEpoch < end && start < proposedEnd
             }

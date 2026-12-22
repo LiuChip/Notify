@@ -46,7 +46,7 @@ class LocalLlmEngine {
                 libsLoaded = true
                 true
             } catch (t: Throwable) {
-                Log.e(TAG, "加载本地推理引擎失败: ${t.message}", t)
+                Log.e(TAG, "加载本地推理引擎失败: " + t.javaClass.simpleName)
                 false
             }
         }
@@ -62,7 +62,7 @@ class LocalLlmEngine {
             if (isLoaded) return true
             val h = nativeCreate(configPath)
             if (h == 0L) {
-                Log.e(TAG, "createLLM 失败，配置路径: $configPath")
+                Log.e(TAG, "createLLM 失败")
                 return false
             }
             val ok = nativeLoad(h)

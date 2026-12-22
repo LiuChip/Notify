@@ -23,6 +23,9 @@ class ScheduleDatePickerTest {
     fun restoredDatePickerStillAppliesItsSelection() {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
+                activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
+                    .selectedItemId = R.id.schedule
+                activity.supportFragmentManager.executePendingTransactions()
                 val schedule = scheduleOf(activity)
                 MaterialDatePicker.Builder.dateRangePicker()
                     .setSelection(Pair(

@@ -31,12 +31,12 @@ class BackupAndBootDeviceTest {
     private val created = mutableListOf<Long>()
 
     @Before fun prepare() {
-        assumeTrue(context.packageName == "com.example.qqaihelper.automation")
+        assumeTrue(context.packageName == "com.github.liuchip.notify.automation")
         resetDatabase()
     }
 
     @After fun cleanup() {
-        if (context.packageName != "com.example.qqaihelper.automation") return
+        if (context.packageName != "com.github.liuchip.notify.automation") return
         created.forEach(scheduler::cancel)
         resetDatabase()
     }
@@ -48,7 +48,8 @@ class BackupAndBootDeviceTest {
 
     @Test fun privateUriRoundTripReplacesAlarmsAndIsRepeatable() {
         val original = task("导出前")
-        val archive = File.createTempFile("qa-backup-", ".zip", context.filesDir)
+        val fixtures = File(context.filesDir, "qa-fixtures").apply { mkdirs() }
+        val archive = File.createTempFile("qa-backup-", ".zip", fixtures)
         try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", archive)
             assertTrue(DataExporter.export(context, uri))
@@ -77,12 +78,16 @@ class BackupAndBootDeviceTest {
         graph.items.setDone(done, true, graph.clock.now())
         created.forEach(scheduler::cancel)
         val receiver = BootReceiver()
-        receiver.onReceive(context, Intent(Intent.ACTION_TIME_CHANGED))
-        assertNull(alarm(open))
-        assertNull(alarm(done))
-        receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
-        assertNotNull(alarm(open))
-        assertNull(alarm(done))
+        for (action in listOf(Intent.ACTION_TIME_CHANGED, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
+            scheduler.cancel(open)
+            receiver.onReceive(context, Intent(action))
+            val deadline = android.os.SystemClock.elapsedRealtime() + 5_000L
+            while (alarm(open) == null && android.os.SystemClock.elapsedRealtime() < deadline) {
+                android.os.SystemClock.sleep(50)
+            }
+            assertNotNull(action, alarm(open))
+            assertNull(action, alarm(done))
+        }
     }
 
     private fun task(title: String): Long {
@@ -99,7 +104,7 @@ class BackupAndBootDeviceTest {
     private fun alarm(id: Long): PendingIntent? = PendingIntent.getBroadcast(
         context, id.hashCode(), Intent(context, ReminderReceiver::class.java)
             .setPackage(context.packageName).setAction(ReminderScheduler.ACTION_REMINDER)
-            .setData(Uri.parse("qqaihelper://reminder/$id")),
+            .setData(Uri.parse("notify://deadline/$id")),
         PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
     )
 }

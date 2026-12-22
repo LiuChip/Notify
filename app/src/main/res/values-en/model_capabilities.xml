@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cap_title">Model capabilities</string>
+    <string name="cap_no_metadata">No capabilities reported. Look up a model or set options using the provider documentation.</string>
+    <string name="cap_detected">Model catalog (/models)\nText %1$s · Tools %2$s · Streaming %3$s · Reasoning %4$s\nProtocol %5$s\nContext %6$s · Output %7$s tokens\nImages %8$s · Files %9$s</string>
+    <string name="cap_manual">Manual settings for this model</string>
+    <string name="cap_consent">Confirm media support manually. Changing the endpoint, key or model resets these choices.</string>
+    <string name="cap_image">Allow image_url image input</string>
+    <string name="cap_file">Allow file content blocks</string>
+    <string name="cap_auto_hint">Automatic choices and empty limits use the catalog values when available or the app defaults otherwise.</string>
+    <string name="cap_tools">Tool calls</string>
+    <string name="cap_streaming">Streaming</string>
+    <string name="cap_protocol">Protocol</string>
+    <string name="cap_choice">%1$s · %2$s</string>
+    <string name="cap_default">Automatic</string>
+    <string name="cap_yes">Supported</string>
+    <string name="cap_no">Unsupported</string>
+    <string name="cap_unknown">Unknown</string>
+    <string name="cap_standard">Standard</string>
+    <string name="cap_legacy">Legacy</string>
+    <string name="cap_reasoning">Reasoning</string>
+    <string name="cap_unsupported">Incompatible</string>
+    <string name="cap_context">Context limit (tokens)</string>
+    <string name="cap_output">Output limit (tokens)</string>
+    <string name="cap_positive">Enter a positive integer or leave blank</string>
+    <string name="cap_output_too_large">The output limit must be smaller than the context limit</string>
+    <string name="cap_save_error">Could not save model capabilities. Try again.</string>
+    <string name="cap_try_again">Model settings changed. Look up the models again.</string>
+</resources>

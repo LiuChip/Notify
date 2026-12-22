@@ -215,10 +215,9 @@ internal class OrganizeProposalTools(
             .toList()
     }
 
-    private fun dueMillis(item: Item): Long? = try {
-        ScheduleTime.epoch(item.nextOccurrence ?: item.due)
-    } catch (_: java.time.DateTimeException) {
-        null
+    private fun dueMillis(item: Item): Long? {
+        val value = item.nextOccurrence ?: item.dueAt ?: return null
+        return try { ScheduleTime.epoch(value) } catch (_: java.time.DateTimeException) { null }
     }
 
     private fun words(value: String): Set<String> {
@@ -244,8 +243,8 @@ internal class OrganizeProposalTools(
 
     private fun itemResults(items: List<Item>, includeRecurrence: Boolean = false): JSONObject =
         JSONObject().put("items", JSONArray(items.map { item ->
-            JSONObject().put("id", item.id).put("title", item.title).put("event_id", item.eventId ?: JSONObject.NULL)
-                .put("due", item.due).put("type", item.type.name).put("done", item.done).apply {
+                JSONObject().put("id", item.id).put("title", item.title).put("event_id", item.eventId ?: JSONObject.NULL)
+                .put("due", item.dueAt ?: JSONObject.NULL).put("type", item.type.name).put("done", item.done).apply {
                     if (includeRecurrence) {
                         put("next_occurrence", item.nextOccurrence ?: JSONObject.NULL)
                         put("rrule", item.rrule ?: JSONObject.NULL)

@@ -14,7 +14,7 @@ EFFECTIVE_QUERY = """
 SELECT id, title, event_id, due, next_occurrence, rrule, upper(type) AS type, done
 FROM v_joined_item
 WHERE deleted_at IS NULL AND merged_into IS NULL AND done = 0
-  AND COALESCE(next_occurrence, due) >= ?
+  AND (type = 'task' OR COALESCE(next_occurrence, due) >= ?)
   AND (event_status IS NULL OR event_status != 'archived')
 ORDER BY COALESCE(next_occurrence, due), id
 """

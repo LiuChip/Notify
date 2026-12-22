@@ -11,6 +11,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.DialogFragment
 import androidx.test.core.app.ActivityScenario
 import com.example.qqaihelper.AiOptionsActivity
+import com.example.qqaihelper.ai.ModelCredentials
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
 import kotlinx.coroutines.delay
@@ -160,7 +161,7 @@ class OrganizeProductionIntegrationTest {
         val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
         val settingKeys = listOf(
             AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY,
-            AiOptionsActivity.KEY_MODEL_NAME, AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED
+            AiOptionsActivity.KEY_MODEL_NAME, AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, ModelCredentials.SEALED
         )
         val previousSettings = prefs.all.filterKeys { it in settingKeys }
         HomeActivity.resetGraphForTests()
@@ -175,7 +176,7 @@ class OrganizeProductionIntegrationTest {
                         JSONObject().put("message", JSONObject().put("content", content))
                     )).toString()))
                 }
-                prefs.edit().putString("api_url", server.url("/v1/chat/completions").toString())
+                prefs.edit().remove(ModelCredentials.SEALED).putString("api_url", server.url("/v1/chat/completions").toString())
                     .putString("api_key", "fixture-key").putString("model_name", "fixture-model")
                     .putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false).commit()
                 val graph = HomeActivity.graphFor(context)
@@ -1339,6 +1340,22 @@ class OrganizeProductionIntegrationTest {
         assertEquals(appliedId, recovery.getString("undo_id"))
         assertEquals(1, recovery.getInt("event_count"))
         assertEquals("PROPOSED", recovery.getString("fresh_status"))
+    }
+
+    @Test fun agentProcessDeathAfterCommitDoesNotRepeatSchedule() = withBoundaryFixture { target, token ->
+        val committed = launchBoundary(target,
+            processFixtureIntent(target, token, OrganizerProcessBoundaryService.ACTION_AGENT_CREATE),
+            token, expectSignal = false)
+        val originalPid = committed.getInt("pid")
+        stopBoundaryProcess(target, originalPid)
+        val recovered = launchBoundary(target,
+            processFixtureIntent(target, token, OrganizerProcessBoundaryService.ACTION_AGENT_RECOVER), token)
+        assertNotEquals(originalPid, recovered.getInt("pid"))
+        assertEquals(committed.getString("id"), recovered.getString("id"))
+        assertEquals(committed.getLong("item"), recovered.getLong("item"))
+        assertEquals("RECOVERABLE", recovered.getString("status"))
+        assertFalse(recovered.getBoolean("claimedAgain"))
+        assertEquals(1, recovered.getInt("itemCount"))
     }
 
     private fun withBoundaryFixture(test: (Context, String) -> Unit) {

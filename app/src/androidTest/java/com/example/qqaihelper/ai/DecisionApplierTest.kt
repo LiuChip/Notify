@@ -34,7 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 代码侧判定矩阵测试（任务 11；DESIGN.md:2511-2518 判定规则全部代码强制）。
+ * 代码侧判定矩阵测试，逐项检查低置信度、过期时间、冲突和目标缺失等保守处理。
  *
  * 矩阵（plan RED 行逐项）：
  * 1. confidence < 0.7           → 进草稿箱（无 item 写入，status pending，结果引用 draftId）；

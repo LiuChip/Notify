@@ -9,7 +9,7 @@ def refresh_event(connection, event_id, now):
     # Mirror ItemRepository.ValidityWhere without the self-referential event status test.
     effective = connection.execute(
         "SELECT 1 FROM item WHERE event_id=? AND deleted_at IS NULL AND merged_into IS NULL "
-        "AND done=0 AND COALESCE(next_occurrence,due)>=? LIMIT 1", (event_id, now)
+        "AND done=0 AND (type='task' OR COALESCE(next_occurrence,due)>=?) LIMIT 1", (event_id, now)
     ).fetchone()
     if effective is not None:
         latest = connection.execute(

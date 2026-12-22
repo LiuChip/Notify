@@ -1,4 +1,4 @@
-Third-party software notices for messageAIHelper
+Third-party software notices for Notify
 
 This distribution may contain locally modified or integrated upstream components.
 Copyright and license notices are retained with their respective components;
@@ -22,6 +22,7 @@ Pinned source commit: 96ec4d9823e9d0211944172da35f9f29134af990
 License: licenses/whisper.cpp-1.9.6-LICENSE.txt
 
 NanoHTTPD 2.3.1 (BSD-3-Clause)
+Used by the local model server on 127.0.0.1 in the localllm module.
 Copyright Jarno Elonen, Paul S. Hawke, Konstantinos Togias and contributors.
 License: licenses/NanoHTTPD-2.3.1-LICENSE.md
 

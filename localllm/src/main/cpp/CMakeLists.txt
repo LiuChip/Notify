@@ -11,7 +11,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(NOT DEFINED MNN_ROOT)
-    # cpp -> main -> src -> localllm -> messageAIHelper -> WORK -> MNN
+    # cpp -> main -> src -> localllm -> Notify -> WORK -> MNN
     set(MNN_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../MNN")
 endif()
 

@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:fitsSystemWindows="true"
     android:paddingTop="60dp"
-    android:background="#252A31">
+    android:background="?attr/colorSurface">
 
     <ScrollView
         android:layout_width="match_parent"
@@ -27,17 +26,15 @@
                 android:text="@string/ai_title"
                 android:textSize="26sp"
                 android:textStyle="bold"
-                android:textColor="#FFFFFF"
+                android:textColor="?attr/colorOnSurface"
                 android:layout_marginBottom="20dp"/>
 
             <!-- ================= 卡片 1：模型运行位置 ================= -->
-            <androidx.cardview.widget.CardView
+            <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="16dp"
-                app:cardBackgroundColor="#FFFFFF"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="4dp">
+                style="@style/Widget.Notify.Card">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -51,7 +48,7 @@
                         android:text="@string/ai_card_model"
                         android:textSize="16sp"
                         android:textStyle="bold"
-                        android:textColor="#1976D2"
+                        android:textColor="?attr/colorPrimary"
                         android:layout_marginBottom="12dp"/>
 
                     <RadioGroup
@@ -67,7 +64,7 @@
                             android:paddingVertical="8dp"
                             android:text="@string/ai_model_cloud"
                             android:textSize="15sp"
-                            android:textColor="#212121"/>
+                            android:textColor="?attr/colorOnSurface"/>
 
                         <TextView
                             android:layout_width="match_parent"
@@ -75,7 +72,7 @@
                             android:layout_marginStart="32dp"
                             android:text="@string/ai_model_cloud_desc"
                             android:textSize="12sp"
-                            android:textColor="#757575"
+                            android:textColor="?attr/colorOnSurfaceVariant"
                             android:layout_marginBottom="8dp"/>
 
                         <RadioButton
@@ -85,7 +82,7 @@
                             android:paddingVertical="8dp"
                             android:text="@string/ai_model_local"
                             android:textSize="15sp"
-                            android:textColor="#212121"/>
+                            android:textColor="?attr/colorOnSurface"/>
 
                         <TextView
                             android:layout_width="match_parent"
@@ -93,7 +90,7 @@
                             android:layout_marginStart="32dp"
                             android:text="@string/ai_model_local_desc"
                             android:textSize="12sp"
-                            android:textColor="#757575"/>
+                            android:textColor="?attr/colorOnSurfaceVariant"/>
                     </RadioGroup>
 
                     <!-- 本地模型插件面板：仅在选择本地模型时展开 -->
@@ -104,7 +101,7 @@
                         android:orientation="vertical"
                         android:layout_marginTop="16dp"
                         android:padding="14dp"
-                        android:background="@drawable/input_bg"
+                        android:background="@drawable/notify_filled_input"
                         android:visibility="gone">
 
                         <TextView
@@ -113,7 +110,7 @@
                             android:layout_height="wrap_content"
                             android:text="@string/ai_status_checking"
                             android:textSize="13sp"
-                            android:textColor="#424242"/>
+                            android:textColor="?attr/colorOnSurfaceVariant"/>
 
                         <TextView
                             android:layout_width="wrap_content"
@@ -122,7 +119,7 @@
                             android:text="@string/ai_plugin_section"
                             android:textSize="13sp"
                             android:textStyle="bold"
-                            android:textColor="#1976D2"/>
+                            android:textColor="?attr/colorPrimary"/>
 
                         <LinearLayout
                             android:id="@+id/llPluginList"
@@ -137,7 +134,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
                             android:textSize="11sp"
-                            android:textColor="#9E9E9E"
+                            android:textColor="?attr/colorOnSurfaceVariant"
                             android:visibility="gone"/>
 
                         <TextView
@@ -147,7 +144,7 @@
                             android:layout_marginTop="6dp"
                             android:text="@string/ai_plugin_none"
                             android:textSize="12sp"
-                            android:textColor="#9E9E9E"/>
+                            android:textColor="?attr/colorOnSurfaceVariant"/>
 
                         <Button
                             android:id="@+id/btnDownloadModel"
@@ -156,11 +153,11 @@
                             android:minHeight="46dp"
                             android:layout_marginTop="12dp"
                             android:text="@string/ai_download_button"
-                            android:textColor="#FFFFFF"
+                            android:textColor="?attr/colorOnPrimary"
                             android:textSize="13sp"
                             android:textStyle="bold"
                             android:textAllCaps="false"
-                            android:background="@drawable/btn_primary_selector"/>
+                            android:background="@drawable/notify_primary_selector"/>
 
                         <!-- 下载进度区（默认隐藏） -->
                         <LinearLayout
@@ -183,7 +180,7 @@
                                     android:layout_height="wrap_content"
                                     android:layout_weight="1"
                                     android:textSize="12sp"
-                                    android:textColor="#424242"/>
+                                    android:textColor="?attr/colorOnSurfaceVariant"/>
 
                                 <TextView
                                     android:id="@+id/btnDownloadBackground"
@@ -192,7 +189,7 @@
                                     android:layout_marginStart="8dp"
                                     android:padding="4dp"
                                     android:text="@string/ai_download_background"
-                                    android:textColor="#2979FF"
+                                    android:textColor="?attr/colorPrimary"
                                     android:textSize="12sp"
                                     android:textStyle="bold"
                                     android:background="?attr/selectableItemBackground"/>
@@ -223,8 +220,8 @@
                                     android:text="@string/ai_download_pause"
                                     android:textSize="12sp"
                                     android:textAllCaps="false"
-                                    android:background="@drawable/btn_secondary_selector"
-                                    android:textColor="#FFFFFF"/>
+                                    android:background="@drawable/notify_secondary_selector"
+                                    android:textColor="?attr/colorOnSecondary"/>
 
                                 <Button
                                     android:id="@+id/btnDownloadCancel"
@@ -236,8 +233,8 @@
                                     android:text="@string/ai_download_cancel"
                                     android:textSize="12sp"
                                     android:textAllCaps="false"
-                                    android:background="@drawable/btn_secondary_selector"
-                                    android:textColor="#FFFFFF"/>
+                                    android:background="@drawable/notify_secondary_selector"
+                                    android:textColor="?attr/colorOnSecondary"/>
                             </LinearLayout>
                         </LinearLayout>
 
@@ -248,11 +245,11 @@
                             android:minHeight="46dp"
                             android:layout_marginTop="12dp"
                             android:text="@string/ai_scan_button"
-                            android:textColor="#FFFFFF"
+                            android:textColor="?attr/colorOnSecondary"
                             android:textSize="13sp"
                             android:textStyle="bold"
                             android:textAllCaps="false"
-                            android:background="@drawable/btn_secondary_selector"/>
+                            android:background="@drawable/notify_secondary_selector"/>
 
                         <!-- 自动搜寻结果列表（动态填充） -->
                         <LinearLayout
@@ -276,11 +273,11 @@
                                 android:minHeight="46dp"
                                 android:layout_marginEnd="6dp"
                                 android:text="@string/ai_plugin_import"
-                                android:textColor="#FFFFFF"
+                                android:textColor="?attr/colorOnPrimary"
                                 android:textSize="13sp"
                                 android:textStyle="bold"
                                 android:textAllCaps="false"
-                                android:background="@drawable/btn_primary_selector"/>
+                                android:background="@drawable/notify_primary_selector"/>
 
                             <Button
                                 android:id="@+id/btnInstallLocalModel"
@@ -290,11 +287,11 @@
                                 android:minHeight="46dp"
                                 android:layout_marginStart="6dp"
                                 android:text="@string/ai_plugin_load"
-                                android:textColor="#FFFFFF"
+                                android:textColor="?attr/colorOnSecondary"
                                 android:textSize="13sp"
                                 android:textStyle="bold"
                                 android:textAllCaps="false"
-                                android:background="@drawable/btn_secondary_selector"/>
+                                android:background="@drawable/notify_secondary_selector"/>
                         </LinearLayout>
 
                         <LinearLayout
@@ -309,7 +306,7 @@
                                 android:layout_height="wrap_content"
                                 android:text="@string/ai_port_label"
                                 android:textSize="13sp"
-                                android:textColor="#757575"/>
+                                android:textColor="?attr/colorOnSurfaceVariant"/>
 
                             <EditText
                                 android:id="@+id/etLocalModelPort"
@@ -320,7 +317,7 @@
                                 android:hint="8090"
                                 android:inputType="number"
                                 android:minHeight="44dp"
-                                android:background="@drawable/input_bg"
+                                android:background="@drawable/notify_filled_input"
                                 android:paddingHorizontal="12dp"
                                 android:textSize="14sp"/>
                         </LinearLayout>
@@ -337,17 +334,17 @@
                     </LinearLayout>
 
                 </LinearLayout>
-            </androidx.cardview.widget.CardView>
+            </com.google.android.material.card.MaterialCardView>
 
             <Button
                 android:id="@+id/btnConfigureImageModel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="16dp"
-                android:background="@drawable/btn_secondary_selector"
+                android:background="@drawable/notify_secondary_selector"
                 android:text="@string/ai_image_model_title"
                 android:textAllCaps="false"
-                android:textColor="#212121"/>
+                android:textColor="?attr/colorOnSecondary"/>
 
             <Button
                 android:id="@+id/btnSaveAiOptions"
@@ -356,11 +353,11 @@
                 android:minHeight="52dp"
                 android:layout_marginTop="4dp"
                 android:text="@string/ai_save"
-                android:textColor="#FFFFFF"
+                android:textColor="?attr/colorOnPrimary"
                 android:textSize="16sp"
                 android:textStyle="bold"
                 android:textAllCaps="false"
-                android:background="@drawable/btn_primary_selector"/>
+                android:background="@drawable/notify_primary_selector"/>
 
         </LinearLayout>
     </ScrollView>

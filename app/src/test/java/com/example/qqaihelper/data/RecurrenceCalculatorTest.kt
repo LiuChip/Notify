@@ -8,7 +8,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * Pure-JVM tests for the bounded recurrence grammar (design-notes:105):
+ * Pure-JVM tests for the bounded recurrence grammar:
  * `FREQ=DAILY;INTERVAL=n`, `FREQ=WEEKLY;BYDAY=MO,...;INTERVAL=n`, optional
  * `UNTIL=<normalized ISO-8601 UTC>`. Not full iCalendar. [RecurrenceCalculator.next]
  * works in epoch millis with an injected [java.util.TimeZone] so DST is testable.

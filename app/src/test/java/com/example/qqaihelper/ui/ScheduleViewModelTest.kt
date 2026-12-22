@@ -4,15 +4,21 @@ import android.content.ContentValues
 import android.content.Context
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
+import com.example.qqaihelper.agent.DefaultAgentPermission
 import com.example.qqaihelper.data.AiUndoRepository
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.Clock
 import com.example.qqaihelper.data.Event
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemType
+import com.example.qqaihelper.data.MaintenanceRepository
 import com.example.qqaihelper.data.ScheduleDbHelper
 import com.example.qqaihelper.data.ScheduleTime
+import com.example.qqaihelper.data.SqliteBackup
+import com.example.qqaihelper.reminder.ReminderStore
+import java.io.ByteArrayOutputStream
 import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -29,6 +35,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import android.os.Looper
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -69,6 +76,111 @@ class ScheduleViewModelTest {
         assertEquals(listOf(secondItem), state.events[1].items.map { it.id })
         assertNull(state.events[2].event)
         assertEquals(listOf(looseItem), state.events[2].items.map { it.id })
+    }
+
+    @Test
+    fun groupsFollowTheirNextOccurrenceEvenWhenUncategorized() {
+        val event = graph.events.create(event("Trip"), NOW)
+        val later = graph.items.create(item("Evening", event), NOW)
+        val firstDue = ScheduleTime.iso(NOW + 1000)
+        val earlier = graph.items.create(item("Morning", null).copy(due = firstDue, dueAt = firstDue), NOW)
+        viewModel.loadSchedule()
+        assertEquals(listOf(earlier, later), awaitState().events.map { it.items.first().id })
+    }
+
+    @Test
+    fun overdueTasksSurviveMidnightAndReopeningButPastSchedulesStayHistory() {
+        val zone = ZoneId.of("America/New_York")
+        val midnight = java.time.LocalDate.of(2026, 11, 2).atStartOfDay(zone).toInstant().toEpochMilli()
+        val eventId = graph.events.create(event("Course"), midnight - 2)
+        val past = ScheduleTime.iso(midnight - 1)
+        val task = graph.items.create(item("Submit", eventId).copy(type = ItemType.TASK, due = past, dueAt = past), midnight - 2)
+        val lecture = graph.items.create(item("Lecture", eventId).copy(due = past, dueAt = past), midnight - 2)
+        assertEquals(listOf(task, lecture), graph.items.queryEffective(midnight - 1).map { it.id })
+        MaintenanceRepository(graph.helper, zone).maintain(midnight)
+        graph.close()
+        graph = AppGraph(context, FixedClock(midnight))
+        viewModel = ScheduleViewModel(graph)
+
+        viewModel.loadSchedule()
+        val group = awaitState().events.single()
+        assertTrue(group.overdue)
+        assertEquals(eventId, group.event?.id)
+        assertEquals(listOf(task), group.items.map { it.id })
+        assertEquals("active", graph.events.get(eventId)?.status)
+        assertEquals(task, graph.items.search("Submit", midnight - 2, midnight).single().id)
+        assertEquals(lecture, graph.items.search("Lecture").single().id)
+        val result = runBlocking { OrganizeProposalTools(graph, DefaultAgentPermission()).readEffectiveItems() }
+        assertEquals(task, result.getJSONArray("items").getJSONObject(0).getLong("id"))
+    }
+
+    @Test
+    fun overdueAndUpcomingGroupsHaveDistinctIdsAndCompletionReloadsTheList() {
+        val eventId = graph.events.create(event("Course"), NOW)
+        val earlier = ScheduleTime.iso(NOW - 1)
+        val task = item("Submit", eventId).copy(type = ItemType.TASK, due = earlier, dueAt = earlier)
+        val late = graph.items.create(task, NOW)
+        val next = graph.items.create(task.copy(
+            title = "Repeat", nextOccurrence = ScheduleTime.iso(FUTURE), rrule = "FREQ=DAILY"
+        ), NOW)
+        val loose = graph.items.create(task.copy(eventId = null), NOW)
+        graph.items.create(item("Loose", null), NOW)
+        viewModel.loadSchedule()
+        val groups = awaitState().events
+        assertEquals(4, groups.map { it.stableId }.toSet().size)
+        assertEquals(listOf(true, true, false, false), groups.map { it.overdue })
+        assertEquals(listOf(late, loose), groups.take(2).flatMap { it.items }.map { it.id })
+        assertEquals(next, groups[2].items.single().id)
+        assertEquals(1, groups[2].taskCount)
+        assertEquals(ScheduleTime.iso(FUTURE), graph.items.get(next)?.nextOccurrence)
+
+        viewModel.setDone(late, true)
+        awaitCondition { viewModel.uiState.value?.events?.size == 3 }
+        assertTrue(awaitState().events.flatMap { it.items }.none { it.id == late })
+    }
+
+    @Test
+    fun completionDelayArchiveAndDeleteReconcileVisibilityAndReminders() {
+        val eventId = graph.events.create(event("Course"), NOW)
+        val pastDueAt = ScheduleTime.iso(NOW - 1)
+        val task = graph.items.create(item("Submit", eventId).copy(
+            type = ItemType.TASK, due = pastDueAt, dueAt = pastDueAt
+        ), NOW)
+        fun checkState(visible: Boolean, trigger: Long?) {
+            assertEquals(visible, graph.items.queryEffective(NOW).any { it.id == task })
+            assertEquals(trigger, ReminderStore.currentTrigger(graph.helper.readableDatabase, task))
+        }
+        checkState(true, null)
+        graph.items.setDone(task, true, NOW)
+        checkState(false, null)
+        graph.items.setDone(task, false, NOW)
+        checkState(true, null)
+        graph.events.archive(eventId, NOW)
+        MaintenanceRepository(graph.helper).maintain(NOW)
+        checkState(false, null)
+        graph.events.unarchive(eventId, NOW)
+        checkState(true, null)
+        graph.items.update(graph.items.get(task)!!.copy(due = ScheduleTime.iso(FUTURE), dueAt = ScheduleTime.iso(FUTURE)), NOW)
+        checkState(true, FUTURE)
+        graph.events.archive(eventId, NOW)
+        checkState(false, null)
+        graph.events.unarchive(eventId, NOW)
+        checkState(true, FUTURE)
+        graph.items.softDelete(task, NOW)
+        checkState(false, null)
+    }
+
+    @Test
+    fun restoringOverdueTasksDoesNotReplayTheirReminders() {
+        val task = graph.items.create(item("Past", null).copy(
+            type = ItemType.TASK, due = ScheduleTime.iso(1_000)
+        ), NOW)
+        val backup = SqliteBackup(context, graph.helper)
+        val bytes = ByteArrayOutputStream().also(backup::export).toByteArray()
+        graph.items.softDelete(task, NOW)
+        val result = backup.restore(bytes.inputStream())
+        assertTrue(result.restoredReminderItemIds.isEmpty())
+        assertEquals(task, graph.items.queryEffective(NOW).single().id)
     }
 
     @Test
@@ -208,9 +320,9 @@ class ScheduleViewModelTest {
     @Test
     fun dateFilterUsesInclusiveStartAndExclusiveEnd() {
         val end = FUTURE + TimeUnit.DAYS.toMillis(1)
-        graph.items.create(item("Before", null).copy(due = ScheduleTime.iso(FUTURE - 1)), NOW)
-        graph.items.create(item("End", null).copy(due = ScheduleTime.iso(end)), NOW)
-        graph.items.create(item("Last instant", null).copy(due = ScheduleTime.iso(end - 1)), NOW)
+        graph.items.create(item("Before", null).copy(due = ScheduleTime.iso(FUTURE - 1), dueAt = ScheduleTime.iso(FUTURE - 1)), NOW)
+        graph.items.create(item("End", null).copy(due = ScheduleTime.iso(end), dueAt = ScheduleTime.iso(end)), NOW)
+        graph.items.create(item("Last instant", null).copy(due = ScheduleTime.iso(end - 1), dueAt = ScheduleTime.iso(end - 1)), NOW)
         graph.items.create(item("Start", null), NOW)
 
         viewModel.filterDates(FUTURE, end)
@@ -275,7 +387,7 @@ class ScheduleViewModelTest {
 
     @Test
     fun explicitReloadPreservesTextAndDatesAndRefreshesMatchesFromStorage() {
-        graph.items.create(item("matching outside date range", null).copy(due = ScheduleTime.iso(FUTURE - 1)), NOW)
+        graph.items.create(item("matching outside date range", null).copy(due = ScheduleTime.iso(FUTURE - 1), dueAt = ScheduleTime.iso(FUTURE - 1)), NOW)
         graph.items.create(item("unrelated inside date range", null), NOW)
         viewModel.search("matching")
         viewModel.filterDates(FUTURE, FUTURE + TimeUnit.DAYS.toMillis(1))
@@ -287,6 +399,20 @@ class ScheduleViewModelTest {
         assertEquals("matching", viewModel.uiState.value?.searchQuery)
         assertEquals(true, viewModel.uiState.value?.hasDateFilter)
         assertEquals(listOf(added), viewModel.uiState.value?.searchResults?.map { it.id })
+    }
+
+    @Test
+    fun failedReadCanRetryWithTheSameFilter() {
+        val db = graph.helper.writableDatabase
+        db.execSQL("ALTER TABLE audit_log RENAME TO unavailable_audit")
+        viewModel.filterDates(NOW, FUTURE)
+        awaitCondition { viewModel.uiState.value?.loadFailed == true }
+        assertEquals(true, viewModel.uiState.value?.hasDateFilter)
+        db.execSQL("ALTER TABLE unavailable_audit RENAME TO audit_log")
+        viewModel.loadSchedule()
+        val state = awaitState()
+        assertEquals(false, state.loadFailed)
+        assertEquals(true, state.hasDateFilter)
     }
 
     @Test

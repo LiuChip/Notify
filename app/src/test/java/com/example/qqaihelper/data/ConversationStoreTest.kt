@@ -43,6 +43,19 @@ class ConversationStoreTest {
         assertEquals("[{}]", store.messages("old").single().toolHistory)
     }
 
+    @Test fun upgradingVersionTwoKeepsLegacyTextAndToolHistoryAndStartsWithEmptyDraft() {
+        context.openOrCreateDatabase("agent_conversations.db", Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("CREATE TABLE chat_message(id INTEGER PRIMARY KEY,session_id TEXT,role TEXT,content TEXT,events_json TEXT,complete INTEGER,created_at INTEGER,attachment_name TEXT,attachment_content TEXT,tool_history TEXT)")
+            db.execSQL("INSERT INTO chat_message VALUES (1,'old','user','prompt','[]',1,1,'a.txt','old data','[{}]')")
+            db.version = 2
+        }
+        val msg = store.messages("old").single()
+        assertEquals("old data", msg.attachmentContent)
+        assertEquals("[{}]", msg.toolHistory)
+        assertTrue(msg.attachments.isEmpty())
+        assertTrue(store.pending("old").isEmpty())
+    }
+
     @Test fun persistsMessagesProcessDetailsAndSelectedFileContentLocally() {
         val session = store.createSession(now = 1)
         val userId = store.addMessage(session.id, "user", "Summarize this", attachmentName = "notes.txt", attachmentContent = "private notes", now = 2)
@@ -60,6 +73,20 @@ class ConversationStoreTest {
         } finally {
             reopened.close()
         }
+    }
+
+    @Test fun persistsOrderedAttachmentReferencesAndCanFindOrphansAfterMessageRemoval() {
+        val session = store.createSession()
+        val attachments = listOf(
+            ConversationAttachmentRef("00000000-0000-0000-0000-000000000001", "first.png", "image/png", 12, "a".repeat(64)),
+            ConversationAttachmentRef("00000000-0000-0000-0000-000000000002", "schedule.pdf", "application/pdf", 34, "b".repeat(64)),
+        )
+        val userId = store.addMessage(session.id, "user", "Review these", attachments = attachments)
+        assertEquals(attachments, store.messages(session.id).single().attachments)
+        assertEquals(setOf(attachments[0].id, attachments[1].id), store.referencedAttachmentIds())
+
+        store.retractFrom(userId)
+        assertTrue(store.referencedAttachmentIds().isEmpty())
     }
 
     @Test fun editingUserMessageRemovesDependentLaterTurnsAndRebasesTitle() {

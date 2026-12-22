@@ -1,6 +1,7 @@
 package com.example.qqaihelper.data
 
 import com.example.qqaihelper.ai.ImageModelSettings
+import com.example.qqaihelper.ai.testCredentials
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.zip.ZipInputStream
@@ -20,9 +21,9 @@ import org.robolectric.annotation.SQLiteMode
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class ImageModelBackupIsolationTest {
     @Test
-    fun scheduleBackupOmitsImageConfigurationAndDoesNotReplaceNewLocalConfiguration() {
+    fun backupOmitsImageSettingsAndPreservesLocalValues() {
         val context = RuntimeEnvironment.getApplication()
-        val imageSettings = ImageModelSettings(context)
+        val imageSettings = ImageModelSettings(context, testCredentials())
         val imagePrefs = context.getSharedPreferences("image_model_settings", 0)
         val schedulePrefs = context.getSharedPreferences("app_settings", 0)
         val dbName = "image-backup-test-${UUID.randomUUID()}.db"

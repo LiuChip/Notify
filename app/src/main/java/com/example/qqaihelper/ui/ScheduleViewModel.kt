@@ -10,6 +10,7 @@ import com.example.qqaihelper.data.Event
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleTime
+import com.example.qqaihelper.data.isOverdueTask
 import com.example.qqaihelper.reminder.ReminderScheduler
 import java.time.Instant
 import java.time.ZoneId
@@ -26,6 +27,7 @@ data class ScheduleUiState(
     val searchQuery: String = "",
     val searchResults: List<Item>? = null,
     val hasDateFilter: Boolean = false,
+    internal val loadFailed: Boolean = false,
     internal val loaded: Boolean = false
 )
 
@@ -34,7 +36,8 @@ data class EventGroup(
     val items: List<Item>,
     val scheduleCount: Int,
     val taskCount: Int,
-    val taskDoneCount: Int
+    val taskDoneCount: Int,
+    val overdue: Boolean = false
 )
 
 data class TodayAudit(
@@ -81,27 +84,41 @@ class ScheduleViewModel(
         val end = until
         readJob = viewModelScope.launch {
             if (debounce) delay(300)
-            _uiState.value = withContext(Dispatchers.IO) {
-                val now = graph.clock.now()
-                val searching = text.isNotBlank() || start != null || end != null
-                val results = if (searching) graph.items.search(text, start, end) else null
-                val groups = if (searching) emptyList() else loadGroups(now)
-                ScheduleUiState(
-                    events = groups,
-                    todayAudit = loadTodayAudit(now),
-                    isEmpty = results?.isEmpty() ?: groups.all { it.items.isEmpty() },
-                    searchQuery = text,
-                    searchResults = results,
-                    hasDateFilter = start != null || end != null,
-                    loaded = true
-                )
+            if (_uiState.value?.loadFailed == true) {
+                _uiState.value = ScheduleUiState(searchQuery = text, hasDateFilter = start != null || end != null)
+            }
+            _uiState.value = try {
+                withContext(Dispatchers.IO) {
+                    val now = graph.clock.now()
+                    val searching = text.isNotBlank() || start != null || end != null
+                    val results = if (searching) graph.items.search(text, start, end) else null
+                    val groups = if (searching) emptyList() else loadGroups(now)
+                    ScheduleUiState(
+                        events = groups,
+                        todayAudit = loadTodayAudit(now),
+                        isEmpty = results?.isEmpty() ?: groups.all { it.items.isEmpty() },
+                        searchQuery = text,
+                        searchResults = results,
+                        hasDateFilter = start != null || end != null,
+                        loaded = true
+                    )
+                }
+            } catch (_: android.database.SQLException) {
+                ScheduleUiState(searchQuery = text, hasDateFilter = start != null || end != null, loadFailed = true)
             }
         }
     }
 
     private fun loadGroups(now: Long): List<EventGroup> {
-        val itemsByEvent = graph.items.queryEffective(now).groupBy { it.eventId }
+        val nowIso = ScheduleTime.iso(now)
+        val (overdue, upcoming) = graph.items.queryEffective(now).partition { it.isOverdueTask(nowIso) }
+        val itemsByEvent = upcoming.groupBy { it.eventId }
+        val lateByEvent = overdue.groupBy { it.eventId }
         return buildList {
+            // Preserve the original event link and editing actions in both sections.
+            lateByEvent.forEach { (id, items) ->
+                add(group(id?.let(graph.events::get), items).copy(overdue = true))
+            }
             graph.events.listWithSummary().forEach { summary ->
                 // The summary view also contains empty event containers. Do not render
                 // those as schedule rows: after undoing the last item, an empty row
@@ -112,19 +129,26 @@ class ScheduleViewModel(
                         event = graph.events.get(summary.id),
                         items = items,
                         scheduleCount = summary.scheduleCount,
-                        taskCount = summary.taskCount,
+                        taskCount = summary.taskCount - lateByEvent[summary.id].orEmpty().size,
                         taskDoneCount = summary.taskDone
                     ))
                 }
             }
             itemsByEvent[null]?.let { add(group(event = null, items = it)) }
-        }
+        }.sortedWith(compareByDescending<EventGroup> { it.overdue }.thenBy {
+            // queryEffective already orders each group's entries by their next occurrence.
+            val first = it.items.first()
+            first.nextOccurrence ?: first.dueAt ?: first.due
+        })
     }
 
     fun setDone(id: Long, done: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            graph.items.setDone(id, done, graph.clock.now())
-            graph.items.get(id)?.let { scheduler?.sync(it) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                graph.items.setDone(id, done, graph.clock.now())
+                graph.items.get(id)?.let { scheduler?.sync(it) }
+            }
+            loadSchedule()
         }
     }
 

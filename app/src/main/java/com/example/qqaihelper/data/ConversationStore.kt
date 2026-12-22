@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
+import androidx.core.database.sqlite.transaction
 import java.util.UUID
 
 /** Durable, local-only chat history kept in an isolated database. */
@@ -33,6 +34,7 @@ class ConversationStore(context: Context) {
         try {
             val exists = db.rawQuery("SELECT 1 FROM chat_session WHERE id=?", arrayOf(sessionId)).use { it.moveToFirst() }
             if (!exists) return false
+            db.delete("chat_pending", "session_id=?", arrayOf(sessionId))
             db.delete("chat_message", "session_id=?", arrayOf(sessionId))
             check(db.delete("chat_session", "id=?", arrayOf(sessionId)) == 1) { "Conversation changed during deletion" }
             db.setTransactionSuccessful()
@@ -47,6 +49,7 @@ class ConversationStore(context: Context) {
         val db = helper.writableDatabase
         db.beginTransaction()
         try {
+            db.delete("chat_pending", null, null)
             db.delete("chat_message", null, null)
             db.delete("chat_session", null, null)
             val session = insertSession(db, now)
@@ -71,7 +74,7 @@ class ConversationStore(context: Context) {
     fun latestSession(): ConversationSession? = sessions().firstOrNull()
 
     fun messages(sessionId: String): List<ConversationMessage> = helper.readableDatabase.rawQuery(
-        "SELECT id,session_id,role,content,events_json,complete,created_at,attachment_name,attachment_content,tool_history FROM chat_message WHERE session_id=? ORDER BY id",
+        "SELECT id,session_id,role,content,events_json,complete,created_at,attachment_name,attachment_content,tool_history,attachments_json FROM chat_message WHERE session_id=? ORDER BY id",
         arrayOf(sessionId)
     ).use { cursor ->
         buildList {
@@ -87,6 +90,7 @@ class ConversationStore(context: Context) {
                     attachmentName = cursor.getString(7),
                     attachmentContent = cursor.getString(8),
                     toolHistory = cursor.getString(9),
+                    attachments = decodeAttachments(cursor.getString(10)),
                 )
             )
         }
@@ -101,26 +105,50 @@ class ConversationStore(context: Context) {
         attachmentName: String? = null,
         attachmentContent: String? = null,
         now: Long = System.currentTimeMillis(),
+        attachments: List<ConversationAttachmentRef> = emptyList(),
     ): Long {
         require(role == ROLE_USER || role == ROLE_ASSISTANT)
         val db = helper.writableDatabase
-        val id = db.insertOrThrow("chat_message", null, ContentValues().apply {
-            put("session_id", sessionId)
-            put("role", role)
-            put("content", content)
-            put("events_json", encodeEvents(events))
-            put("complete", if (complete) 1 else 0)
-            put("created_at", now)
-            attachmentName?.let { put("attachment_name", it) }
-            attachmentContent?.let { put("attachment_content", it) }
-        })
-        val sessionUpdates = ContentValues().apply { put("updated_at", now) }
-        if (role == ROLE_USER && content.isNotBlank()) {
-            val title = content.lineSequence().first().trim().take(TITLE_LIMIT).ifBlank { DEFAULT_TITLE }
-            sessionUpdates.put("title", title)
+        return db.transaction {
+            if (role == ROLE_USER && attachments.isNotEmpty()) {
+                val remaining = pending(sessionId).filterNot { it in attachments }
+                savePending(sessionId, remaining)
+            }
+            val id = db.insertOrThrow("chat_message", null, ContentValues().apply {
+                put("session_id", sessionId)
+                put("role", role)
+                put("content", content)
+                put("events_json", encodeEvents(events))
+                put("complete", if (complete) 1 else 0)
+                put("created_at", now)
+                attachmentName?.let { put("attachment_name", it) }
+                attachmentContent?.let { put("attachment_content", it) }
+                put("attachments_json", encodeAttachments(attachments))
+            })
+            val sessionUpdates = ContentValues().apply { put("updated_at", now) }
+            if (role == ROLE_USER && content.isNotBlank()) {
+                val title = content.lineSequence().first().trim().take(TITLE_LIMIT).ifBlank { DEFAULT_TITLE }
+                sessionUpdates.put("title", title)
+            }
+            db.update("chat_session", sessionUpdates, "id=?", arrayOf(sessionId))
+            id
         }
-        db.update("chat_session", sessionUpdates, "id=?", arrayOf(sessionId))
-        return id
+    }
+
+    /** Unsent private copies survive tab changes and process recreation, scoped to one chat. */
+    fun pending(sessionId: String): List<ConversationAttachmentRef> = helper.readableDatabase.rawQuery(
+        "SELECT attachments_json FROM chat_pending WHERE session_id=?", arrayOf(sessionId)
+    ).use { if (it.moveToFirst()) decodeAttachments(it.getString(0)) else emptyList() }
+
+    fun savePending(sessionId: String, refs: List<ConversationAttachmentRef>) {
+        require(refs.size <= AttachmentStore.MAX_COUNT && refs.all { it.size in 1..AttachmentStore.MAX_BYTES } &&
+            refs.sumOf { it.size } <= AttachmentStore.MAX_BYTES) { AttachmentStore.LIMIT_MESSAGE }
+        val db = helper.writableDatabase
+        if (refs.isEmpty()) db.delete("chat_pending", "session_id=?", arrayOf(sessionId))
+        else db.execSQL(
+            "INSERT OR REPLACE INTO chat_pending SELECT id,? FROM chat_session WHERE id=?",
+            arrayOf(encodeAttachments(refs), sessionId)
+        )
     }
 
     fun updateAssistant(id: Long, content: String, events: List<String>, complete: Boolean, toolHistory: String = "[]") {
@@ -137,6 +165,12 @@ class ConversationStore(context: Context) {
         )
     }
 
+    fun referencedAttachmentIds(): Set<String> = helper.readableDatabase.rawQuery(
+        "SELECT attachments_json FROM chat_message UNION ALL SELECT attachments_json FROM chat_pending", null
+    ).use { cursor ->
+        buildSet { while (cursor.moveToNext()) decodeAttachments(cursor.getString(0)).forEach { add(it.id) } }
+    }
+
     /** Edits a user turn and atomically removes all later assistant/tool context before regeneration. */
     fun editUserAndTrim(id: Long, content: String, now: Long = System.currentTimeMillis()): String? {
         require(content.isNotBlank())
@@ -147,7 +181,25 @@ class ConversationStore(context: Context) {
                 "SELECT session_id FROM chat_message WHERE id=? AND role=?",
                 arrayOf(id.toString(), ROLE_USER)
             ).use { if (it.moveToFirst()) it.getString(0) else null } ?: return null
-            db.update("chat_message", ContentValues().apply { put("content", content.trim()) }, "id=?", arrayOf(id.toString()))
+            // Preserve the guard on the user row in the same transaction that removes the
+            // receipts. It must survive a crash before regeneration and subsequent edits.
+            val changes = ContentValues().apply { put("content", content.trim()) }
+            db.rawQuery(
+                "SELECT events_json,tool_history != '[]',complete FROM chat_message WHERE session_id=? AND id>=? ORDER BY id",
+                arrayOf(sessionId, id.toString()),
+            ).use { rows ->
+                check(rows.moveToFirst())
+                val originalEvents = decodeEvents(rows.getString(0))
+                do {
+                    if (needsAnswerOnlyEdit(decodeEvents(rows.getString(0)), rows.getInt(1) != 0, rows.getInt(2) != 0)) {
+                        if (ANSWER_ONLY_EDIT !in originalEvents) {
+                            changes.put("events_json", encodeEvents(originalEvents + ANSWER_ONLY_EDIT))
+                        }
+                        break
+                    }
+                } while (rows.moveToNext())
+            }
+            db.update("chat_message", changes, "id=?", arrayOf(id.toString()))
             db.delete("chat_message", "session_id=? AND id>?", arrayOf(sessionId, id.toString()))
             val firstUser = db.rawQuery(
                 "SELECT content FROM chat_message WHERE session_id=? AND role=? ORDER BY id LIMIT 1",
@@ -191,11 +243,45 @@ class ConversationStore(context: Context) {
         buildList { for (index in 0 until array.length()) array.optString(index).takeIf(String::isNotBlank)?.let(::add) }
     } catch (_: Exception) { emptyList() }
 
+    private fun encodeAttachments(attachments: List<ConversationAttachmentRef>) = JSONArray().also { array ->
+        attachments.forEach { attachment ->
+            array.put(org.json.JSONObject().put("id", attachment.id).put("name", attachment.name)
+                .put("mime_type", attachment.mimeType).put("size", attachment.size).put("sha256", attachment.sha256).put("source", attachment.source))
+        }
+    }.toString()
+
+    private fun decodeAttachments(raw: String): List<ConversationAttachmentRef> = try {
+        val array = JSONArray(raw)
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index)
+                val id = item.getString("id")
+                val name = item.getString("name")
+                val mime = item.getString("mime_type")
+                val size = item.getLong("size")
+                val sha256 = item.getString("sha256")
+                if (id.isNotBlank() && name.isNotBlank() && mime.isNotBlank() && size >= 0 && sha256.length == 64) {
+                    add(ConversationAttachmentRef(id, name, mime, size, sha256, item.optString("source", "picker")))
+                }
+            }
+        }
+    } catch (_: Exception) { emptyList() }
+
     companion object {
         const val ROLE_USER = "user"
         const val ROLE_ASSISTANT = "assistant"
         const val DEFAULT_TITLE = "新对话"
         private const val TITLE_LIMIT = 32
+        private const val ANSWER_ONLY_EDIT = "notify:answer_only_edit"
+
+        internal fun needsAnswerOnlyEdit(message: ConversationMessage): Boolean =
+            needsAnswerOnlyEdit(message.events, message.toolHistory != "[]", message.complete)
+
+        private fun needsAnswerOnlyEdit(events: List<String>, hasReceipt: Boolean, complete: Boolean): Boolean =
+            hasReceipt || !complete || ANSWER_ONLY_EDIT in events || events.any {
+                // Older or interrupted turns can have a call checkpoint without a complete batch.
+                it.startsWith("模型请求调用：") || it.startsWith("执行中断，")
+            }
     }
 }
 
@@ -212,9 +298,19 @@ data class ConversationMessage(
     val attachmentName: String?,
     val attachmentContent: String?,
     val toolHistory: String = "[]",
+    val attachments: List<ConversationAttachmentRef> = emptyList(),
 )
 
-private class ConversationDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, VERSION) {
+data class ConversationAttachmentRef(
+    val id: String,
+    val name: String,
+    val mimeType: String,
+    val size: Long,
+    val sha256: String,
+    val source: String = "picker",
+)
+
+internal class ConversationDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, VERSION) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
             CREATE TABLE chat_session(
@@ -235,20 +331,28 @@ private class ConversationDatabase(context: Context) : SQLiteOpenHelper(context,
                 created_at INTEGER NOT NULL,
                 attachment_name TEXT,
                 attachment_content TEXT,
-                tool_history TEXT NOT NULL DEFAULT '[]'
+                tool_history TEXT NOT NULL DEFAULT '[]',
+                attachments_json TEXT NOT NULL DEFAULT '[]'
             )
         """.trimIndent())
+        db.execSQL(CREATE_PENDING)
         db.execSQL("CREATE INDEX chat_message_session_order ON chat_message(session_id,id)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 4) db.execSQL(CREATE_PENDING)
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE chat_message ADD COLUMN tool_history TEXT NOT NULL DEFAULT '[]'")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE chat_message ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'")
         }
     }
 
     companion object {
         private const val DATABASE_NAME = "agent_conversations.db"
-        private const val VERSION = 2
+        private const val VERSION = 4
+        private const val CREATE_PENDING =
+            "CREATE TABLE chat_pending(session_id TEXT PRIMARY KEY NOT NULL, attachments_json TEXT NOT NULL)"
     }
 }

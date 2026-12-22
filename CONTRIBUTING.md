@@ -1,39 +1,95 @@
-# 贡献指南 (Contributing Guide)
+# 贡献指南
 
-感谢您对 `messageAIHelper` 的关注！我们欢迎任何形式的贡献，无论是提交 Bug、提出新功能建议，还是直接提交代码。
-Thank you for your interest in `messageAIHelper`! We welcome any form of contribution, whether reporting a bug, suggesting a new feature, or submitting code.
+感谢你对 `Notify` 的关注。项目欢迎 Bug 报告、功能建议、文档改进和代码贡献。
 
-## 🐛 报告 Bug / Reporting Bugs
-在提交 Bug 之前，请先搜索 [Issues](issues) 列表，确认该问题是否已被报告。如果没有，请新建一个 Issue，并尽量详细地描述：
-Before submitting a bug, please search the [Issues](issues) list to confirm if it has already been reported. If not, please create a new Issue and describe in detail:
-- 您的手机型号与 Android 版本 / Your phone model and Android version
-- 您使用的 App 版本（如 v1.0.0） / App version (e.g., v1.0.0)
-- 复现该问题的具体步骤 / Steps to reproduce the issue
-- 预期的行为与实际的行为 / Expected behavior and actual behavior
+## 1. 先从 Issue 开始
 
-## 💡 提出功能建议 / Feature Requests
-我们非常欢迎新想法！请新建一个 Issue，并详细描述您希望增加的功能及其使用场景。
-We welcome new ideas! Please create a new Issue and describe in detail the feature you would like to add and its use cases.
+提交代码前，先搜索现有 [Issues](https://github.com/LiuChip/Notify/issues)：
 
-## 💻 代码贡献流程 / Code Contribution Process
-我们采用标准的 GitHub Flow 协作流程 / We use the standard GitHub Flow:
-1. **Fork** 本仓库到您的账号下 / Fork this repository to your account.
-2. 从 `master` 分支创建一个新的功能分支 / Create a new feature branch from `master`.
-3. 在您的分支上进行修改，并确保代码可以正常编译 / Make changes and ensure the code compiles.
-4. 提交您的修改，并撰写清晰的 Commit Message / Commit your changes with clear messages.
-5. 将您的分支推送到您的 GitHub 仓库 / Push to your GitHub repository.
-6. 向本仓库的 `master` 分支发起 **Pull Request (PR)** / Submit a Pull Request (PR) to the `master` branch.
-7. 等待维护者 Review，并根据反馈进行修改 / Wait for review and make changes based on feedback.
+- Bug 使用 Bug 模板；
+- 新功能使用 Feature 模板；
+- 较大的重构先建立 Issue，写清楚目标、非目标、风险和验收标准；
+- 一次性实施计划、设备验收记录、临时调试日志不要直接提交到仓库；
+- 如果计划最终对用户有价值，只把稳定结论提炼到 `README.md`、`SECURITY.md` 或 `CHANGELOG.md`。
 
-## 🛠️ 开发环境 / Development Environment
-- Android Studio (最新稳定版 / Latest Stable)
-- Kotlin 1.9+
-- Gradle 8.0+
-- Android SDK API 26 (Android 8.0) 及以上 / and above
+项目需求和优先级以 GitHub Issues 为准。
 
-## 📜 代码规范 / Code Style
-- 请遵循 Kotlin 官方代码风格 / Follow Kotlin official code style.
-- 保持代码简洁，添加必要的注释 / Keep code clean and add necessary comments.
-- 提交前请确保没有明显的编译警告或错误 / Ensure no significant warnings or errors before committing.
+## 2. 开发环境
 
-再次感谢您的贡献！/ Thanks again for your contribution!
+可使用 Android Studio 或等效 Android 工具链；仓库的精确 JDK、Android SDK、NDK、CMake 版本与干净设备的构建步骤见 [DEVELOPMENT.md](DEVELOPMENT.md)。真机或模拟器仅用于验收，不应把设备数据、ADB 日志或模拟器镜像复制进仓库。
+
+不要提交 `local.properties`、签名文件、API Key、模型 Key、用户数据或含敏感信息的日志。Release 签名必须通过本机未跟踪配置或 CI Secret 提供。
+
+## 3. 常用检查
+
+```bash
+./gradlew :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.ItemEditIntegrationTest'
+./gradlew :app:lintDebug
+./gradlew :app:assembleDebug
+```
+
+普通开发按改动范围运行定向测试，不需要每次启动全量回归。验收分层和 Release 门槛见 [docs/ACCEPTANCE-MATRIX.md](docs/ACCEPTANCE-MATRIX.md)。
+
+Release 构建和签名的约束见 [DEVELOPMENT.md](DEVELOPMENT.md)；签名配置缺失时不要把产物当作可分发的正式包。
+
+如果修改了本地模型、Python、文档解析、工具包或通知后台能力，还应在 Issue 或 Pull Request 中说明：
+
+- 使用的构建参数；
+- 是否需要额外的本地 payload；
+- JVM/设备测试结果；
+- 是否进行了真机验收；
+- 尚未覆盖的风险。
+
+## 4. 代码和架构要求
+
+- 遵循 Kotlin 官方风格，优先保持纯逻辑可单元测试；
+- UI 不应直接持有数据库或工具执行细节；
+- Agent 工具必须在应用侧重新检查权限、参数和副作用，不能相信模型的文字描述；
+- 网络请求、文件输入、Python 输出和日志必须有大小、时间和生命周期边界；
+- 新的持久化字段必须考虑迁移、旧数据兼容和失败回滚；
+- 不要为了修一个页面问题复制一套新的 Repository、LLM 客户端或工具协议；
+- 不要在系统提示词中放入 Key、端点、设备路径或其他机密。
+
+## 5. 文档和仓库卫生
+
+仓库只保留稳定、可复用的公开文档：
+
+- `README.md` 介绍项目定位、使用方法、数据迁移和构建步骤，并提供语言与文档索引。
+- 更新主要文档时，请同步核对 [`docs/translations/`](docs/translations/README.md) 中对应的四种译文。
+- `SECURITY.md`：安全边界和漏洞报告；
+- `CONTRIBUTING.md`：协作规则；
+- `DEVELOPMENT.md`：开发机环境与构建指南；
+- `CHANGELOG.md`：面向用户的版本变化；
+- `docs/ACCEPTANCE-MATRIX.md`：主机、模拟器、真机和发布验收要求；
+- 许可证、行为准则、Issue/PR 模板。
+
+以下内容不应提交：
+
+- Android SDK、NDK、模拟器镜像、Docker 镜像或 Gradle 缓存；
+- `build/`、`.cxx/`、`.externalNativeBuild/`、APK/AAB、测试报告和临时截图；
+- ADB/Logcat 输出、真实设备信息、用户附件、API 请求全文；
+- 主机绝对路径、一次性交接文档、过期 Plan、批次验收证据和个人工作笔记。
+
+本地清理时优先使用 Android Studio/SDK Manager、Docker 自带清理功能或系统回收站。不要把清理动作涉及的个人路径和设备数据写进文档或提交记录。
+
+## 6. Commit 与 Pull Request
+
+提交信息应说明结果而不是过程，例如：
+
+```text
+fix(agent): persist tool result before rendering final answer
+docs: clarify local build artifacts and security boundaries
+refactor(schedule): introduce unified organized item model
+```
+
+Pull Request 至少需要包含：
+
+- 变更目的和关联 Issue；
+- 影响范围和已知非目标；
+- 测试命令及结果；
+- 数据库、权限、网络和兼容性影响；
+- 如有未完成验收，明确列出，不要把模拟器通过当成真机通过。
+
+## 7. 安全问题
+
+不要在公开 Issue、PR 或日志中发布 API Key、个人数据或可利用细节。请遵循 [SECURITY.md](SECURITY.md) 的报告流程。

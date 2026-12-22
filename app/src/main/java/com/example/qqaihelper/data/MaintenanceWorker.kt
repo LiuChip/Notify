@@ -7,7 +7,7 @@ import com.example.qqaihelper.AppLogger
 import java.time.ZoneId
 
 /**
- * 每日维护 Worker（DESIGN.md:1085-1089 后台推进 + 1282-1305 事件归档）。
+ * 每日维护 Worker，负责重复日程推进与事件归档。
  *
  * 由 [MaintenanceScheduler] 以唯一周期任务调度，不在前台轮询。
  * 成功返回 [Result.success]；任何异常返回 [Result.retry]——
@@ -34,13 +34,14 @@ class MaintenanceWorker(
                         }
                     }
                 }
-                AppLogger.d("✅ 每日维护完成，变更 $changed 行")
+                val purged = RecycleBinRepository(ItemRepository(helper)).cleanup(System.currentTimeMillis())
+                AppLogger.d("✅ 每日维护完成，变更 $changed 行，清理回收站 $purged 条")
                 Result.success()
             } finally {
                 helper.close()
             }
         } catch (error: Exception) {
-            AppLogger.e("每日维护失败，稍后重试: ${error.message}")
+            AppLogger.e("每日维护失败，稍后重试", error)
             Result.retry()
         }
     }

@@ -3,6 +3,7 @@ package com.example.qqaihelper
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.example.qqaihelper.data.StorageUsage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,6 +86,11 @@ object ModelDownloader {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val client = OkHttpClient.Builder()
+        .followSslRedirects(false)
+        .addInterceptor { chain ->
+            if (!chain.request().url.isHttps) throw java.io.IOException("HTTPS required")
+            chain.proceed(chain.request())
+        }
         .connectTimeout(30, TimeUnit.SECONDS)
         // 高并发 + 移动网络下，60s 无数据易误判超时；放宽到 120s
         .readTimeout(120, TimeUnit.SECONDS)
@@ -120,7 +126,7 @@ object ModelDownloader {
 
     /** 下载目标文件（App 外部私有目录，无需权限，卸载时自动清理） */
     fun targetFile(context: Context, model: ModelEntry): File {
-        val dir = File(context.getExternalFilesDir(null), "model_downloads")
+        val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "model_downloads")
         if (!dir.exists()) dir.mkdirs()
         return File(dir, model.id + ".zip")
     }
@@ -267,12 +273,10 @@ object ModelDownloader {
             state = State.PREPARING
             notifyProgress()
 
-            // 预分配文件长度（仅首次）
-            if (!part.exists() || part.length() != totalBytes) {
-                if (totalBytes > 0L) {
-                    RandomAccessFile(part, "rw").use { it.setLength(totalBytes) }
-                }
-                AppLogger.d("下载: 已预分配文件 " + totalBytes + " 字节")
+            if (cancelled || myGen != generation) return
+            if (!reserveDownload(ctx, part, totalBytes, arr)) {
+                fail("无法确认模型体积或下载将超过应用 300 MB 存储上限。")
+                return
             }
 
             state = State.DOWNLOADING
@@ -297,11 +301,8 @@ object ModelDownloader {
             AppLogger.d("下载完成并通过 SHA-256 校验")
 
             // 落盘：.part -> 正式文件
-            if (dest.exists()) dest.delete()
-            if (!part.renameTo(dest)) {
-                part.copyTo(dest, overwrite = true)
-                part.delete()
-            }
+            java.nio.file.Files.move(part.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             // 清理断点进度文件
             runCatching { progressFile(ctx, model).delete() }
             state = State.DONE
@@ -310,15 +311,28 @@ object ModelDownloader {
             postFinished(dest)
         } catch (t: Throwable) {
             if (cancelled) { state = State.PAUSED; notifyProgress() }
-            else fail(t.message ?: "未知错误")
+            else fail("下载失败：" + t.javaClass.simpleName)
         }
     }
 
-    private suspend fun downloadAll(model: ModelEntry, part: File, myGen: Int, arr: LongArray): Boolean {
-        if (totalBytes <= 0L) {
-            AppLogger.d("下载: 未知文件大小，回退单线程")
-            return downloadSingle(model, part, myGen, arr)
+    internal fun reserveDownload(
+        context: Context, part: File, size: Long, progress: LongArray,
+        limit: Long = StorageUsage.HARD_LIMIT_BYTES,
+    ): Boolean = StorageUsage.withBudgetLock {
+        // Account for concurrent imports and the largest possible resume metadata.
+        val metadata = progress.size * 21L
+        if (size !in 1..(limit - metadata)) return@withBudgetLock false
+        val extra = (size - part.length()).coerceAtLeast(0) + metadata
+        val usage = StorageUsage.enforceCacheLimit(context, limit - extra)
+        if (usage.appBytes > limit - extra) return@withBudgetLock false
+        if (part.length() != size) {
+            RandomAccessFile(part, "rw").use { it.setLength(size) }
+            progress.fill(0)
         }
+        true
+    }
+
+    private suspend fun downloadAll(model: ModelEntry, part: File, myGen: Int, arr: LongArray): Boolean {
         val segSize = totalBytes / segments
         if (segSize <= 0L) {
             AppLogger.d("下载: 分段过小，回退单线程")
@@ -391,7 +405,7 @@ object ModelDownloader {
                         val buf = ByteArray(BUFFER)
                         var pos = from
                         while (pos <= end) {
-                            if (cancelled) return false
+                            if (cancelled || myGen != generation) return false
                             val toRead = minOf(BUFFER.toLong(), end - pos + 1).toInt()
                             val n = input.read(buf, 0, toRead)
                             if (n <= 0) break
@@ -405,7 +419,7 @@ object ModelDownloader {
                 attempt++
             } catch (t: Throwable) {
                 attempt++
-                AppLogger.e("段 " + index + " 第 " + attempt + " 次失败: " + t.javaClass.simpleName + ": " + t.message)
+                AppLogger.e("段 " + index + " 第 " + attempt + " 次失败", t)
                 if (attempt < MAX_RETRY) delay(1000L * attempt)
             }
         }
@@ -423,26 +437,30 @@ object ModelDownloader {
                 if (!resp.isSuccessful) return false
                 val body = resp.body ?: return false
                 val len = body.contentLength()
-                if (len > 0) totalBytes = len
+                val expected = part.length()
+                if (len >= 0 && len != expected) return false
+                arr.fill(0)
                 body.byteStream().use { input ->
-                    java.io.FileOutputStream(part, false).use { out ->
+                    RandomAccessFile(part, "rw").use { out ->
                         val buf = ByteArray(BUFFER)
                         var done = 0L
                         while (true) {
                             if (cancelled || myGen != generation) return false
                             val n = input.read(buf)
                             if (n <= 0) break
+                            if (done + n > expected) return false
                             out.write(buf, 0, n)
                             done += n
                             if (arr.isNotEmpty()) arr[0] = done
                             notifyProgress(done, 0L)
                         }
+                        if (done != expected) return false
                     }
                 }
             }
             true
         } catch (t: Throwable) {
-            AppLogger.e("单线程下载失败: " + t.javaClass.simpleName + ": " + t.message)
+            AppLogger.e("单线程下载失败", t)
             false
         }
     }
@@ -457,7 +475,7 @@ object ModelDownloader {
                 .build()
             client.newCall(req).execute().use { resp -> resp.code == 206 }
         } catch (t: Throwable) {
-            AppLogger.e("探测分段支持失败: ${t.message}")
+            AppLogger.e("探测分段支持失败", t)
             false
         }
     }

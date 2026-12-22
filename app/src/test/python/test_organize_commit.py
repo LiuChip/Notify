@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import re
@@ -106,7 +107,7 @@ class OrganizerCommitTest(unittest.TestCase):
         operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new'})
         with tempfile.TemporaryDirectory() as root:
             database = Path(root) / 'schedule.db'
-            with sqlite3.connect(database) as copy:
+            with closing(sqlite3.connect(database)) as copy:
                 self.db.backup(copy)
             request = Path(root) / 'request.json'
             request.write_text(json.dumps(dict(transaction_id='tx', lifecycle_id='owner',
@@ -116,7 +117,7 @@ class OrganizerCommitTest(unittest.TestCase):
             result = subprocess.run(args, capture_output=True, text=True, timeout=5)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual({'item_ids': [2]}, json.loads(result.stdout))
-            with sqlite3.connect(database) as copy:
+            with closing(sqlite3.connect(database)) as copy:
                 self.assertEqual(('new',), copy.execute('SELECT title FROM event').fetchone())
             missing = Path(root) / 'missing.db'
             denied = subprocess.run([*args[:3], str(missing), str(request)], capture_output=True, timeout=5)

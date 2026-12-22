@@ -19,7 +19,8 @@ class ImageModelSettingsTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val legacy get() = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
     private val image get() = context.getSharedPreferences("image_model_settings", Context.MODE_PRIVATE)
-    private val settings get() = ImageModelSettings(context)
+    private val credentials = testCredentials()
+    private val settings get() = ImageModelSettings(context, credentials)
 
     @Before fun seedLegacy() {
         legacy.edit().clear().putString("api_url", "https://text.example/v1/chat/completions")
@@ -132,5 +133,5 @@ class ImageModelSettingsTest {
             check(name != "app_settings") { "Explicit resolution must not read text settings" }
             return super.getSharedPreferences(name, mode)
         }
-    })
+    }, credentials)
 }

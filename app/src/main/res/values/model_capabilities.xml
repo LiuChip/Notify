@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cap_title">模型能力</string>
+    <string name="cap_no_metadata">尚未读取能力声明。可检索模型，或按服务商文档手动设置。</string>
+    <string name="cap_detected">模型目录声明（/models）\n文本 %1$s · 工具 %2$s · 流式 %3$s · 推理 %4$s\n协议 %5$s\n上下文 %6$s · 输出 %7$s token\n图片 %8$s · 文件 %9$s</string>
+    <string name="cap_manual">当前模型的手动设置</string>
+    <string name="cap_consent">图片和文件需手动确认。更换端点、密钥或模型后请重新确认。</string>
+    <string name="cap_image">允许 image_url 图片输入</string>
+    <string name="cap_file">允许 file 文件输入</string>
+    <string name="cap_auto_hint">自动选项和留空的上限沿用模型目录声明，缺少声明时使用应用默认值。</string>
+    <string name="cap_tools">工具调用</string>
+    <string name="cap_streaming">流式输出</string>
+    <string name="cap_protocol">协议格式</string>
+    <string name="cap_choice">%1$s · %2$s</string>
+    <string name="cap_default">自动</string>
+    <string name="cap_yes">支持</string>
+    <string name="cap_no">不支持</string>
+    <string name="cap_unknown">未声明</string>
+    <string name="cap_standard">标准</string>
+    <string name="cap_legacy">兼容旧版</string>
+    <string name="cap_reasoning">推理模型</string>
+    <string name="cap_unsupported">不兼容</string>
+    <string name="cap_context">上下文上限（token）</string>
+    <string name="cap_output">输出上限（token）</string>
+    <string name="cap_positive">请填写正整数，或留空</string>
+    <string name="cap_output_too_large">输出上限必须小于上下文上限</string>
+    <string name="cap_save_error">模型能力未保存，请重试</string>
+    <string name="cap_try_again">模型或端点设置已更改，请重新检索。</string>
+</resources>

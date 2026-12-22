@@ -28,7 +28,7 @@ class ScheduleAdapter(
         setHasStableIds(true)
     }
 
-    override fun getItemId(position: Int): Long = getItem(position).event?.id ?: UNCATEGORIZED_ID
+    override fun getItemId(position: Int): Long = getItem(position).stableId
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): EventViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_event, parent, false)
@@ -60,7 +60,8 @@ class ScheduleAdapter(
 
         fun bind(group: EventGroup) {
             val event = group.event
-            title.text = event?.title ?: itemView.context.getString(R.string.schedule_uncategorized)
+            val label = event?.title ?: itemView.context.getString(R.string.schedule_uncategorized)
+            title.text = if (group.overdue) itemView.context.getString(R.string.schedule_overdue_group, label) else label
             val openEvent = onEventSelected
             title.setOnClickListener(if (event != null && openEvent != null) View.OnClickListener {
                 openEvent(event.id)
@@ -84,16 +85,17 @@ class ScheduleAdapter(
 
     private object EventDiff : DiffUtil.ItemCallback<EventGroup>() {
         override fun areItemsTheSame(oldItem: EventGroup, newItem: EventGroup): Boolean =
-            oldItem.event?.id == newItem.event?.id
+            oldItem.stableId == newItem.stableId
 
         override fun areContentsTheSame(oldItem: EventGroup, newItem: EventGroup): Boolean =
             oldItem == newItem
     }
-
-    private companion object {
-        const val UNCATEGORIZED_ID = Long.MIN_VALUE
-    }
 }
+
+// SQLite event IDs are positive. Keep 0 for ungrouped rows and reserve the sign bit
+// for the overdue section so the same event can appear in both sections.
+internal val EventGroup.stableId: Long
+    get() = (event?.id ?: 0L) or (if (overdue) Long.MIN_VALUE else 0L)
 
 internal class ScheduleItemAdapter(
     private val onDoneChanged: (id: Long, done: Boolean) -> Unit,
@@ -117,6 +119,7 @@ internal class ScheduleItemAdapter(
 
     class ItemViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         private val title: TextView = view.findViewById(R.id.scheduleItemTitle)
+        private val note: TextView = view.findViewById(R.id.scheduleItemNote)
         private val due: TextView = view.findViewById(R.id.scheduleItemDue)
         private val dueRaw: TextView = view.findViewById(R.id.scheduleItemDueRaw)
         private val type: Chip = view.findViewById(R.id.scheduleItemType)
@@ -133,12 +136,15 @@ internal class ScheduleItemAdapter(
             })
             inferred.isClickable = onItemSelected != null
             title.text = item.title
-            due.text = item.allDayLabel() ?: item.due.let { text ->
+            note.text = item.content?.trim()?.takeIf { it.isNotBlank() && it != item.title }
+            note.visibility = if (note.text.isEmpty()) View.GONE else View.VISIBLE
+            done.contentDescription = done.context.getString(R.string.schedule_task_done_named, item.title)
+            due.text = item.allDayLabel() ?: item.dueAt?.let { text ->
                 runCatching {
                     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                        .format(Date.from(Instant.parse(text)))
+                        .format(Date.from(Instant.parse(item.nextOccurrence ?: text)))
                 }.getOrDefault(text)
-            }
+            }.orEmpty()
             due.visibility = if (due.text.isEmpty()) View.GONE else View.VISIBLE
             type.setText(
                 when (item.type) {

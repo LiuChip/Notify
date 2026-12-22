@@ -1,6 +1,8 @@
 package com.example.qqaihelper.ui
 
 import android.content.Context
+import android.content.Intent
+import androidx.test.platform.app.InstrumentationRegistry
 import android.widget.DatePicker
 import android.widget.TimePicker
 import androidx.test.core.app.ActivityScenario
@@ -9,14 +11,19 @@ import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
 import androidx.test.espresso.action.ViewActions.replaceText
+import androidx.test.espresso.action.ViewActions.scrollTo
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.qqaihelper.AiOptionsActivity
+import com.example.qqaihelper.ai.ModelCredentials
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.data.Item
+import com.example.qqaihelper.data.ItemType
+import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.data.ScheduleDbHelper
 import com.example.qqaihelper.ui.HomeActivityTestAccess.openScheduleTab
 import java.time.LocalDate
@@ -45,16 +52,16 @@ class ScheduleChatUiAcceptanceTest {
 
     @Before fun setUp() {
         // The setup resets databases. Never run it on a release or manual acceptance install.
-        assumeTrue(context.packageName == "com.example.qqaihelper.automation")
+        assumeTrue(context.packageName == "com.github.liuchip.notify.automation")
         HomeActivity.resetGraphForTests()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
         context.deleteDatabase("agent_conversations.db")
         server = MockWebServer().also { it.start() }
         prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
         listOf(AiOptionsActivity.KEY_API_URL, AiOptionsActivity.KEY_API_KEY, AiOptionsActivity.KEY_MODEL_NAME,
-            AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED)
+            AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, ModelCredentials.SEALED)
             .forEach { key -> original[key] = prefs.all[key] }
-        prefs.edit()
+        prefs.edit().remove(ModelCredentials.SEALED)
             .putString(AiOptionsActivity.KEY_API_URL, server.url("/v1").toString())
             .putString(AiOptionsActivity.KEY_API_KEY, "test-only-not-a-real-secret")
             .putString(AiOptionsActivity.KEY_MODEL_NAME, "test-model")
@@ -143,7 +150,7 @@ class ScheduleChatUiAcceptanceTest {
 
     @Test fun scheduleNewButtonOpensAndSavesAVisibleScheduleItem() {
         val title = "UI 新建按钮验收"
-        ActivityScenario.launch(HomeActivity::class.java).use {
+        withScheduleHome {
             openScheduleTab()
             onView(withId(R.id.scheduleCreateEvent)).perform(click())
             awaitUi { onView(withId(R.id.itemEditTitle)).check(matches(isDisplayed())) }
@@ -181,9 +188,61 @@ class ScheduleChatUiAcceptanceTest {
                 .format(LocalDate.of(2099, 6, 16).atTime(17, 0).atZone(zone).toInstant())
             assertEquals(expected, saved.due)
         }
-        ActivityScenario.launch(HomeActivity::class.java).use {
+        withScheduleHome {
             openScheduleTab()
             awaitUi { onView(withText(title)).check(matches(isDisplayed())) }
+        }
+    }
+
+    @Test fun todayCompletionRevealsTomorrowAndEditorDeletionCanBeUndone() {
+        val graph = HomeActivity.graphFor(context)
+        val now = graph.clock.now()
+        fun task(title: String, date: LocalDate): Long {
+            val due = ScheduleTime.iso(date.atTime(23, 59).atZone(zone).toInstant().toEpochMilli())
+            return graph.items.create(Item(
+                id = 0, eventId = null, type = ItemType.TASK, title = title, due = due,
+                dueInferred = false, dueRaw = null, nextOccurrence = null, rrule = null,
+                done = false, content = "QA notes ".repeat(120), sourceItems = null,
+                mergedInto = null, deletedAt = null, sourceApp = null, sourceSender = null,
+                importance = null, aiCreated = false, createdAt = ScheduleTime.iso(now), updatedAt = null
+            ), now)
+        }
+        val date = LocalDate.now(zone)
+        val today = task("QA Current", date)
+        val tomorrow = task("QA Tomorrow", date.plusDays(1))
+        withScheduleHome {
+            awaitUi { onView(withText("QA Current")).check(matches(isDisplayed())) }
+            onView(withId(R.id.scheduleItemDone)).perform(click())
+            awaitUi {
+                assertTrue(graph.items.get(today)?.done == true)
+                onView(withText("QA Tomorrow")).check(matches(isDisplayed()))
+            }
+            onView(withText("QA Tomorrow")).perform(click())
+            awaitUi { onView(withId(R.id.itemEditTitle)).check(matches(withText("QA Tomorrow"))) }
+            onView(withId(R.id.itemEditDelete)).perform(scrollTo(), click())
+            onView(withId(android.R.id.button1)).perform(click())
+            awaitUi { onView(withText(R.string.schedule_undo_delete)).check(matches(isDisplayed())) }
+            assertNotNull(graph.items.get(tomorrow)?.deletedAt)
+            onView(withText(R.string.schedule_undo_delete)).perform(click())
+            awaitUi {
+                assertEquals(null, graph.items.get(tomorrow)?.deletedAt)
+                onView(withText("QA Tomorrow")).check(matches(isDisplayed()))
+            }
+        }
+    }
+
+    // ActivityScenario.close starts a second APK's EmptyActivity. Some OEMs intercept
+    // this launch and freeze the instrumented process. Keep these journeys in one task.
+    private fun withScheduleHome(block: () -> Unit) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val home = instrumentation.startActivitySync(Intent(context, HomeActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        })
+        try {
+            block()
+        } finally {
+            instrumentation.runOnMainSync { home.finishAndRemoveTask() }
+            instrumentation.waitForIdleSync()
         }
     }
 

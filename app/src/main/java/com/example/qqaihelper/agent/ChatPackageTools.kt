@@ -42,7 +42,7 @@ internal fun ChatCapabilities.packageTools(): List<AgentTool> {
             val archive = bundle(name, extension, description, source)
             val tool = graph.toolImporter.importFromAgent { archive.inputStream() }
             val result = pending(tool)
-            if (policy.enabled(ChatCapability.FILES)) {
+            if (policy.enabled(ChatCapability.FILES) && !writeDeclined()) {
                 val file = "tool-${tool.id}.zip"
                 if (runCatching { space.save(file, archive.inputStream()) }.isSuccess) result.put("archive", file)
             }
@@ -50,8 +50,9 @@ internal fun ChatCapabilities.packageTools(): List<AgentTool> {
         },
         function("import_tool", "从当前对话工作区导入用户选择的 ZIP 工具包，提交人工审核。", field("name")) { args ->
             val name = args.getString("name")
-            require(space.file(name).extension.equals("zip", ignoreCase = true))
-            if (!approve("import_tool", "导入待审核工具包？", name)) return@function declined()
+            val input = space.file(name)
+            require(input.isFile && input.extension.equals("zip", ignoreCase = true))
+            if (!approve("import_tool", "导入待审核工具包？", name, name)) return@function declined()
             pending(graph.toolImporter.importFromAgent { space.open(name) })
         },
         function("update_tool", "为已停用的第三方工具提交新脚本，保留名称和扩展名，需重新人工审核。$CONTRACT",
@@ -74,13 +75,14 @@ internal fun ChatCapabilities.packageTools(): List<AgentTool> {
             val extension = input.extension.lowercase()
             require(input.isFile && extension in tool.extensions)
             if (!approve("run_tool", "运行文档工具？", "#${tool.id} ${tool.name}\n文件：$name\n提取的内容将发送给当前模型。" +
-                    if (tool.builtin) "" else "\n第三方脚本具有本应用的权限，仅运行你信任的工具。")) return@function declined()
+                    if (tool.builtin) "" else "\n第三方脚本具有本应用的权限，仅运行你信任的工具。", name)) return@function declined()
+            if (!runnable(tool)) return@function unavailable("工具已停用或审核状态已改变。")
             val format = if (tool.builtin) DocumentFormat.forExtension(extension) ?: return@function unavailable("格式不支持。")
                 else DocumentFormat.DOCX // third-party converters always use the text/images contract
             try {
                 val adapter = graph.documentAdapter(extension, format, selectedToolId = tool.id, chatGuard = {
                     policy.require("run_tool", RunPhase.CHAT)
-                    check(runnable(tool))
+                    if (!runnable(tool)) throw AgentPermissionDenied("run_tool", RunPhase.CHAT)
                 })
                 adapter.parse { space.open(name) }.use { preview ->
                     receipt("ok", "已使用 ${tool.name} 读取 $name。")
@@ -93,8 +95,11 @@ internal fun ChatCapabilities.packageTools(): List<AgentTool> {
     )
 }
 
-private fun ChatCapabilities.runnable(tool: ToolRepository.Tool): Boolean = tool.status == ToolRepository.STATUS_NORMAL &&
-    (tool.builtin || (graph.thirdPartyToolPolicy.isEnabled() && graph.toolRepository.approvalFor(tool.id) != null))
+private fun ChatCapabilities.runnable(tool: ToolRepository.Tool): Boolean =
+    graph.toolRepository.get(tool.id)?.let { live ->
+        live.scriptPath == tool.scriptPath && live.builtin == tool.builtin && live.extensions == tool.extensions &&
+            graph.capabilities.documentAllowed(live) { graph.toolRepository.approvalFor(it) != null }
+    } == true
 
 private fun ChatCapabilities.info(tool: ToolRepository.Tool) = JSONObject().put("tool_id", tool.id).put("name", tool.name)
     .put("extensions", JSONArray(tool.extensions)).put("status", tool.status).put("builtin", tool.builtin)

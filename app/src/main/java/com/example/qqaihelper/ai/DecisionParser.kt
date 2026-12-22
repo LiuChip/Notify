@@ -3,6 +3,7 @@ package com.example.qqaihelper.ai
 import com.example.qqaihelper.data.Action
 import com.example.qqaihelper.data.Decision
 import com.example.qqaihelper.data.ItemType
+import com.example.qqaihelper.data.NotificationChangeKind
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -15,19 +16,19 @@ import org.json.JSONTokener
 class DecisionParseException(message: String) : Exception(message)
 
 /**
- * 严格 JSON → [Decision] 解析器（任务 9；DESIGN.md 决策输出契约 2500-2518 的解析侧，
+ * 严格 JSON → [Decision] 解析器，
  * 替代 AiReplyParser 的宽松路径——后者保留作旧数据兼容，不再用于新链路）。
  *
  * 只做「JSON→Decision 的映射 + 结构校验」，不做仓库侧判定（那些属于后续任务）：
  * confidence<0.7 人工确认、target_event_id 不存在降级 create、过去时间拒绝、
- * 重叠标冲突，见 DESIGN.md:2511-2518。
+ * 重叠标冲突由仓库写入层处理。
  *
- * JSON 键约定（DESIGN 只钉死了四个核心键；update 载荷最小集取自设计笔记 §6.3
- * 的 Kotlin 字段名 title/dueText/type/content/dueRaw，JSON 侧按 DESIGN 已有的
- * snake_case 惯例命名）：
+ * JSON 键约定（DESIGN 只钉死了四个核心键；update 载荷使用 title/dueText/type/content/dueRaw，
+ * 通知变更使用 target_item_id/change_kind）：
  * - 必填：action（精确小写 create/update/ignore）、confidence（数值 0..1 闭区间）、
  *   reason（字符串）；
- * - 可选：target_event_id（整数或 null）、title / due_text / type / content /
+ * - 可选：target_event_id / target_item_id（整数或 null）、change_kind（add /
+ *   supplement / replace / reschedule / cancel）、title / due_text / type / content /
  *   due_raw（字符串或 null；type 只允许 schedule/task/memo）。
  * 未知字段、额外正文、Markdown 围栏、数组根、任何类型不符一律 [DecisionParseException]。
  */
@@ -35,6 +36,8 @@ object DecisionParser {
 
     private const val KEY_ACTION = "action"
     private const val KEY_TARGET_EVENT_ID = "target_event_id"
+    private const val KEY_TARGET_ITEM_ID = "target_item_id"
+    private const val KEY_CHANGE_KIND = "change_kind"
     private const val KEY_CONFIDENCE = "confidence"
     private const val KEY_REASON = "reason"
     private const val KEY_TITLE = "title"
@@ -44,7 +47,7 @@ object DecisionParser {
     private const val KEY_DUE_RAW = "due_raw"
 
     private val ALLOWED_KEYS = setOf(
-        KEY_ACTION, KEY_TARGET_EVENT_ID, KEY_CONFIDENCE, KEY_REASON,
+        KEY_ACTION, KEY_TARGET_EVENT_ID, KEY_TARGET_ITEM_ID, KEY_CHANGE_KIND, KEY_CONFIDENCE, KEY_REASON,
         KEY_TITLE, KEY_DUE_TEXT, KEY_TYPE, KEY_CONTENT, KEY_DUE_RAW
     )
 
@@ -58,6 +61,14 @@ object DecisionParser {
         "schedule" to ItemType.SCHEDULE,
         "task" to ItemType.TASK,
         "memo" to ItemType.MEMO
+    )
+
+    private val CHANGE_KINDS = mapOf(
+        "add" to NotificationChangeKind.ADD,
+        "supplement" to NotificationChangeKind.SUPPLEMENT,
+        "replace" to NotificationChangeKind.REPLACE,
+        "reschedule" to NotificationChangeKind.RESCHEDULE,
+        "cancel" to NotificationChangeKind.CANCEL,
     )
 
     fun parse(raw: String): Decision {
@@ -105,6 +116,26 @@ object DecisionParser {
                 "未知 $KEY_TYPE 值 '$t'（只允许 schedule/task/memo）"
             )
         }
+        val targetItemId = optionalLong(root, KEY_TARGET_ITEM_ID)?.also { id ->
+            if (id <= 0L) throw DecisionParseException("$KEY_TARGET_ITEM_ID 必须为正整数")
+        }
+        val requestedChangeKind = optionalString(root, KEY_CHANGE_KIND)?.let { rawKind ->
+            CHANGE_KINDS[rawKind] ?: throw DecisionParseException(
+                "未知 $KEY_CHANGE_KIND 值 '$rawKind'（只允许 add/supplement/replace/reschedule/cancel）"
+            )
+        }
+        val changeKind = requestedChangeKind ?: if (action == Action.UPDATE && targetItemId != null) {
+            NotificationChangeKind.SUPPLEMENT
+        } else null
+        if (changeKind == NotificationChangeKind.ADD && action != Action.CREATE) {
+            throw DecisionParseException("change_kind=add 只能与 action=create 一起使用")
+        }
+        if (changeKind != null && changeKind != NotificationChangeKind.ADD && action != Action.UPDATE) {
+            throw DecisionParseException("补充、替换、改期和取消只能与 action=update 一起使用")
+        }
+        if (targetItemId != null && action != Action.UPDATE) {
+            throw DecisionParseException("target_item_id 只能与 action=update 一起使用")
+        }
 
         return Decision(
             action = action,
@@ -115,7 +146,9 @@ object DecisionParser {
             dueText = optionalString(root, KEY_DUE_TEXT),
             type = type,
             content = optionalString(root, KEY_CONTENT),
-            dueRaw = optionalString(root, KEY_DUE_RAW)
+            dueRaw = optionalString(root, KEY_DUE_RAW),
+            targetItemId = targetItemId,
+            changeKind = changeKind
         )
     }
 

@@ -35,7 +35,7 @@ class MaintenanceRepository(
         db: SQLiteDatabase, now: Long, nowIso: String, affectedTaskIds: MutableSet<Long>
     ): Int {
         val candidates = db.rawQuery(
-            """SELECT id, type, due, next_occurrence, rrule FROM item
+            """SELECT id, type, due, due_at, next_occurrence, rrule FROM item
                WHERE rrule IS NOT NULL AND next_occurrence IS NOT NULL AND next_occurrence < ?
                  AND deleted_at IS NULL AND merged_into IS NULL AND done = 0""",
             arrayOf(nowIso)
@@ -43,7 +43,7 @@ class MaintenanceRepository(
             buildList {
                 while (cursor.moveToNext()) add(
                     Candidate(cursor.getLong(0), cursor.getString(1), cursor.getString(2),
-                        cursor.getString(3), cursor.getString(4))
+                        cursor.getString(3), cursor.getString(4), cursor.getString(5))
                 )
             }
         }
@@ -51,7 +51,7 @@ class MaintenanceRepository(
         for (candidate in candidates) {
             val next = try {
                 RecurrenceCalculator.next(
-                    after = now, firstDue = ScheduleTime.epoch(candidate.due),
+                    after = now, firstDue = ScheduleTime.epoch(candidate.dueAt ?: candidate.due),
                     rule = candidate.rrule, zone = zone
                 )
             } catch (_: IllegalArgumentException) {
@@ -76,8 +76,7 @@ class MaintenanceRepository(
            AND id IN (SELECT DISTINCT event_id FROM item WHERE event_id IS NOT NULL)
            AND id NOT IN (
                SELECT DISTINCT event_id FROM item
-               WHERE event_id IS NOT NULL AND deleted_at IS NULL AND merged_into IS NULL
-                 AND done = 0 AND COALESCE(next_occurrence, due) >= ?
+               WHERE event_id IS NOT NULL AND ${ItemRepository.ValidityWhere}
            )""", arrayOf(nowIso)
     )
 
@@ -87,8 +86,7 @@ class MaintenanceRepository(
            AND ${EventArchiveRefresher.notManuallyArchived("event.id")}
            AND id IN (
                SELECT DISTINCT event_id FROM item
-               WHERE event_id IS NOT NULL AND deleted_at IS NULL AND merged_into IS NULL
-                 AND done = 0 AND COALESCE(next_occurrence, due) >= ?
+               WHERE event_id IS NOT NULL AND ${ItemRepository.ValidityWhere}
            )""", arrayOf(nowIso)
     )
 
@@ -110,6 +108,7 @@ class MaintenanceRepository(
         val id: Long,
         val type: String,
         val due: String,
+        val dueAt: String?,
         val nextOccurrence: String,
         val rrule: String
     )

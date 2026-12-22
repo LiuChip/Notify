@@ -31,7 +31,7 @@ import org.robolectric.shadows.ShadowPackageManager
 /**
  * 任务 15：应用选择器 UI（修四个 bug）。
  *
- * 行为契约（DESIGN.md 批 1 ⑤ 与 P0 修复）：
+ * 应用选择器交互契约：
  * 1. 同名应用（如 QQ/QQ HD）必须两行显示：label + package，不可只显示应用名。
  * 2. 搜索 EditText + TextWatcher：按 label 或 package 实时过滤。
  * 3. 勾选状态在过滤后不丢（已勾选的包保留，即使被过滤隐藏）。
@@ -282,7 +282,7 @@ class AppPickerDialogTest {
 
     @Test
     fun excludesSelfPackage() {
-        installApp(context.packageName, "messageAIHelper")
+        installApp(context.packageName, "Notify")
         installApp("com.tencent.mm", "微信")
 
         val dialog = AppPickerDialog(context)

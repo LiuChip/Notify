@@ -1,0 +1,7 @@
+<resources>
+    <string name="profile_category">类别</string>
+    <string name="profile_key">条目名称（可选）</string>
+    <string name="profile_description">补充说明（可选）</string>
+    <string name="profile_general_category">一般</string>
+    <string name="profile_updated_at">最后更新：%1$s</string>
+</resources>

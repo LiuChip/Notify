@@ -29,6 +29,55 @@ class ItemEditIntegrationTest {
         graph = AppGraph(context, object : Clock { override fun now() = this@ItemEditIntegrationTest.now })
     }
 
+    @Test
+    fun itemEditorLoadsOriginalSourceAndNotificationChangeHistory() {
+        val due = ScheduleTime.iso(now + day)
+        val itemId = graph.items.create(
+            Item(
+                id = 0,
+                eventId = null,
+                type = ItemType.SCHEDULE,
+                title = "Team review",
+                due = due,
+                dueInferred = false,
+                dueRaw = null,
+                nextOccurrence = null,
+                rrule = null,
+                done = false,
+                content = "Initial room",
+                sourceItems = null,
+                mergedInto = null,
+                deletedAt = null,
+                sourceApp = "com.calendar.source",
+                sourceSender = "Alex",
+                importance = null,
+                aiCreated = true,
+                createdAt = ScheduleTime.iso(now),
+                updatedAt = null,
+                dueAt = due,
+            ),
+            now,
+        )
+        graph.items.applyNotificationChange(
+            id = itemId,
+            kind = NotificationChangeKind.SUPPLEMENT,
+            sourceApp = "com.chat.source",
+            sourceSender = "Morgan",
+            now = now + 1,
+        ) { it.copy(content = "Initial room\n\nBring the report") }
+
+        val editor = ItemEditViewModel(graph, itemId, SavedStateHandle())
+        await { editor.state.value.draft != null || editor.state.value.error != null }
+
+        assertEquals(null, editor.state.value.error)
+        assertEquals("com.calendar.source", editor.state.value.sourceApp)
+        assertEquals("Alex", editor.state.value.sourceSender)
+        assertEquals("notification_supplement", editor.state.value.changeHistory.first().action)
+        assertEquals("com.chat.source", editor.state.value.changeHistory.first().source)
+        assertEquals("notification", editor.state.value.changeHistory.first().actor)
+        assertEquals("created", editor.state.value.changeHistory.last().action)
+    }
+
     @After
     fun tearDown() {
         com.example.qqaihelper.HomeActivity.resetGraphForTests()
@@ -114,6 +163,40 @@ class ItemEditIntegrationTest {
     }
 
     @Test
+    fun deletingAnItemMovesItToRecycleBinAndUndoRestoresIt() {
+        val original = createItem()
+        val editor = open(original.id)
+        await { editor.state.value.draft != null || editor.state.value.error != null }
+
+        editor.setTitle("Unsaved draft")
+        assertEquals(original.title, editor.state.value.persistedTitle)
+        editor.delete()
+        await { editor.state.value.deleted || editor.state.value.error != null }
+
+        assertEquals(null, editor.state.value.error)
+        assertEquals(original.id, editor.state.value.deletedItemId)
+        editor.setTitle("Post-delete edit")
+        editor.save()
+        assertEquals("Unsaved draft", editor.state.value.draft?.title)
+        assertEquals(false, editor.state.value.saving)
+        assertEquals(false, graph.items.deleteAvailable(original.id, now + 1))
+        assertEquals(original.title, graph.recycleBin.list().single().title)
+        assertEquals(false, graph.items.search(original.title).any { it.id == original.id })
+        assertEquals(original.id, graph.recycleBin.list().single().id)
+        assertEquals(true, graph.recycleBin.restore(original.id, now + 1))
+        assertEquals(null, graph.items.get(original.id)?.deletedAt)
+        assertEquals(true, graph.items.search(original.title).any { it.id == original.id })
+    }
+
+    @Test
+    fun staleDeletionConfirmationCannotRemoveRenamedItem() {
+        val original = createItem()
+        assertEquals(false, graph.items.deleteAvailable(original.id, now, "Different title"))
+        assertEquals(null, graph.items.get(original.id)?.deletedAt)
+        assertEquals(true, graph.recycleBin.list().isEmpty())
+    }
+
+    @Test
     fun cancelingOrInvalidatingDraftEditorKeepsProposalPendingAndWritesNothing() {
         val draftId = graph.drafts.insertDraft(
             "NOTIFICATION", "unclear reminder",
@@ -125,18 +208,99 @@ class ItemEditIntegrationTest {
         )
         await { editor.state.value.draft != null || editor.state.value.error != null }
         assertEquals(null, editor.state.value.error)
-        assertEquals(now + 180 * day, editor.state.value.draft?.due)
-        assertEquals(true, editor.state.value.draft?.dueInferred)
-        assertEquals("unclear reminder", editor.state.value.dueRaw)
+        assertEquals(null, editor.state.value.draft?.due)
+        assertEquals(false, editor.state.value.draft?.dueInferred)
+        assertEquals(null, editor.state.value.dueRaw)
         assertEquals("pending", draftStatus(draftId))
         assertEquals(0, graph.items.search("Call back").size)
         assertEquals(0, graph.events.listWithSummary().size)
 
         editor.setDue(null)
         editor.save()
-        assertEquals(ItemEditViewModel.Error.DUE, editor.state.value.error)
+        assertEquals(ItemEditViewModel.Error.REMINDER_REQUIRED, editor.state.value.error)
         assertEquals("pending", draftStatus(draftId))
         assertEquals(0, graph.items.search("Call back").size)
+    }
+
+    @Test
+    fun undatedTaskRequiresAndPersistsAWeeklyLocalReminder() {
+        val editor = ItemEditViewModel(graph, 0L, SavedStateHandle())
+        await { editor.state.value.draft != null }
+        editor.setTitle("Submit application")
+        editor.setType(ItemType.TASK)
+        editor.save()
+        assertEquals(ItemEditViewModel.Error.REMINDER_REQUIRED, editor.state.value.error)
+        assertEquals(0, graph.items.search("Submit application").size)
+
+        val trigger = now + day
+        editor.setReminderAt(trigger)
+        editor.setReminderFrequency("WEEKLY")
+        editor.save()
+        await { editor.state.value.saved || editor.state.value.error != null }
+        assertEquals(null, editor.state.value.error)
+
+        val item = graph.items.search("Submit application").single()
+        assertEquals(null, item.dueAt)
+        val reminder = com.example.qqaihelper.reminder.ReminderStore.list(graph.helper.readableDatabase, item.id).single()
+        assertEquals(true, reminder.explicit)
+        assertEquals(ScheduleTime.iso(trigger), reminder.triggerAt)
+        assertEquals("FREQ=WEEKLY;BYDAY=${java.time.Instant.ofEpochMilli(trigger).atZone(java.time.ZoneId.systemDefault()).dayOfWeek.name.take(2)}", reminder.recurrenceRule)
+        assertEquals("scheduled", reminder.status)
+    }
+
+    @Test
+    fun editorCanTurnOffOneExistingReminderWithoutChangingItsItem() {
+        val item = Item(
+            id = 0, eventId = null, type = ItemType.TASK, title = "Renew passport",
+            due = "", dueInferred = false, dueRaw = null, nextOccurrence = null, rrule = null,
+            done = false, content = null, sourceItems = null, mergedInto = null, deletedAt = null,
+            sourceApp = null, sourceSender = null, importance = null, aiCreated = false,
+            createdAt = ScheduleTime.iso(now), updatedAt = null, dueAt = null,
+        )
+        val itemId = graph.items.create(
+            item, now,
+            listOf(com.example.qqaihelper.reminder.ReminderStore.Spec(ScheduleTime.iso(now + day))),
+        )
+        val reminderId = com.example.qqaihelper.reminder.ReminderStore.list(graph.helper.readableDatabase, itemId)
+            .single { it.explicit }.id
+        val editor = open(itemId)
+        await { editor.state.value.draft != null || editor.state.value.error != null }
+        assertEquals(null, editor.state.value.error)
+        assertEquals(1, editor.state.value.reminders.size)
+
+        editor.cancelReminder(reminderId)
+        await { editor.state.value.reminders.isEmpty() }
+
+        assertEquals("canceled", com.example.qqaihelper.reminder.ReminderStore.get(
+            graph.helper.readableDatabase, reminderId
+        )?.status)
+        assertEquals("Renew passport", graph.items.get(itemId)?.title)
+    }
+
+    @Test
+    fun editorCanTurnOffAutomaticDeadlineReminder() {
+        val deadline = now + day
+        val item = Item(
+            id = 0, eventId = null, type = ItemType.TASK, title = "Submit renewal",
+            due = ScheduleTime.iso(deadline), dueInferred = false, dueRaw = null,
+            nextOccurrence = null, rrule = null, done = false, content = null, sourceItems = null,
+            mergedInto = null, deletedAt = null, sourceApp = null, sourceSender = null,
+            importance = null, aiCreated = false, createdAt = ScheduleTime.iso(now),
+            updatedAt = null, dueAt = ScheduleTime.iso(deadline),
+        )
+        val itemId = graph.items.create(item, now)
+        val automatic = com.example.qqaihelper.reminder.ReminderStore.list(graph.helper.readableDatabase, itemId)
+            .single { !it.explicit }
+        val editor = open(itemId)
+        await { editor.state.value.draft != null || editor.state.value.error != null }
+        assertEquals(false, automatic.explicit)
+
+        editor.cancelReminder(automatic.id)
+        await { editor.state.value.reminders.none { it.id == automatic.id } }
+
+        assertEquals("canceled", com.example.qqaihelper.reminder.ReminderStore.get(
+            graph.helper.readableDatabase, automatic.id
+        )?.status)
     }
 
     @Test
@@ -226,6 +390,7 @@ class ItemEditIntegrationTest {
         assertEquals(
             original.copy(title = "Train tickets", type = ItemType.TASK, eventId = eventId,
                 due = ScheduleTime.iso(due), dueInferred = false, content = "Book two seats\nKeep this line",
+                dueAt = ScheduleTime.iso(due),
                 aiCreated = false, updatedAt = ScheduleTime.iso(now)),
             graph.items.get(original.id)
         )
@@ -324,6 +489,8 @@ class ItemEditIntegrationTest {
         val original = createItem()
         org.robolectric.Robolectric.buildActivity(com.example.qqaihelper.HomeActivity::class.java).setup().use { controller ->
             val home = controller.get()
+            home.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(com.example.qqaihelper.R.id.bottomNav)
+                .selectedItemId = com.example.qqaihelper.R.id.schedule
             home.supportFragmentManager.executePendingTransactions()
             val outer = home.findViewById<androidx.recyclerview.widget.RecyclerView>(com.example.qqaihelper.R.id.scheduleList)
             val events = outer.adapter as com.example.qqaihelper.ui.ScheduleAdapter
@@ -450,6 +617,25 @@ class ItemEditIntegrationTest {
     }
 
     @Test
+    fun longRowsBoundPreviewsAndClearRecycledNotes() {
+        val themed = androidx.appcompat.view.ContextThemeWrapper(context, com.example.qqaihelper.R.style.Theme_QQAIHelper)
+        val holder = com.example.qqaihelper.ui.ScheduleItemAdapter({ _, _ -> })
+            .onCreateViewHolder(android.widget.FrameLayout(themed), 0)
+        val item = createItem().copy(type = ItemType.TASK, title = "Long title ".repeat(45), content = "Notes ".repeat(120))
+        holder.bind(item, { _, _ -> }, null)
+        val title = holder.itemView.findViewById<android.widget.TextView>(com.example.qqaihelper.R.id.scheduleItemTitle)
+        val note = holder.itemView.findViewById<android.widget.TextView>(com.example.qqaihelper.R.id.scheduleItemNote)
+        assertEquals(2, title.maxLines)
+        assertEquals(2, note.maxLines)
+        assertEquals(item.content?.trim(), note.text.toString())
+        assertEquals(true, holder.itemView.findViewById<android.widget.CheckBox>(
+            com.example.qqaihelper.R.id.scheduleItemDone).contentDescription.contains(item.title))
+        holder.bind(item.copy(content = null), { _, _ -> }, null)
+        assertEquals(android.view.View.GONE, note.visibility)
+        assertEquals("", note.text.toString())
+    }
+
+    @Test
     fun inferredRowShowsOriginalWordingAndClearsItWhenRecycled() {
         val activity = org.robolectric.Robolectric.buildActivity(com.example.qqaihelper.HomeActivity::class.java).get()
         val themed = androidx.appcompat.view.ContextThemeWrapper(activity, com.example.qqaihelper.R.style.Theme_QQAIHelper)
@@ -514,8 +700,10 @@ class ItemEditIntegrationTest {
     fun receiverRejectsPreviousTriggerEvenWhenCurrentTaskIsStillUpcoming() {
         val nowMillis = System.currentTimeMillis()
         val due = nowMillis - 2_000
-        val task = createItem().copy(type = ItemType.TASK, due = ScheduleTime.iso(due))
+        val task = createItem().copy(type = ItemType.TASK, due = ScheduleTime.iso(due), dueAt = ScheduleTime.iso(due))
         graph.items.update(task, due - 1)
+        val reminderId = com.example.qqaihelper.reminder.ReminderStore
+            .list(graph.helper.readableDatabase, task.id).single { it.status == "scheduled" }.id
         org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
             .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         val notifier = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
@@ -527,6 +715,7 @@ class ItemEditIntegrationTest {
             try {
                 context.sendOrderedBroadcast(android.content.Intent(action).setPackage(context.packageName)
                     .putExtra(com.example.qqaihelper.reminder.ReminderScheduler.EXTRA_ITEM_ID, task.id)
+                    .putExtra(com.example.qqaihelper.reminder.ReminderScheduler.EXTRA_REMINDER_ID, reminderId)
                     .putExtra(com.example.qqaihelper.reminder.ReminderScheduler.EXTRA_TRIGGER_AT, trigger),
                     null, object : android.content.BroadcastReceiver() {
                         override fun onReceive(context: Context, intent: android.content.Intent) { completed.set(true) }
@@ -542,14 +731,18 @@ class ItemEditIntegrationTest {
         org.junit.Assert.assertNotNull(notifier.getNotification(task.id.hashCode()))
     }
 
-    private fun pendingAlarm(id: Long): android.app.PendingIntent? = android.app.PendingIntent.getBroadcast(
-        context, id.hashCode(),
-        android.content.Intent(com.example.qqaihelper.reminder.ReminderScheduler.ACTION_REMINDER)
-            .setPackage(context.packageName)
-            .setClass(context, com.example.qqaihelper.reminder.ReminderReceiver::class.java)
-            .setData(android.net.Uri.parse("qqaihelper://reminder/$id")),
-        android.app.PendingIntent.FLAG_NO_CREATE or android.app.PendingIntent.FLAG_IMMUTABLE
-    )
+    private fun pendingAlarm(id: Long): android.app.PendingIntent? {
+        val reminder = com.example.qqaihelper.reminder.ReminderStore
+            .list(graph.helper.readableDatabase, id).firstOrNull { it.status == "scheduled" } ?: return null
+        return android.app.PendingIntent.getBroadcast(
+            context, if (reminder.explicit) reminder.requestCode else id.hashCode(),
+            android.content.Intent(com.example.qqaihelper.reminder.ReminderScheduler.ACTION_REMINDER)
+                .setPackage(context.packageName)
+                .setClass(context, com.example.qqaihelper.reminder.ReminderReceiver::class.java)
+                .setData(android.net.Uri.parse(if (reminder.explicit) "notify://reminder/${reminder.id}" else "notify://deadline/$id")),
+            android.app.PendingIntent.FLAG_NO_CREATE or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+    }
 
     private fun hasReminderRow(id: Long): Boolean = graph.helper.readableDatabase.rawQuery(
         "SELECT 1 FROM reminder WHERE item_id = ?", arrayOf(id.toString())

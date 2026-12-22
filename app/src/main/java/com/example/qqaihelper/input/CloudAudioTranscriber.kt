@@ -1,6 +1,8 @@
 package com.example.qqaihelper.input
 
 import android.net.Uri
+import com.example.qqaihelper.ai.ModelUsageCapture
+import com.example.qqaihelper.ai.ModelUsageReport
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
@@ -28,8 +30,10 @@ internal class CloudAudioTranscriber(
     private val apiKey: String,
     private val model: String,
     private val openStream: (Uri) -> InputStream?,
-    baseClient: OkHttpClient = DEFAULT_CLIENT
+    baseClient: OkHttpClient = DEFAULT_CLIENT,
+    onUsage: ((ModelUsageReport) -> Unit)? = null,
 ) : AudioTranscriber {
+    private val usage = ModelUsageCapture(model, "audio_transcription", false, onUsage)
     private val client = baseClient.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -71,18 +75,20 @@ internal class CloudAudioTranscriber(
             .build()
         val request = Request.Builder().url(url).header("Authorization", "Bearer $apiKey")
             .post(multipart).build()
-        return suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            if (continuation.isActive) call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWithException(IOException("Transcription request failed"))
-                }
+        return usage.track {
+            suspendCancellableCoroutine { continuation ->
+                val call = client.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                if (continuation.isActive) call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        continuation.resumeWithException(IOException("Transcription request failed"))
+                    }
 
-                override fun onResponse(call: Call, response: Response) {
-                    continuation.resumeWith(runCatching { response.use(::readTranscript) })
-                }
-            })
+                    override fun onResponse(call: Call, response: Response) {
+                        continuation.resumeWith(runCatching { response.use(::readTranscript) })
+                    }
+                })
+            }
         }
     }
 

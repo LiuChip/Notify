@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:fitsSystemWindows="true"
     android:paddingTop="60dp"
-    android:background="#252A31">
+    android:background="?attr/colorSurface">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -29,7 +28,7 @@
                 android:text="@string/log_title"
                 android:textSize="26sp"
                 android:textStyle="bold"
-                android:textColor="#FFFFFF" />
+                android:textColor="?attr/colorOnSurface" />
 
             <Button
                 android:id="@+id/btnShareLog"
@@ -38,11 +37,11 @@
                 android:minHeight="40dp"
                 android:layout_marginEnd="8dp"
                 android:text="@string/log_share"
-                android:textColor="#FFFFFF"
+                android:textColor="?attr/colorOnSecondary"
                 android:textSize="13sp"
                 android:textStyle="bold"
                 android:textAllCaps="false"
-                android:background="@drawable/btn_secondary_selector"
+                android:background="@drawable/notify_secondary_selector"
                 android:paddingHorizontal="16dp" />
 
             <Button
@@ -51,20 +50,18 @@
                 android:layout_height="wrap_content"
                 android:minHeight="40dp"
                 android:text="@string/log_clear"
-                android:textColor="#FFFFFF"
+                android:textColor="?attr/colorOnSecondary"
                 android:textSize="13sp"
                 android:textStyle="bold"
                 android:textAllCaps="false"
-                android:background="@drawable/btn_secondary_selector"
+                android:background="@drawable/notify_secondary_selector"
                 android:paddingHorizontal="16dp" />
         </LinearLayout>
 
-        <androidx.cardview.widget.CardView
+        <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            app:cardBackgroundColor="#FFFFFF"
-            app:cardCornerRadius="16dp"
-            app:cardElevation="4dp">
+            style="@style/Widget.Notify.Card">
 
             <ScrollView
                 android:id="@+id/scrollViewLog"
@@ -78,9 +75,9 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
                     android:textSize="12sp"
-                    android:textColor="#333333" />
+                    android:textColor="?attr/colorOnSurface" />
             </ScrollView>
-        </androidx.cardview.widget.CardView>
+        </com.google.android.material.card.MaterialCardView>
 
     </LinearLayout>
 

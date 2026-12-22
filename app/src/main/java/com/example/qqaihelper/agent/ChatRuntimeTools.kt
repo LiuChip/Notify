@@ -14,7 +14,8 @@ internal fun ChatCapabilities.runtimeTools() = listOf(
         require(code.isNotBlank())
         val input = args.optional("input_file")
         if (input != null) policy.require("read_file", RunPhase.CHAT)
-        if (!approve("run_python", "运行 Python 计算？", (input?.let { "输入文件：$it\n\n" } ?: "") + code)) return@function declined()
+        if (input != null) require(space.file(input).isFile)
+        if (!approve("run_python", "运行 Python 计算？", (input?.let { "输入文件：$it\n\n" } ?: "") + code, input)) return@function declined()
         val request = JSONObject().put("code", code)
         if (input != null) {
             policy.require("read_file", RunPhase.CHAT)
@@ -51,7 +52,8 @@ internal fun ChatCapabilities.runtimeTools() = listOf(
             }
             else -> throw IllegalArgumentException()
         }
-        if (!approve("execute_shell", "运行只读终端命令？", command)) return@function declined()
+        val input = argument.takeIf { readsFile && verb != "ls" }
+        if (!approve("execute_shell", "运行只读终端命令？", command, input)) return@function declined()
         val result = if (verb == "python3") {
             policy.require("run_python", RunPhase.CHAT)
             python("execute_shell", JSONObject().put("version", true))

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_action_review_first">Review the interrupted operation before editing or retracting messages.</string>
+    <string name="chat_action_user_message">Your message</string>
+    <string name="chat_action_edit">Edit message</string>
+    <string name="chat_action_retract">Retract message</string>
+    <string name="chat_action_retract_title">Retract this message?</string>
+    <string name="chat_action_retract_warning">This message and all later messages and tool results will be permanently removed from the chat. No tools will run again.</string>
+    <string name="chat_action_effects_remain">Completed actions will not be undone. Changes to events, tasks, reminders, and files remain in effect. Review them separately.</string>
+    <string name="chat_action_review_edit">Next</string>
+    <string name="chat_action_confirm_title">Save changes and generate a new reply?</string>
+    <string name="chat_action_edit_warning">This message will be replaced. All later messages and tool results will be permanently removed from the chat.</string>
+    <string name="chat_action_resend_attachments">The original attachments on this message will be sent to the model again.</string>
+    <string name="chat_action_answer_only">This reply will not use tools. Send a separate message to request a new action.</string>
+    <string name="chat_action_tools_allowed">The model may use enabled tools in response to your edited message.</string>
+    <string name="chat_action_reply">Reply only</string>
+    <string name="chat_action_resend">Save and resend</string>
+    <string name="chat_tool_failure">A tool call failed. Check the results.</string>
+    <string name="chat_tool_review">An action may have completed. Please check.</string>
+    <string name="chat_tool_result">Tool results</string>
+</resources>

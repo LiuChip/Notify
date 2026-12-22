@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared spacing and sizing tokens for the Material 3 application UI. -->
+    <dimen name="notify_space_xs">4dp</dimen>
+    <dimen name="notify_space_sm">8dp</dimen>
+    <dimen name="notify_space_md">12dp</dimen>
+    <dimen name="notify_space_lg">16dp</dimen>
+    <dimen name="notify_space_xl">20dp</dimen>
+    <dimen name="notify_space_2xl">24dp</dimen>
+    <dimen name="notify_page_inset">20dp</dimen>
+    <dimen name="notify_page_inset_compact">16dp</dimen>
+    <dimen name="notify_card_padding">16dp</dimen>
+    <dimen name="notify_card_gap">16dp</dimen>
+    <dimen name="notify_card_corner_radius">16dp</dimen>
+    <dimen name="notify_touch_target_min">48dp</dimen>
+    <dimen name="notify_settings_action_height">56dp</dimen>
+</resources>

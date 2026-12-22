@@ -3,6 +3,8 @@ package com.example.qqaihelper
 import android.content.Context
 import android.net.Uri
 import com.example.qqaihelper.data.SqliteBackup
+import com.example.qqaihelper.data.ApplicationBackup
+import com.example.qqaihelper.data.BackupPart
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -19,8 +21,19 @@ object DataExporter {
         false
     }
 
+    fun export(context: Context, targetUri: Uri, parts: Set<BackupPart>, password: CharArray?): Boolean = try {
+        val graph = HomeActivity.graphFor(context)
+        requireNotNull(context.contentResolver.openOutputStream(targetUri, "wt")).use { output ->
+            ApplicationBackup(context, graph.helper).export(output, parts, password)
+        }
+        true
+    } catch (error: Exception) {
+        AppLogger.e("备份导出失败: ${error.javaClass.simpleName}")
+        false
+    }
+
     fun suggestFileName(): String {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
-        return "messageAIHelper_backup_$timestamp.zip"
+        return "Notify_backup_$timestamp.zip"
     }
 }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="today_loading">今天的安排加载中…</string>
+    <string name="today_load_failed">今天的安排加载失败</string>
+    <string name="today_retry">重新加载</string>
+    <string name="today_nothing_due">今天暂无待办或日程</string>
+    <string name="today_all_finished">今天的安排已全部完成</string>
+    <string name="today_tomorrow_preview">明日预览</string>
+    <string name="today_tomorrow_empty">明天暂无安排</string>
+    <string name="today_tomorrow_count">明天有 %1$d 项安排</string>
+    <string name="today_first_item">第一项　%1$s</string>
+    <string name="today_evening_review">晚间回顾</string>
+    <string name="today_weekly_review">每周回顾</string>
+    <string name="today_review_empty">今天没有到期的任务或结束的日程</string>
+    <string name="today_week_empty">近七天没有到期的任务或结束的日程</string>
+    <string name="today_review_stats">今天到期的任务已完成 %1$d/%2$d 项，今天结束的日程有 %3$d 项</string>
+    <string name="today_week_stats">近七天到期的任务已完成 %1$d/%2$d 项，期间结束的日程有 %3$d 项</string>
+    <string name="today_earlier_title">此前逾期</string>
+    <string name="today_earlier_count">还有 %1$d 项往日任务未完成</string>
+    <string name="today_review_error">暂时无法加载回顾</string>
+    <string name="today_review_schedules">今天有 %1$d 项日程结束</string>
+    <string name="today_week_schedules">近七天有 %1$d 项日程结束</string>
+</resources>

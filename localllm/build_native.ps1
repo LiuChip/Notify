@@ -9,7 +9,7 @@
 # MNN 必须已 checkout 为源码锁定文件 mnn-source.json 中的 commit。
 # 三者最终拷入 localllm/src/main/jniLibs/arm64-v8a/。
 #
-# 用法（在 messageAIHelper 目录下；先检出锁定的 MNN 源码）：
+# 用法（在 Notify 目录下；先检出锁定的 MNN 源码）：
 #   $lock = Get-Content .\localllm\mnn-source.json -Raw | ConvertFrom-Json
 #   git clone --filter=blob:none --no-checkout https://github.com/alibaba/MNN.git .\localllm\build\mnn-src
 #   git -C .\localllm\build\mnn-src fetch --depth=1 origin $lock.commit

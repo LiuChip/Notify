@@ -50,6 +50,72 @@ class ModelProviderTest {
         assertEquals("cloud-model", JSONObject(request.body.readUtf8()).getString("model"))
     }
 
+    @Test fun cloudInputCapabilitiesAreOptInAndPassedToTheRequestEncoder() = runBlocking {
+        prefs.edit().putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
+            .putString(AiOptionsActivity.KEY_API_URL, server.url("/v1/chat/completions").toString())
+            .putString(AiOptionsActivity.KEY_API_KEY, "test-secret")
+            .putString(AiOptionsActivity.KEY_MODEL_NAME, "cloud-model").commit()
+        val image = LlmMessage("user", "review", attachments = listOf(
+            LlmAttachment("photo.png", "image/png", byteArrayOf(1, 2, 3)),
+        ))
+        val defaultClient = ModelProvider(prefs, local).createClient()
+        val rejected = runCatching { defaultClient.completeConversation("system", listOf(image), 5_000) }.exceptionOrNull()
+        assertTrue(rejected is LlmException && rejected.kind == LlmException.Kind.ATTACHMENT)
+        assertEquals(0, server.requestCount)
+
+        ModelCapabilitiesStore(prefs).save(ProviderCapabilities(imageInput = true))
+        server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        val optedIn = ModelProvider(prefs, local).createClient()
+        assertEquals("ok", optedIn.completeConversation("system", listOf(image), 5_000))
+        val content = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages")
+            .getJSONObject(1).getJSONArray("content")
+        assertEquals("image_url", content.getJSONObject(1).getString("type"))
+    }
+
+    @Test fun overridesStaySeparateFromCatalogAndExpireWhenIdentityChanges() {
+        prefs.edit().putString(AiOptionsActivity.KEY_API_URL, "https://provider.example/v1")
+            .putString(AiOptionsActivity.KEY_MODEL_NAME, "primary")
+            .putString(ModelCredentials.IDENTITY, "profile-one").commit()
+        val store = ModelCapabilitiesStore(prefs)
+        val detected = ProviderCapabilities(imageInput = true, fileInput = true, toolCalling = false,
+            streaming = false, dialect = ChatDialect.LEGACY, contextTokens = 8192, outputTokens = 512)
+        val selected = detected.copy(imageInput = false, fileInput = false, toolCalling = true)
+        store.save(selected, detected, setOf("tools", "streaming"))
+        assertEquals(setOf("tools", "streaming"), store.overrides())
+        assertEquals(detected, store.detected())
+        assertEquals(selected, store.resolve())
+        prefs.edit().putString(AiOptionsActivity.KEY_MODEL_NAME, "other").commit()
+        assertEquals(ProviderCapabilities.TEXT_ONLY, store.resolve())
+        assertEquals(null, store.detected())
+        assertEquals(null, store.overrides())
+        prefs.edit().putString(AiOptionsActivity.KEY_MODEL_NAME, "primary")
+            .putString(ModelCredentials.IDENTITY, "profile-two").commit()
+        assertEquals(ProviderCapabilities.TEXT_ONLY, store.resolve())
+        assertEquals(null, store.detected())
+        store.save(ProviderCapabilities())
+        assertEquals(null, store.detected())
+    }
+
+    @Test fun explicitTaskHonorsItsOwnWireOptionsWithoutInheritingMediaAccess() = runBlocking {
+        prefs.edit().putString(AiOptionsActivity.KEY_API_URL, server.url("/v1").toString())
+            .putString(AiOptionsActivity.KEY_API_KEY, "test-secret")
+            .putString(AiOptionsActivity.KEY_MODEL_NAME, "primary").commit()
+        ModelCapabilitiesStore(prefs).save(ProviderCapabilities(imageInput = true, streaming = true))
+        val binding = ModelBindingStore(prefs)
+        val nested = ProviderCapabilities(imageInput = true, streaming = false,
+            dialect = ChatDialect.REASONING, contextTokens = 8192, outputTokens = 512)
+        assertTrue(binding.bind("analysis", "secondary", binding.fingerprint(), nested))
+        assertEquals(nested.copy(imageInput = false), binding.capabilities("analysis", prefs.all))
+        server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        assertEquals("ok", ModelProvider(prefs, local).createClient("analysis").complete("s", "u", 5_000))
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(false, body.getBoolean("stream"))
+        assertEquals(512, body.getInt("max_completion_tokens"))
+        assertTrue(!body.has("temperature"))
+        binding.clear("analysis")
+        assertEquals(ProviderCapabilities.TEXT_ONLY, binding.capabilities("analysis", prefs.all))
+    }
+
     @Test fun localProviderUsesPluginAndConfiguredPortThroughSameClientContract() = runBlocking {
         prefs.edit().putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, true)
             .putString(AiOptionsActivity.KEY_LOCAL_MODEL_PORT, "23456").commit()
@@ -67,6 +133,51 @@ class ModelProviderTest {
         local.pluginId = null
         assertThrows(LlmException::class.java) { ModelProvider(prefs, local).createClient() }
         assertTrue(local.startedPorts.isEmpty())
+    }
+
+    @Test fun explicitTaskModelUsesTheConfiguredProviderWithoutChangingPrimarySelection() = runBlocking {
+        prefs.edit().putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
+            .putString(AiOptionsActivity.KEY_API_URL, server.url("/v1/chat/completions").toString())
+            .putString(AiOptionsActivity.KEY_API_KEY, "test-secret")
+            .putString(AiOptionsActivity.KEY_MODEL_NAME, "primary-model")
+            .putString(ModelCredentials.IDENTITY, "configuration-1").commit()
+        val binding = ModelBindingStore(prefs)
+        assertTrue(binding.bind("analysis", "task-model", binding.fingerprint()))
+        server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        assertEquals("ok", ModelProvider(prefs, local).createClient("analysis").complete("s", "u", 5_000))
+        val request = server.takeRequest()
+        assertEquals("task-model", JSONObject(request.body.readUtf8()).getString("model"))
+        assertEquals(ModelBindingStore.Source.EXPLICIT, binding.selection("analysis").source)
+    }
+
+    @Test fun staleTaskBindingFailsClosedWhenEndpointConfigurationChanges() {
+        prefs.edit().putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
+            .putString(AiOptionsActivity.KEY_API_URL, "https://one.example/v1/chat/completions")
+            .putString(AiOptionsActivity.KEY_API_KEY, "test-secret")
+            .putString(AiOptionsActivity.KEY_MODEL_NAME, "primary-model")
+            .putString(ModelCredentials.IDENTITY, "configuration-1").commit()
+        val binding = ModelBindingStore(prefs)
+        assertTrue(binding.bind("analysis", "task-model", binding.fingerprint()))
+        prefs.edit().putString(AiOptionsActivity.KEY_API_URL, "https://two.example/v1/chat/completions").commit()
+        val error = assertThrows(LlmException::class.java) { ModelProvider(prefs, local).createClient("analysis") }
+        assertEquals(LlmException.Kind.CONFIGURATION, error.kind)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun providerNotFoundInvalidatesOnlyTheMatchingExplicitTaskBinding() = runBlocking {
+        prefs.edit().putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
+            .putString(AiOptionsActivity.KEY_API_URL, server.url("/v1/chat/completions").toString())
+            .putString(AiOptionsActivity.KEY_API_KEY, "test-secret")
+            .putString(AiOptionsActivity.KEY_MODEL_NAME, "primary-model")
+            .putString(ModelCredentials.IDENTITY, "configuration-1").commit()
+        val binding = ModelBindingStore(prefs)
+        assertTrue(binding.bind("analysis", "missing-model", binding.fingerprint()))
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"missing"}"""))
+        val error = runCatching { ModelProvider(prefs, local).createClient("analysis").complete("s", "u", 5_000) }
+            .exceptionOrNull()
+        assertTrue(error is LlmException && error.kind == LlmException.Kind.CONFIGURATION)
+        assertEquals(ModelBindingStore.Source.INVALID, binding.selection("analysis").source)
+        assertEquals("primary-model", binding.selection("document").model)
     }
 
     @Test fun eachMissingCloudSettingHasASeparateSanitizedError() {

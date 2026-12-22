@@ -20,7 +20,7 @@ import org.junit.Test
 class PackagedToolDeviceTest {
     private fun withGraph(test: suspend (AppGraph) -> Unit) = runBlocking {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
-        assumeTrue(target.packageName == "com.example.qqaihelper.automation")
+        assumeTrue(target.packageName == "com.github.liuchip.notify.automation")
         assumeTrue(InstrumentationRegistry.getArguments().getString("packagedPython") == "true")
         HomeActivity.resetGraphForTests()
         target.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)

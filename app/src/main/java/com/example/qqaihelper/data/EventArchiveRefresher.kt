@@ -4,10 +4,9 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 
 /**
- * Keeps event.status consistent with its children after every item write,
- * implementing DESIGN.md:1282-1305 (archive is a by-product of validity).
+ * Keeps event.status consistent with its children after every item write.
  *
- * Rules (design-notes:105):
+ * Rules:
  *  - event with no children at all keeps its current status (a brand-new empty
  *    container stays `active`);
  *  - event with children but none effective becomes `archived`;
@@ -29,6 +28,18 @@ internal object EventArchiveRefresher {
              ORDER BY a.id DESC LIMIT 1), ''
         ) != '$EVENT_ARCHIVE_ACTION'
     """.trimIndent()
+
+    /** Repair pre-v6 automatic archives once, including when restoring an older backup. */
+    fun reviveOverdueTasks(db: SQLiteDatabase, now: Long) {
+        db.execSQL(
+            """UPDATE event SET status = 'active'
+               WHERE status = 'archived' AND id IN (
+                 SELECT event_id FROM item WHERE type = 'task' AND ${ItemRepository.OpenWhere}
+                   AND due_at IS NOT NULL AND COALESCE(next_occurrence, due_at) < ?
+               ) AND ${notManuallyArchived("event.id")}""",
+            arrayOf(ScheduleTime.iso(now))
+        )
+    }
 
     fun refresh(db: SQLiteDatabase, eventId: Long?, nowMillis: Long): Boolean {
         if (eventId == null) return false

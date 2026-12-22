@@ -10,17 +10,16 @@ class ModelSettingsViewModel(application: Application) : AndroidViewModel(applic
     fun summary(): Summary {
         val context = getApplication<Application>()
         val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, android.content.Context.MODE_PRIVATE)
-        val local = prefs.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
+        val values = prefs.all
+        val local = values[AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED] == true
         return if (local) {
             Summary(local = true, configured = LocalLlmManager.currentPlugin(context) != null)
         } else {
             Summary(
                 local = false,
-                configured = listOf(
-                    AiOptionsActivity.KEY_API_URL,
-                    AiOptionsActivity.KEY_API_KEY,
-                    AiOptionsActivity.KEY_MODEL_NAME,
-                ).all { !prefs.getString(it, null).isNullOrBlank() },
+                configured = ModelCredentials.hasKey(values) &&
+                    OpenAiEndpoints.parse((values[AiOptionsActivity.KEY_API_URL] as? String).orEmpty()) != null &&
+                    !(values[AiOptionsActivity.KEY_MODEL_NAME] as? String).isNullOrBlank(),
             )
         }
     }

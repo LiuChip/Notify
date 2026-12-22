@@ -7,6 +7,7 @@ import com.example.qqaihelper.data.Clock
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleDbHelper
 import com.example.qqaihelper.data.ScheduleTime
+import com.example.qqaihelper.reminder.ReminderStore
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -121,5 +122,39 @@ class CreateScheduleToolTest {
         assertEquals(ScheduleTime.iso(day("2026-12-16") + 17 * 3600000), item.due)
         assertTrue(item.aiCreated)
         assertEquals(1, graph.drafts.listPending().size)
+    }
+
+    @Test fun undatedTaskRequiresAConfirmedExplicitReminderAndPersistsItAtomically() = runBlocking {
+        val noReminder = execute("""{"title":"提交申请","type":"task"}""")
+        assertEquals("invalid_arguments", noReminder.getString("status"))
+        assertTrue(graph.items.search("提交申请").isEmpty())
+
+        val raw = """{"title":"提交申请","type":"task","reminder_at":"2026-12-16T09:30:00Z","reminder_frequency":"WEEKLY"}"""
+        val declined = CreateScheduleTool(graph.decisionApplier, clock, "每周三提醒我提交申请", ZoneId.of("UTC")) { false }
+            .execute(JSONObject(raw))
+        assertEquals("declined", declined.getString("status"))
+        assertTrue(graph.items.search("提交申请").isEmpty())
+
+        val created = CreateScheduleTool(graph.decisionApplier, clock, "每周三提醒我提交申请", ZoneId.of("UTC")) { true }
+            .execute(JSONObject(raw))
+        assertEquals("created", created.getString("status"))
+        val item = graph.items.search("提交申请").single()
+        assertEquals(ItemType.TASK, item.type)
+        assertEquals(null, item.dueAt)
+        val reminder = ReminderStore.list(graph.helper.readableDatabase, item.id).single()
+        assertTrue(reminder.explicit)
+        assertEquals("2026-12-16T09:30:00.000Z", reminder.triggerAt)
+        assertEquals("FREQ=WEEKLY;BYDAY=WE", reminder.recurrenceRule)
+        assertEquals("09:30", reminder.localTime)
+    }
+
+    @Test fun taskDeadlineIsKeptSeparateFromItsOptionalReminder() = runBlocking {
+        val result = CreateScheduleTool(graph.decisionApplier, clock, "周五前完成报告", ZoneId.of("UTC")) { true }
+            .execute(JSONObject("""{"title":"完成报告","type":"task","start_date":"2026-12-18","reminder_at":"2026-12-17T09:00:00Z"}"""))
+        assertEquals("created", result.getString("status"))
+        val item = graph.items.search("完成报告").single()
+        assertEquals("2026-12-18T23:59:59.999Z", item.dueAt)
+        assertEquals("2026-12-17T09:00:00.000Z", ReminderStore.list(graph.helper.readableDatabase, item.id)
+            .single { it.explicit }.triggerAt)
     }
 }

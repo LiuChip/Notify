@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -14,7 +15,7 @@ class SimilarItemsTest(unittest.TestCase):
     def test_ranks_text_and_due_and_excludes_unavailable_candidates(self):
         with tempfile.TemporaryDirectory() as root:
             database = Path(root) / "schedule.db"
-            with sqlite3.connect(database) as db:
+            with closing(sqlite3.connect(database)) as db, db:
                 db.execute("""CREATE TABLE item(id INTEGER PRIMARY KEY, title TEXT, event_id INTEGER,
                            due TEXT, next_occurrence TEXT, type TEXT, done INTEGER, content TEXT,
                            deleted_at TEXT, merged_into INTEGER)""")

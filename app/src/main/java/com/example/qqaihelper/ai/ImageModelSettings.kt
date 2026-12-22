@@ -3,7 +3,10 @@ package com.example.qqaihelper.ai
 import android.content.Context
 
 /** Resolves image-only settings without starting a local service or making any request. */
-internal class ImageModelSettings(private val context: Context) {
+internal class ImageModelSettings(
+    private val context: Context,
+    private val credentials: ModelCredentials = ModelCredentials(),
+) {
     sealed interface Resolution {
         class Ready(val endpoint: ImageEndpoint) : Resolution
         data object InvalidConfiguration : Resolution
@@ -20,7 +23,7 @@ internal class ImageModelSettings(private val context: Context) {
         if (image.isNotEmpty()) {
             // Corrupt, partial or unknown explicit settings must never read the text configuration.
             if (image[MODE] != EXPLICIT) return Resolution.InvalidConfiguration
-            return resolveTriple(image, ENDPOINT, KEY, MODEL)
+            return resolveTriple(image, ModelCredentials.Slot.IMAGE, MODEL)
         }
         val text = context.getSharedPreferences(TEXT_PREFS, Context.MODE_PRIVATE).all
         when (text[LOCAL_ENABLED]) {
@@ -28,7 +31,7 @@ internal class ImageModelSettings(private val context: Context) {
             false, null -> Unit
             else -> return Resolution.InvalidConfiguration
         }
-        return resolveTriple(text, TEXT_ENDPOINT, KEY, TEXT_MODEL)
+        return resolveTriple(text, ModelCredentials.Slot.TEXT, TEXT_MODEL)
     }
 
     fun formState(): FormState {
@@ -37,7 +40,7 @@ internal class ImageModelSettings(private val context: Context) {
             explicit = image.isNotEmpty(),
             endpoint = image.string(ENDPOINT),
             model = image.string(MODEL),
-            hasKey = image[MODE] == EXPLICIT && image.string(KEY).isNotEmpty(),
+            hasKey = image[MODE] == EXPLICIT && ModelCredentials.hasKey(image),
         )
     }
 
@@ -50,24 +53,22 @@ internal class ImageModelSettings(private val context: Context) {
         val current = prefs.all
         val effectiveKey = newKey.ifEmpty {
             if (current[MODE] != EXPLICIT) return false
-            current.string(KEY)
+            credentials.read(current, ModelCredentials.Slot.IMAGE) ?: return false
         }
         val candidate = endpointOrNull(url, effectiveKey, modelName) ?: return false
         if (newKey.isEmpty()) {
             val old = endpointOrNull(current.string(ENDPOINT), effectiveKey, current.string(MODEL)) ?: return false
             if (old.displayDestination != candidate.displayDestination) return false
         }
-        prefs.edit().clear().putString(MODE, EXPLICIT).putString(ENDPOINT, url)
-            .putString(KEY, effectiveKey).putString(MODEL, modelName).apply()
-        return true
+        return credentials.write(prefs, ModelCredentials.Slot.IMAGE, url, effectiveKey) {
+            clear().putString(MODE, EXPLICIT).putString(MODEL, modelName)
+        }
     }
 
-    fun saveInherit() {
-        imagePreferences.edit().clear().apply()
-    }
+    fun saveInherit() = credentials.clearImage(imagePreferences)
 
-    private fun resolveTriple(values: Map<String, *>, urlKey: String, key: String, modelKey: String): Resolution =
-        endpointOrNull(values.string(urlKey), values.string(key), values.string(modelKey))
+    private fun resolveTriple(values: Map<String, *>, slot: ModelCredentials.Slot, modelKey: String): Resolution =
+        endpointOrNull(values.string(slot.endpoint), credentials.read(values, slot).orEmpty(), values.string(modelKey))
             ?.let { Resolution.Ready(it) } ?: Resolution.InvalidConfiguration
 
     private fun endpointOrNull(url: String, key: String, model: String): ImageEndpoint? = try {
@@ -85,9 +86,7 @@ internal class ImageModelSettings(private val context: Context) {
         const val MODE = "mode"
         const val EXPLICIT = "explicit"
         const val ENDPOINT = "endpoint"
-        const val KEY = "api_key"
         const val MODEL = "model"
-        const val TEXT_ENDPOINT = "api_url"
         const val TEXT_MODEL = "model_name"
         const val LOCAL_ENABLED = "local_model_enabled"
     }

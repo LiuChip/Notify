@@ -1,39 +1,79 @@
-# 贡献指南 (Contributing Guide)
+# 安全政策
 
-感谢您对 `messageAIHelper` 的关注！我们欢迎任何形式的贡献，无论是提交 Bug、提出新功能建议，还是直接提交代码。
-Thank you for your interest in `messageAIHelper`! We welcome any form of contribution, whether reporting a bug, suggesting a new feature, or submitting code.
+## 1. 报告安全问题
 
-## 🐛 报告 Bug / Reporting Bugs
-在提交 Bug 之前，请先搜索 [Issues](issues) 列表，确认该问题是否已被报告。如果没有，请新建一个 Issue，并尽量详细地描述：
-Before submitting a bug, please search the [Issues](issues) list to confirm if it has already been reported. If not, please create a new Issue and describe in detail:
-- 您的手机型号与 Android 版本 / Your phone model and Android version
-- 您使用的 App 版本（如 v1.0.0） / App version (e.g., v1.0.0)
-- 复现该问题的具体步骤 / Steps to reproduce the issue
-- 预期的行为与实际的行为 / Expected behavior and actual behavior
+请不要在公开 Issue、Pull Request、截图或日志中发布：
 
-## 💡 提出功能建议 / Feature Requests
-我们非常欢迎新想法！请新建一个 Issue，并详细描述您希望增加的功能及其使用场景。
-We welcome new ideas! Please create a new Issue and describe in detail the feature you would like to add and its use cases.
+- API Key、访问令牌或签名信息；
+- 真实通知、聊天记录、附件或个人日程；
+- 可直接利用的请求、路径或脚本；
+- 未修复漏洞的完整复现细节。
 
-## 💻 代码贡献流程 / Code Contribution Process
-我们采用标准的 GitHub Flow 协作流程 / We use the standard GitHub Flow:
-1. **Fork** 本仓库到您的账号下 / Fork this repository to your account.
-2. 从 `master` 分支创建一个新的功能分支 / Create a new feature branch from `master`.
-3. 在您的分支上进行修改，并确保代码可以正常编译 / Make changes and ensure the code compiles.
-4. 提交您的修改，并撰写清晰的 Commit Message / Commit your changes with clear messages.
-5. 将您的分支推送到您的 GitHub 仓库 / Push to your GitHub repository.
-6. 向本仓库的 `master` 分支发起 **Pull Request (PR)** / Submit a Pull Request (PR) to the `master` branch.
-7. 等待维护者 Review，并根据反馈进行修改 / Wait for review and make changes based on feedback.
+优先通过 GitHub 的 [Private vulnerability reporting](https://github.com/LiuChip/Notify/security/advisories/new) 提交。如果该入口不可用，请先通过维护者可见的私下渠道联系项目维护者，并在公开内容中只保留脱敏后的现象描述。
 
-## 🛠️ 开发环境 / Development Environment
-- Android Studio (最新稳定版 / Latest Stable)
-- Kotlin 1.9+
-- Gradle 8.0+
-- Android SDK API 26 (Android 8.0) 及以上 / and above
+报告应包含：
 
-## 📜 代码规范 / Code Style
-- 请遵循 Kotlin 官方代码风格 / Follow Kotlin official code style.
-- 保持代码简洁，添加必要的注释 / Keep code clean and add necessary comments.
-- 提交前请确保没有明显的编译警告或错误 / Ensure no significant warnings or errors before committing.
+1. 受影响的版本或提交；
+2. Android 版本、设备/模拟器信息和必要的构建参数；
+3. 最小复现步骤；
+4. 影响范围和可能的利用方式；
+5. 不含密钥和个人数据的日志或截图。
 
-再次感谢您的贡献！/ Thanks again for your contribution!
+## 2. 数据和密钥边界
+
+- API 端点、Key、过滤规则和用户数据应只保存在设备本地；
+- Key 不得写入 Kotlin 源码、资源、测试 fixture、Issue、PR 或提交信息；
+- 不要把完整模型请求、附件正文、通知内容或工具工作区写入公开日志；
+- 导出的 ZIP、调试日志和工具输出可能含敏感信息，应按私密文件处理；
+- 共享真机验收材料前，应删除账号、通知、文件路径、设备标识和时间线信息。
+
+文本和图片模型的 API Key 使用 Android Keystore 中的 AES 密钥加密后保存在应用私有偏好中。AES-GCM 验证密钥用途和对应端点，日程备份不包含这些凭据。端点和模型名仍以明文保存在本机，请勿将凭据写进 URL。音频服务的密钥仅用于当次请求。
+
+升级后，应用在启动时尝试迁移旧配置，先验证密文能解密，再用一次偏好写入替换明文。如果密钥服务不可用，原配置保留，下次启动重试。已有密文无法读取时不会使用旧明文兜底，请先解锁设备，必要时重新输入密钥。更换设备、重装应用或更换应用标识后，需重新配置凭据。
+
+模型设置不回填已保存的 Key。保留同一协议、主机和端口时可留空复用，变更站点时需要重新输入。在文本模型设置勾选移除密钥后保存，或将独立图片模型切回继承，即可清除对应配置。
+
+## 3. 权限与高风险能力
+
+应用可能请求通知读取、网络、麦克风、日历、精确闹钟、前台服务、悬浮窗、开机启动和已安装应用查询等能力。权限必须：
+
+- 在用户触发对应功能时申请；
+- 在每次敏感操作前重新检查；
+- 在设置页说明用途和关闭后的影响；
+- 不通过模型文字或隐藏入口绕过用户拒绝。
+
+Android 系统权限、应用开关、Agent 工具权限和第三方脚本审核分别检查。通知进入处理队列后，每次模型分析尝试前会核对系统监听授权、应用开关、时间段和来源规则。Agent 在展示工具、分派调用和用户确认后重查相应授权。文档工具还要在执行前核对启用状态及支持的文件类型，第三方脚本须有审核记录并开启全局开关。
+
+拒绝只约束当前轮次。拒绝文件读取后，同一文件不能再经终端、Python 或文档工具读取。拒绝提交工具包后，同轮不能通过其他提交入口重试。撤销权限会阻止后续操作，已经送达远端的数据无法撤回。
+
+## 4. 网络安全
+
+- 默认使用 HTTPS；
+- 不要在生产环境使用不可信的 API 服务商；
+- 不要在公开日志中打印完整 URL、Authorization Header 或请求正文；
+- 本地开发所需的明文 HTTP 例外必须限制到明确的本机地址和调试场景；
+- 端点连接测试不得把用户 Key 写入仓库或测试报告。
+
+Release 的云端模型、模型发现和连接测试要求 HTTPS，不自动跟随重定向。系统网络安全配置仅为内置模型的 `127.0.0.1` HTTP 服务保留回环例外。Debug 允许把本机测试服务配置为 `127.0.0.1` 或 `localhost`，请只用合成数据。网络安全配置约束遵守该配置的客户端，不能隔离第三方脚本。
+
+日志写入和分享会过滤常见凭据字段与 URL，异常仅记录类型。分享时生成独立快照，最多包含最近 2,000 行。脱敏无法识别任意个人信息，分享前仍需自行检查。
+
+## 5. 工具、Python 和文件
+
+- 用户导入的工具包必须经过审核后才能启用；
+- 工具运行在应用权限范围内，审核流程不是操作系统级沙箱；
+- 不要把任意路径、root shell、完整 Bash 或 Termux 能力误认为应用默认能力；
+- Python、pip、文件读取和文档解析必须设置时间、大小、输出和磁盘边界；
+- 文件和图片应通过应用管理的附件/工作区传递，不应让模型自由访问手机路径；
+- 工具输出和依赖包可能包含恶意内容，运行前应审查来源和 manifest。
+
+## 6. 依赖和发布
+
+- 第三方依赖使用固定版本并保留相应许可证；
+- 发布前检查 APK/AAB 中是否包含密钥、测试数据、设备日志和不必要的调试文件；
+- 本地模型权重、Android SDK、模拟器镜像、Docker 镜像和构建缓存不属于 Git 版本内容；
+- 发现依赖、模型或构建工具有安全问题时，应在 Issue/PR 中记录修复结论，不上传包含敏感环境信息的原始日志。
+
+## 7. 支持范围
+
+安全修复优先覆盖当前维护分支和最新发布版本。过期版本可能不会获得单独修复，用户应尽量升级到最新版本并重新检查权限、端点和工具包状态。

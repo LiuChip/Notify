@@ -17,3 +17,24 @@ local.properties
 /外源分支项目/
 # Host Python test bytecode
 __pycache__/
+# Generated Android/Gradle/native outputs and local acceptance material
+**/build/
+**/.cxx/
+**/.externalNativeBuild/
+*.apk
+*.aab
+*.log
+/test-results/
+/qa/
+/acceptance/
+
+# Local development plans, reviews and retired tool notes only.
+/docs/superpowers/plans/
+/docs/superpowers/specs/
+/docs/LOCAL-HANDOFF-*.md
+/docs/2026-12-14-ui-agent-feedback.md
+/docs/2026-12-15-agent-framework-audit.md
+/tools/task33-cpython-spike/README.md
+/tools/task33-native-launcher/README.md
+/tools/termux/BUILD.md
+/tools/termux/FEASIBILITY.md

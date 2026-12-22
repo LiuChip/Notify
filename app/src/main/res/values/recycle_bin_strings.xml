@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recycle_bin_title">回收站</string>
+    <string name="recycle_bin_description">已删除的日程、待办和备忘会保留 30 天，期间可恢复。超过期限后自动永久删除。</string>
+    <string name="recycle_bin_empty">回收站为空</string>
+    <string name="recycle_bin_type">类型：%1$s</string>
+    <string name="recycle_bin_type_schedule">日程</string>
+    <string name="recycle_bin_type_task">待办</string>
+    <string name="recycle_bin_type_memo">备忘</string>
+    <string name="recycle_bin_deleted_at">删除时间：%1$s</string>
+    <string name="recycle_bin_source">来源：%1$s</string>
+    <string name="recycle_bin_source_notification_sender">通知 · %1$s（%2$s）</string>
+    <string name="recycle_bin_source_notification_app">通知 · %1$s</string>
+    <string name="recycle_bin_source_ai">Notify AI</string>
+    <string name="recycle_bin_source_user">手动录入</string>
+    <string name="recycle_bin_summary">摘要：%1$s</string>
+    <string name="recycle_bin_summary_due">时间：%1$s</string>
+    <string name="recycle_bin_summary_empty">没有补充内容</string>
+    <string name="recycle_bin_unknown_date">未知</string>
+    <string name="recycle_bin_restore">恢复</string>
+    <string name="recycle_bin_delete_permanently">永久删除</string>
+    <string name="recycle_bin_purge_confirmation_title">永久删除事项？</string>
+    <string name="recycle_bin_purge_confirmation_message">“%1$s”将被永久删除，之后无法恢复。</string>
+    <string name="recycle_bin_cancel">取消</string>
+    <string name="recycle_bin_restore_success">事项已恢复</string>
+    <string name="recycle_bin_restore_reminder_pending">事项已恢复，但提醒同步失败。请稍后重启应用重试。</string>
+    <string name="recycle_bin_purge_success">事项已永久删除</string>
+    <string name="recycle_bin_action_failed">操作未完成。事项可能已被其他操作更改。</string>
+</resources>

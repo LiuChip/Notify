@@ -18,7 +18,7 @@ class OrganizerProcessBoundaryService : Service() {
             val result = runCatching { perform(intent) }
             val token = intent.getStringExtra(TOKEN_EXTRA) ?: error("Missing fixture token")
             val pid = android.os.Process.myPid()
-            if (operation == ACTION_APPLY && result.isSuccess) {
+            if (operation in setOf(ACTION_APPLY, ACTION_AGENT_CREATE) && result.isSuccess) {
                 // The test kills this process after the commit and before the normal acknowledgement.
                 publish("$token.committed", JSONObject(result.getOrThrow()).put("pid", pid).toString())
             } else {
@@ -41,6 +41,38 @@ class OrganizerProcessBoundaryService : Service() {
         return try {
             val vault = OrganizeUndoVault(File(noBackupFilesDir, VAULT_DIR))
             when (intent.getStringExtra(ACTION_EXTRA)) {
+                ACTION_AGENT_CREATE -> runBlocking {
+                    val now = appGraph.clock.now()
+                    val suffix = fixtureSuffix(intent)
+                    val sessionId = "agent-boundary-$suffix"
+                    val title = "Agent recovery $suffix"
+                    val runs = appGraph.agentRuns
+                    val id = runs.start(sessionId, now, messageId = 1)
+                    runs.checkpoint(id, AgentRunStore.Status.EXECUTING_TOOL, now, "tool=create_schedule")
+                    check(runs.claimSideEffect(id, "create_schedule:$suffix", now))
+                    val date = java.time.LocalDate.now().plusDays(2).toString()
+                    val result = CreateScheduleTool(appGraph.decisionApplier, appGraph.clock, title)
+                        .execute(JSONObject().put("title", title).put("start_date", date).put("start_time", "12:00"))
+                    check(result.getString("status") == "created")
+                    // Die before the tool-result checkpoint or the UI receipt.
+                    JSONObject().put("id", id).put("item", result.getLong("item_id")).toString()
+                }
+                ACTION_AGENT_RECOVER -> runBlocking {
+                    appGraph.ensureColdStart()
+                    val runs = appGraph.agentRuns
+                    val suffix = fixtureSuffix(intent)
+                    val sessionId = "agent-boundary-$suffix"
+                    val title = "Agent recovery $suffix"
+                    val run = checkNotNull(runs.recoverable(sessionId))
+                    val rows = appGraph.items.search(title)
+                    check(rows.size == 1) { "Expected exactly one committed fixture item" }
+                    val item = rows.single()
+                    check(item.id.toString().isNotBlank())
+                    JSONObject().put("id", run.id).put("status", run.status.name).put("item", item.id)
+                        .put("claimedAgain", runs.claimSideEffect(
+                            run.id, "create_schedule:$suffix", appGraph.clock.now()
+                        )).put("itemCount", rows.size).toString()
+                }
                 ACTION_STAGE -> {
                     val store = appGraph.changeTransactions
                     val id = store.begin()
@@ -91,7 +123,7 @@ class OrganizerProcessBoundaryService : Service() {
                 else -> error("Unknown process fixture action")
             }
         } finally {
-            if (intent.getStringExtra(ACTION_EXTRA) == ACTION_RECOVER) {
+            if (intent.getStringExtra(ACTION_EXTRA) in setOf(ACTION_RECOVER, ACTION_AGENT_RECOVER)) {
                 appGraph.close()
                 activeGraph = null
             }
@@ -108,6 +140,12 @@ class OrganizerProcessBoundaryService : Service() {
         const val ACTION_STAGE = "stage"
         const val ACTION_APPLY = "apply"
         const val ACTION_RECOVER = "recover"
+        const val ACTION_AGENT_CREATE = "agent_create"
+        const val ACTION_AGENT_RECOVER = "agent_recover"
+
+        private fun fixtureSuffix(intent: Intent): String =
+            (intent.getStringExtra(TOKEN_EXTRA) ?: error("Missing fixture token"))
+                .substringAfterLast('-').takeLast(12)
         const val VAULT_DIR = "organizer-process-boundary-undo"
     }
 }

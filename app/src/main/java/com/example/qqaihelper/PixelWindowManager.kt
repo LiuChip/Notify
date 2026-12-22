@@ -70,7 +70,7 @@ object PixelWindowManager {
             windowManager = wm
             AppLogger.d("✅ 1 像素悬浮窗已启动")
         } catch (e: Exception) {
-            AppLogger.e("悬浮窗启动失败: ${e.message}")
+            AppLogger.e("悬浮窗启动失败", e)
         }
     }
 
@@ -81,7 +81,7 @@ object PixelWindowManager {
             windowManager?.removeView(view)
             AppLogger.d("⏸️ 1 像素悬浮窗已关闭")
         } catch (e: Exception) {
-            AppLogger.e("悬浮窗关闭失败: ${e.message}")
+            AppLogger.e("悬浮窗关闭失败", e)
         } finally {
             pixelView = null
             windowManager = null

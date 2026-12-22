@@ -6,9 +6,36 @@ import org.json.JSONObject
 /** Function arguments stay opaque until the complete assistant batch reaches the dispatcher. */
 data class ToolCall(val id: String, val name: String, val arguments: String)
 
-internal fun LlmMessage.toChatJson(): JSONObject = JSONObject().apply {
+internal fun LlmMessage.toChatJson(capabilities: ProviderCapabilities = ProviderCapabilities()): JSONObject = JSONObject().apply {
     put("role", role)
-    put("content", if (toolCalls.isNotEmpty() && content.isEmpty()) JSONObject.NULL else content)
+    if (attachments.isEmpty()) {
+        put("content", if (toolCalls.isNotEmpty() && content.isEmpty()) JSONObject.NULL else content)
+    } else {
+        if (role != "user" || toolCalls.isNotEmpty()) throw LlmException("只有用户消息可以携带附件")
+        val parts = JSONArray()
+        if (content.isNotEmpty()) parts.put(JSONObject().put("type", "text").put("text", content))
+        attachments.forEach { attachment ->
+            if (!capabilities.supports(attachment.mimeType)) {
+                throw LlmException("当前 Provider 没有明确声明支持此附件类型。", kind = LlmException.Kind.ATTACHMENT)
+            }
+            if (attachment.bytes.isEmpty() || attachment.bytes.size > 8 * 1024 * 1024) {
+                throw LlmException("附件为空或超过 8 MiB", kind = LlmException.Kind.ATTACHMENT)
+            }
+            if ('/' in attachment.name || '\\' in attachment.name ||
+                !attachment.mimeType.matches(Regex("[a-z0-9.+_-]+/[a-z0-9.+_-]+"))) {
+                throw LlmException("附件名称或格式无效", kind = LlmException.Kind.ATTACHMENT)
+            }
+            val dataUrl = "data:${attachment.mimeType};base64,${java.util.Base64.getEncoder().encodeToString(attachment.bytes)}"
+            if (attachment.mimeType.startsWith("image/")) {
+                parts.put(JSONObject().put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", dataUrl)))
+            } else {
+                parts.put(JSONObject().put("type", "file")
+                    .put("file", JSONObject().put("filename", attachment.name).put("file_data", dataUrl)))
+            }
+        }
+        put("content", parts)
+    }
     toolCallId?.let { put("tool_call_id", it) }
     if (toolCalls.isNotEmpty()) put("tool_calls", JSONArray().apply {
         toolCalls.forEach { call ->
@@ -56,9 +83,9 @@ internal class ToolCallBuffer {
     }
 
     fun finish(content: String, completed: Boolean): LlmMessage {
+        if (!completed && finishReason == null) throw LlmException("模型输出中途断开")
+        if (finishReason !in setOf(null, "stop", "tool_calls")) throw LlmException("模型未完整生成响应")
         if (finishReason == "tool_calls" && byIndex.isEmpty()) invalid()
-        if (byIndex.isNotEmpty() && ((!completed && finishReason == null) ||
-            finishReason !in setOf(null, "tool_calls", "stop"))) invalid()
         val calls = byIndex.values.mapIndexed { i, parts ->
             if (i !in byIndex || parts.id.isBlank() || parts.name.isBlank()) invalid()
             ToolCall(parts.id.toString(), parts.name.toString(), parts.args.toString())

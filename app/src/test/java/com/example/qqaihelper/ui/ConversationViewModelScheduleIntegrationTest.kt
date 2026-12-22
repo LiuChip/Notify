@@ -22,6 +22,7 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -90,10 +91,81 @@ class ConversationViewModelScheduleIntegrationTest {
         assertTrue(saved.events.any { it.contains("create_schedule") })
         assertTrue(saved.events.any { it.contains("2026-12-14 至 2026-12-31") })
         assertEquals("教评已经保存", saved.content)
+        val run = graph.agentRuns.listForSession(checkNotNull(viewModel.state.value.sessionId)).single()
+        assertEquals(com.example.qqaihelper.agent.AgentRunStore.Status.SUCCEEDED, run.status)
+        val journal = graph.agentTranscripts.list(run.id)
+        assertTrue(journal.any { it.kind == com.example.qqaihelper.agent.AgentTranscriptStore.Kind.TOOL_CALL })
+        assertTrue(journal.any { it.kind == com.example.qqaihelper.agent.AgentTranscriptStore.Kind.TOOL_RESULT })
+        assertTrue(journal.any { it.kind == com.example.qqaihelper.agent.AgentTranscriptStore.Kind.RUN_COMPLETED })
+        assertTrue(journal.none { it.summary.contains("本科生教评") })
         client.next = emptyList()
         send("谢谢")
         assertEquals(batch, client.calls.last().subList(1, 3))
         assertEquals(1, graph.items.queryEffective(now).size)
+    }
+
+    @Test fun interruptedRunShowsRecoveryNoticeAndRequiresReviewBeforeAnotherTurn() {
+        val session = store.createSession(now)
+        store.addMessage(
+            session.id, ConversationStore.ROLE_ASSISTANT, "工具执行状态尚未确认。",
+            events = listOf("收到工具调用请求"), complete = false, now = now,
+        )
+        val runId = graph.agentRuns.start(session.id, now, "chat_message_id=1")
+        graph.agentRuns.checkpoint(runId, com.example.qqaihelper.agent.AgentRunStore.Status.EXECUTING_TOOL, now + 1, "tool=create_schedule")
+        assertEquals(1, graph.agentRuns.markInterrupted(now + 2))
+
+        viewModel.selectConversation(session.id)
+        await { viewModel.state.value.recoverableRun?.id == runId }
+        assertTrue(viewModel.state.value.messages.last().content.contains("没有自动重放"))
+        assertFalse(viewModel.send("再试一次"))
+
+        viewModel.acknowledgeInterruptedRun(runId)
+        await { viewModel.state.value.recoverableRun == null }
+        assertEquals(com.example.qqaihelper.agent.AgentRunStore.Status.REVIEWED,
+            graph.agentRuns.listForSession(session.id).single().status)
+        client.next = emptyList()
+        assertTrue(viewModel.send("继续对话"))
+        await { !viewModel.state.value.sending }
+    }
+
+    @Test fun userCanDiscardInterruptedRunAndItsPrivateJournal() {
+        val session = store.createSession(now)
+        store.addMessage(session.id, ConversationStore.ROLE_ASSISTANT, "", complete = false, now = now)
+        val runId = graph.agentRuns.start(session.id, now)
+        graph.agentRuns.checkpoint(runId,
+            com.example.qqaihelper.agent.AgentRunStore.Status.EXECUTING_TOOL, now + 1, "tool=create_schedule")
+        graph.agentRuns.claimSideEffect(runId, "create_schedule:uncertain", now + 2)
+        graph.agentTranscripts.append(runId, 1,
+            com.example.qqaihelper.agent.AgentTranscriptStore.Kind.TOOL_CALL, "tool request", now = now + 2)
+        assertEquals(1, graph.agentRuns.markInterrupted(now + 3))
+
+        viewModel.selectConversation(session.id)
+        await { viewModel.state.value.recoverableRun?.id == runId }
+        viewModel.discardInterruptedRun(runId)
+        await { viewModel.state.value.recoverableRun == null }
+
+        assertTrue(graph.agentRuns.listForSession(session.id).isEmpty())
+        assertTrue(graph.agentTranscripts.list(runId).isEmpty())
+        assertEquals(0, graph.helper.readableDatabase.rawQuery(
+            "SELECT 1 FROM agent_side_effect WHERE run_id = ?", arrayOf(runId),
+        ).use { it.count })
+        assertTrue(viewModel.state.value.messages.last().complete)
+    }
+
+    @Test fun availabilityProposalNeedsConfirmationEvenAfterAnInterveningMessage() {
+        ChatToolPolicy(context).setEnabled(ChatCapability.AVAILABILITY, true)
+        client.expectedTools += listOf("find_free_slots", "check_schedule_conflicts")
+        val create = client.next
+        client.next = listOf(ToolCall("slots", "find_free_slots",
+            """{"start_date":"2026-12-16","end_date":"2026-12-16","duration_minutes":60}"""))
+        client.answer = "请确认时间"
+        send("明天哪里有空？")
+        client.next = emptyList()
+        send("再说一次")
+        client.next = create
+        send("那这个呢？")
+        assertEquals("confirmation_required", JSONObject(client.calls.last().last().content).getString("status"))
+        assertTrue(graph.items.queryEffective(now).isEmpty())
     }
 
     @Test fun modelDecidesEvenWhenThereIsNoLocalDateOrActivityKeyword() {
@@ -222,7 +294,7 @@ class ConversationViewModelScheduleIntegrationTest {
 
     private class ScheduleClient : LlmClient {
         val calls = java.util.concurrent.CopyOnWriteArrayList<List<LlmMessage>>()
-        var expectedTools = listOf("create_schedule")
+        var expectedTools = listOf("create_schedule", "confirm_schedule_proposal")
         var failFollowUp = false
         var holdFollowUp = false
         var repeatCall = false

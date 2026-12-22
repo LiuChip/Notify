@@ -13,7 +13,7 @@ import java.io.File
  * 核心目的：让用户的备忘录数据在 App 卸载重装后仍然保留。
  *
  * 策略（方案 D）：
- * - 优先使用外部公共目录 Download/messageAIHelper/
+ * - 为兼容旧版继续使用外部公共目录 Download/messageAIHelper/
  *   - Android 11+ 需用户手动授予「所有文件访问权限」MANAGE_EXTERNAL_STORAGE
  *   - Android 10 及以下需 WRITE_EXTERNAL_STORAGE 运行时权限
  * - 若权限不可用，降级到 App 私有目录 filesDir（卸载会丢失）
@@ -87,9 +87,9 @@ object StorageHelper {
             if (!privateFile.exists()) return
 
             externalFile.writeText(privateFile.readText())
-            AppLogger.d("✅ 备忘录已迁移到外部目录: ${externalFile.absolutePath}")
+            AppLogger.d("✅ 备忘录已迁移到外部目录")
         } catch (e: Exception) {
-            AppLogger.e("备忘录迁移失败: ${e.message}")
+            AppLogger.e("备忘录迁移失败", e)
         }
     }
 }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_backup_compatibility">Supported backup formats 1 and 2, database versions %1$s</string>
+    <string name="app_backup_migration">To move to Notify, export a backup from the old app, then preview and merge it in the new app. If your old version has no backup option, first update it to a transition release that includes backup. Encryption is recommended. Keep the old app and backup until you have checked your data and granted permissions again.</string>
+    <string name="app_backup_legacy">Legacy format 1 restores only selected schedule data, drafts, profiles, filters and scheduling preferences. Conversations, tool scripts, run history and undo operations are excluded.</string>
+    <string name="app_backup_scope">API keys, endpoint secrets and tool permissions are excluded. Imported tools need review. Existing files are kept. Select conversations with their attachments and workspaces.</string>
+    <string name="app_backup_missing"> · file unavailable</string>
+    <string name="app_backup_empty">Select at least one category.</string>
+    <string name="app_backup_version">Backup format %1$d</string>
+    <string name="app_backup_failed">Restore failed. Check available space and preview the backup again.</string>
+</resources>

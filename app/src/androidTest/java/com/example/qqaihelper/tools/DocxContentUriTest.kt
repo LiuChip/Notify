@@ -16,7 +16,8 @@ import org.junit.runner.RunWith
 class DocxContentUriTest {
     @Test fun copiesContentUriIntoPrivateConverterInput() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val root = Files.createTempDirectory(context.filesDir.toPath(), "docx-uri-test-").toFile()
+        val fixtures = File(context.filesDir, "qa-fixtures").apply { mkdirs() }
+        val root = Files.createTempDirectory(fixtures.toPath(), "docx-uri-test-").toFile()
         try {
             val source = File(root, "selected document.docx").apply { writeText("fixture") }
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", source)

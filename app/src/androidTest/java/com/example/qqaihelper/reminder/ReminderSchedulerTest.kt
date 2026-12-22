@@ -93,7 +93,7 @@ class ReminderSchedulerTest {
         Intent(ReminderScheduler.ACTION_REMINDER)
             .setPackage(context.packageName)
             .setClass(context, ReminderReceiver::class.java)
-            .setData(android.net.Uri.parse("qqaihelper://reminder/$itemId"))
+            .setData(android.net.Uri.parse("notify://deadline/$itemId"))
 
     private fun item(type: ItemType, dueEpoch: Long, done: Boolean = false): Item {
         val item = Item(

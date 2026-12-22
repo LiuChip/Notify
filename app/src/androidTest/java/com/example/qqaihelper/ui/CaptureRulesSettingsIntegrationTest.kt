@@ -3,7 +3,6 @@ package com.example.qqaihelper.ui
 import android.content.Context
 import android.os.SystemClock
 import android.view.View
-import android.widget.Button
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
@@ -17,6 +16,7 @@ import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.qqaihelper.HomeActivity
@@ -25,7 +25,6 @@ import com.example.qqaihelper.data.CaptureRule
 import com.example.qqaihelper.data.KeywordMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,16 +80,9 @@ class CaptureRulesSettingsIntegrationTest {
             CaptureRule(packageName, false, listOf("preserved-keyword"), KeywordMode.AND, false, null)
         )
         try {
-            ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
-                scenario.onActivity { activity ->
-                    activity.supportFragmentManager.beginTransaction()
-                        .replace(android.R.id.content, SettingsFragment())
-                        .commitNow()
-                    val root = activity.supportFragmentManager.findFragmentById(android.R.id.content)?.requireView()
-                    val entry = root?.findViewWithTag<Button>("capture-rules-settings-entry")
-                    assertNotNull("Settings must expose capture rule management", entry)
-                    entry!!.performClick()
-                }
+            ActivityScenario.launch(HomeActivity::class.java).use {
+                onView(withId(R.id.settings)).perform(click())
+                onView(withId(R.id.captureRulesSettingsButton)).perform(scrollTo(), click())
                 val editButton = onView(withContentDescription("${context.getString(R.string.capture_rule_edit)} $packageName"))
                 onView(withText("preserved-keyword")).check(doesNotExist())
                 editButton.perform(scrollTo(), click())

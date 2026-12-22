@@ -36,6 +36,8 @@ class ScheduleCreateFlowTest {
         val controller = Robolectric.buildActivity(HomeActivity::class.java).setup()
         try {
             val activity = controller.get()
+            activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
+                .selectedItemId = R.id.schedule
             await { activity.findViewById<android.view.View>(R.id.scheduleCreateEvent) != null }
             activity.findViewById<android.view.View>(R.id.scheduleCreateEvent).performClick()
 

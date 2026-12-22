@@ -50,6 +50,7 @@ class ScheduleDbHelper(
               type            TEXT NOT NULL CHECK(type IN ('schedule','task','memo')),
               title           TEXT NOT NULL,
               due             TEXT NOT NULL,
+              due_at          TEXT,
               due_inferred    INTEGER DEFAULT 0,
               due_raw         TEXT,
               next_occurrence TEXT,
@@ -58,6 +59,8 @@ class ScheduleDbHelper(
               content         TEXT,
               source_items    TEXT,
               merged_into     INTEGER,
+              parent_id       INTEGER REFERENCES item(id) ON DELETE SET NULL,
+              sort_order      INTEGER NOT NULL DEFAULT 0,
               deleted_at      TEXT,
               source_app      TEXT,
               source_sender   TEXT,
@@ -89,13 +92,17 @@ class ScheduleDbHelper(
             CREATE TABLE profile (
               id         INTEGER PRIMARY KEY AUTOINCREMENT,
               fact       TEXT NOT NULL,
+              category   TEXT NOT NULL DEFAULT 'general',
+              profile_key TEXT,
+              description TEXT,
               confidence REAL NOT NULL DEFAULT 1.0,
               source     TEXT,
               last_used  TEXT,
               use_count  INTEGER NOT NULL DEFAULT 0,
               expires_at TEXT,
               status     TEXT NOT NULL DEFAULT 'active',
-              created_at TEXT NOT NULL
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -185,17 +192,75 @@ class ScheduleDbHelper(
         db.execSQL(
             """
             CREATE TABLE reminder (
-              item_id      INTEGER NOT NULL UNIQUE REFERENCES item(id) ON DELETE CASCADE,
+              id           INTEGER PRIMARY KEY AUTOINCREMENT,
+              item_id      INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE,
               trigger_at   TEXT NOT NULL,
               request_code INTEGER NOT NULL UNIQUE,
-              status       TEXT NOT NULL DEFAULT 'scheduled'
+              status       TEXT NOT NULL DEFAULT 'scheduled',
+              label        TEXT,
+              explicit     INTEGER NOT NULL DEFAULT 0,
+              recurrence_rule TEXT,
+              local_time   TEXT
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE notification_processing (
+              id              TEXT PRIMARY KEY,
+              source_app      TEXT,
+              source_sender   TEXT,
+              raw_content     TEXT NOT NULL,
+              document_uri    TEXT,
+              status          TEXT NOT NULL,
+              attempt         INTEGER NOT NULL DEFAULT 0,
+              item_ids_json   TEXT NOT NULL DEFAULT '[]',
+              draft_id        INTEGER,
+              error_kind      TEXT,
+              ${if (version >= 14) "candidate_count INTEGER NOT NULL DEFAULT 1," else ""}
+              created_at      TEXT NOT NULL,
+              updated_at      TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX notification_processing_status ON notification_processing(status, updated_at)")
+        db.execSQL("CREATE INDEX reminder_item_status ON reminder(item_id, status, trigger_at)")
+        db.execSQL("CREATE INDEX profile_category_key ON profile(category, profile_key)")
+        db.execSQL("""CREATE TABLE item_change_history (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              item_id INTEGER REFERENCES item(id) ON DELETE SET NULL,
+              action TEXT NOT NULL,
+              before_json TEXT,
+              after_json TEXT,
+              source TEXT,
+              actor TEXT,
+              created_at TEXT NOT NULL)""")
+        db.execSQL("CREATE INDEX item_change_history_item ON item_change_history(item_id, created_at)")
+        db.execSQL(
+            """CREATE TABLE model_usage (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              model TEXT NOT NULL,
+              purpose TEXT NOT NULL,
+              provider TEXT NOT NULL,
+              success INTEGER NOT NULL,
+              prompt_tokens INTEGER,
+              completion_tokens INTEGER,
+              total_tokens INTEGER,
+              created_at TEXT NOT NULL
+            )"""
+        )
+        db.execSQL("CREATE INDEX model_usage_filter ON model_usage(created_at, model, purpose)")
+        db.execSQL("""CREATE TABLE agent_run (
+              id TEXT PRIMARY KEY, session_id TEXT, message_id INTEGER, status TEXT NOT NULL, checkpoint TEXT,
+              error_kind TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        db.execSQL("CREATE TABLE agent_side_effect (idempotency_key TEXT PRIMARY KEY, run_id TEXT NOT NULL, committed_at TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE agent_transcript (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES agent_run(id) ON DELETE CASCADE, sequence INTEGER NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, payload_json TEXT, created_at TEXT NOT NULL, UNIQUE(run_id, sequence))")
+        db.execSQL("CREATE INDEX agent_transcript_run ON agent_transcript(run_id, sequence)")
+        db.execSQL("CREATE INDEX idx_item_parent ON item(parent_id, sort_order)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..4 && newVersion == DATABASE_VERSION) {
+        require(oldVersion in 1 until DATABASE_VERSION && newVersion == DATABASE_VERSION) {
             "Unsupported schedule database upgrade: $oldVersion -> $newVersion"
         }
         if (oldVersion < 3) upgradeOrganizerMetadata(db)
@@ -208,7 +273,123 @@ class ScheduleDbHelper(
             }
         }
         if (oldVersion < 5) db.execSQL("ALTER TABLE tool ADD COLUMN recovery_reason TEXT")
+        if (oldVersion < 7) upgradeDomainDeadline(db)
+        if (oldVersion < 8) upgradeNotifyContracts(db)
+        if (oldVersion < 9) upgradeReminderRecurrence(db)
+        upgradeProfileMetadata(db)
+        upgradeDurableFeatureStores(db)
+        if (oldVersion in 2..5) EventArchiveRefresher.reviveOverdueTasks(db, System.currentTimeMillis())
     }
+
+    /** Adds tables introduced after database version 9 without rebuilding user-owned rows. */
+    private fun upgradeDurableFeatureStores(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS notification_processing (
+              id TEXT PRIMARY KEY, source_app TEXT, source_sender TEXT, raw_content TEXT NOT NULL,
+              document_uri TEXT, status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,
+              item_ids_json TEXT NOT NULL DEFAULT '[]', draft_id INTEGER, error_kind TEXT,
+              candidate_count INTEGER NOT NULL DEFAULT 1,
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        val notificationColumns = tableColumns(db, "notification_processing")
+        if ("draft_id" !in notificationColumns) db.execSQL("ALTER TABLE notification_processing ADD COLUMN draft_id INTEGER")
+        if ("candidate_count" !in notificationColumns) {
+            db.execSQL("ALTER TABLE notification_processing ADD COLUMN candidate_count INTEGER NOT NULL DEFAULT 1")
+        }
+        db.execSQL("CREATE INDEX IF NOT EXISTS notification_processing_status ON notification_processing(status, updated_at)")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS model_usage (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, model TEXT NOT NULL, purpose TEXT NOT NULL,
+              provider TEXT NOT NULL, success INTEGER NOT NULL, prompt_tokens INTEGER,
+              completion_tokens INTEGER, total_tokens INTEGER, created_at TEXT NOT NULL)""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS model_usage_filter ON model_usage(created_at, model, purpose)")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS agent_run (
+              id TEXT PRIMARY KEY, session_id TEXT, message_id INTEGER, status TEXT NOT NULL, checkpoint TEXT,
+              error_kind TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        val runColumns = tableColumns(db, "agent_run")
+        if ("message_id" !in runColumns) db.execSQL("ALTER TABLE agent_run ADD COLUMN message_id INTEGER")
+        db.execSQL("CREATE TABLE IF NOT EXISTS agent_side_effect (idempotency_key TEXT PRIMARY KEY, run_id TEXT NOT NULL, committed_at TEXT NOT NULL)")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS agent_transcript (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES agent_run(id) ON DELETE CASCADE,
+              sequence INTEGER NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, payload_json TEXT,
+              created_at TEXT NOT NULL, UNIQUE(run_id, sequence))""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS agent_transcript_run ON agent_transcript(run_id, sequence)")
+    }
+
+    private fun upgradeReminderRecurrence(db: SQLiteDatabase) {
+        val columns = tableColumns(db, "reminder")
+        if ("recurrence_rule" !in columns) db.execSQL("ALTER TABLE reminder ADD COLUMN recurrence_rule TEXT")
+        if ("local_time" !in columns) db.execSQL("ALTER TABLE reminder ADD COLUMN local_time TEXT")
+    }
+
+    /** Adds the nullable domain deadline while retaining the legacy due anchor for old callers. */
+    private fun upgradeDomainDeadline(db: SQLiteDatabase) {
+        val columns = db.rawQuery("PRAGMA table_info(item)", null).use { cursor ->
+            buildSet {
+                val index = cursor.getColumnIndexOrThrow("name")
+                while (cursor.moveToNext()) add(cursor.getString(index))
+            }
+        }
+        if ("due_at" !in columns) db.execSQL("ALTER TABLE item ADD COLUMN due_at TEXT")
+        val hasType = columns.contains("type") && columns.contains("due_inferred") && columns.contains("due")
+        if (hasType) {
+            db.execSQL("UPDATE item SET due_at = CASE WHEN type = 'task' AND due_inferred = 1 THEN NULL ELSE due END WHERE due_at IS NULL AND due IS NOT NULL")
+        } else if (columns.contains("due")) {
+            db.execSQL("UPDATE item SET due_at = due WHERE due_at IS NULL AND due IS NOT NULL")
+        }
+    }
+
+    private fun upgradeNotifyContracts(db: SQLiteDatabase) {
+        val itemColumns = tableColumns(db, "item")
+        if ("parent_id" !in itemColumns) db.execSQL("ALTER TABLE item ADD COLUMN parent_id INTEGER REFERENCES item(id) ON DELETE SET NULL")
+        if ("sort_order" !in itemColumns) db.execSQL("ALTER TABLE item ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+        val profileExists = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='profile'", null).use { it.moveToFirst() }
+        if (!profileExists) {
+            db.execSQL("CREATE TABLE profile (id INTEGER PRIMARY KEY AUTOINCREMENT, fact TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'general', profile_key TEXT, description TEXT, confidence REAL NOT NULL DEFAULT 1.0, source TEXT, last_used TEXT, use_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL)")
+        }
+        val profileColumns = tableColumns(db, "profile")
+        if ("category" !in profileColumns) db.execSQL("ALTER TABLE profile ADD COLUMN category TEXT NOT NULL DEFAULT 'general'")
+        if ("profile_key" !in profileColumns) db.execSQL("ALTER TABLE profile ADD COLUMN profile_key TEXT")
+        if ("description" !in profileColumns) db.execSQL("ALTER TABLE profile ADD COLUMN description TEXT")
+        val reminderExists = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reminder'", null).use { it.moveToFirst() }
+        val reminderColumns = if (reminderExists) tableColumns(db, "reminder") else emptySet()
+        if (!reminderExists || "id" !in reminderColumns || "label" !in reminderColumns) {
+            if (!reminderExists) {
+                db.execSQL("CREATE TABLE reminder (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE, trigger_at TEXT NOT NULL, request_code INTEGER NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'scheduled', label TEXT, explicit INTEGER NOT NULL DEFAULT 0)")
+            } else {
+            db.execSQL("ALTER TABLE reminder RENAME TO reminder_legacy")
+            db.execSQL("CREATE TABLE reminder (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL REFERENCES item(id) ON DELETE CASCADE, trigger_at TEXT NOT NULL, request_code INTEGER NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'scheduled', label TEXT, explicit INTEGER NOT NULL DEFAULT 0)")
+            db.execSQL("INSERT OR IGNORE INTO reminder(item_id,trigger_at,request_code,status) SELECT item_id,trigger_at,request_code,status FROM reminder_legacy")
+            db.execSQL("DROP TABLE reminder_legacy")
+            }
+        }
+        if ("explicit" !in tableColumns(db, "reminder")) db.execSQL("ALTER TABLE reminder ADD COLUMN explicit INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("CREATE INDEX IF NOT EXISTS reminder_item_status ON reminder(item_id, status, trigger_at)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS item_change_history (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER REFERENCES item(id) ON DELETE SET NULL, action TEXT NOT NULL, before_json TEXT, after_json TEXT, source TEXT, actor TEXT, created_at TEXT NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS item_change_history_item ON item_change_history(item_id, created_at)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS profile_category_key ON profile(category, profile_key)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_item_parent ON item(parent_id, sort_order)")
+    }
+
+    /** Adds profile edit metadata without changing user-confirmed facts or their timestamps. */
+    private fun upgradeProfileMetadata(db: SQLiteDatabase) {
+        val profileExists = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='profile'", null).use { it.moveToFirst() }
+        if (!profileExists) {
+            db.execSQL("CREATE TABLE profile (id INTEGER PRIMARY KEY AUTOINCREMENT, fact TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'general', profile_key TEXT, description TEXT, confidence REAL NOT NULL DEFAULT 1.0, source TEXT, last_used TEXT, use_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT '')")
+            return
+        }
+        val columns = tableColumns(db, "profile")
+        if ("category" !in columns) db.execSQL("ALTER TABLE profile ADD COLUMN category TEXT NOT NULL DEFAULT 'general'")
+        if ("profile_key" !in columns) db.execSQL("ALTER TABLE profile ADD COLUMN profile_key TEXT")
+        if ("description" !in columns) db.execSQL("ALTER TABLE profile ADD COLUMN description TEXT")
+        if ("updated_at" !in columns) {
+            db.execSQL("ALTER TABLE profile ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+        }
+        db.execSQL("UPDATE profile SET updated_at=created_at WHERE updated_at IS NULL OR updated_at=''")
+        db.execSQL("CREATE INDEX IF NOT EXISTS profile_category_key ON profile(category, profile_key)")
+    }
+
+    private fun tableColumns(db: SQLiteDatabase, table: String): Set<String> =
+        db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
+        }
 
     private fun upgradeOrganizerMetadata(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS change_transaction (id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'proposed', created_at TEXT NOT NULL, applied_at TEXT, rolled_back_at TEXT, kind TEXT NOT NULL DEFAULT 'legacy', undo_token_hash TEXT, lifecycle_id TEXT)")
@@ -277,6 +458,7 @@ class ScheduleDbHelper(
         db.execSQL("CREATE INDEX idx_item_alive       ON item(id) WHERE deleted_at IS NULL AND merged_into IS NULL")
         db.execSQL("CREATE INDEX idx_item_ai_created  ON item(ai_created) WHERE ai_created = 1")
         db.execSQL("CREATE INDEX idx_event_status     ON event(status)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_item_parent ON item(parent_id, sort_order)")
         db.execSQL(
             """
             CREATE VIEW v_joined_item AS
@@ -304,6 +486,6 @@ class ScheduleDbHelper(
 
     companion object {
         const val DATABASE_NAME = "schedule.db"
-        const val DATABASE_VERSION = 5
+        const val DATABASE_VERSION = 14
     }
 }

@@ -69,11 +69,12 @@
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/modelEndpointUrl"
+                            android:saveEnabled="false"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="textUri"
                             android:maxLines="2"
-                            android:autofillHints="url" />
+                            android:importantForAutofill="no" />
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <com.google.android.material.textfield.TextInputLayout
@@ -89,9 +90,12 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="textPassword"
-                            android:autofillHints="password"
+                            android:saveEnabled="false"
+                            android:importantForAutofill="no"
                             android:singleLine="true" />
                     </com.google.android.material.textfield.TextInputLayout>
+
+                    <include layout="@layout/model_key_options" />
 
                     <com.google.android.material.textfield.TextInputLayout
                         android:layout_width="match_parent"
@@ -101,11 +105,20 @@
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/modelEndpointModel"
+                            android:saveEnabled="false"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="text"
                             android:singleLine="true" />
                     </com.google.android.material.textfield.TextInputLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/modelEndpointTaskModels"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/model_task_bindings"
+                        app:icon="@drawable/ic_tune" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -159,10 +172,13 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <include layout="@layout/model_capability_form" />
+
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/modelEndpointSave"
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
+                android:layout_height="wrap_content"
+                android:minHeight="@dimen/notify_settings_action_height"
                 android:text="保存设置" />
         </LinearLayout>
     </ScrollView>

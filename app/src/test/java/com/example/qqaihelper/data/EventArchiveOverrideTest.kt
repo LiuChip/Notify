@@ -134,11 +134,16 @@ class EventArchiveOverrideTest {
     }
 
     @Test
-    fun dailyMaintenanceReconcilesArchivedChildrenWithoutSweepingUncategorizedReminders() {
+    fun dailyMaintenanceReconcilesArchivedChildrenWithoutSweepingOverdueReminders() {
         val eventId = createEvent()
+        val pendingEvent = createEvent()
         val assigned = addChild(eventId, type = ItemType.TASK)
+        val overdue = addChild(pendingEvent, type = ItemType.TASK)
         val uncategorized = addChild(null, type = ItemType.TASK)
+        // Simulate a completed child with a stale event and scheduled reminder.
+        helper.writableDatabase.execSQL("UPDATE item SET done = 1 WHERE id = ?", arrayOf(assigned))
         assertTrue(hasReminder(assigned))
+        assertTrue(hasReminder(overdue))
         assertTrue(hasReminder(uncategorized))
 
         val maintenance = MaintenanceRepository(helper)
@@ -148,6 +153,10 @@ class EventArchiveOverrideTest {
             assertFalse(helper.writableDatabase.inTransaction())
             assertEquals("archived", events.get(eventId)?.status)
             assertFalse(hasReminder(assigned))
+            assertEquals("active", events.get(pendingEvent)?.status)
+            assertEquals(listOf(overdue, uncategorized), items.queryEffective(now + 120_000).map { it.id })
+            // Inexact alarms may still be waiting for delivery after the nominal trigger.
+            assertTrue(hasReminder(overdue))
             assertTrue(hasReminder(uncategorized))
             reported = true
         })
@@ -158,7 +167,9 @@ class EventArchiveOverrideTest {
     fun dailyMaintenanceRestoresRepeatingTaskReminderWhenAutomaticallyRevived() {
         val eventId = createEvent()
         val taskId = addChild(eventId, at = now - 120_000, type = ItemType.TASK, repeating = true, writeAt = now)
-        assertEquals("archived", events.get(eventId)?.status)
+        assertEquals("active", events.get(eventId)?.status)
+        // A legacy automatic archive has no explicit archive entry in the audit log.
+        helper.writableDatabase.execSQL("UPDATE event SET status = 'archived' WHERE id = ?", arrayOf(eventId))
         assertEquals(false, hasReminder(taskId))
 
         val maintenance = MaintenanceRepository(helper)
@@ -166,6 +177,7 @@ class EventArchiveOverrideTest {
             assertEquals(listOf(taskId), ids) // Advances and event revival refer to the same task.
             assertEquals(false, helper.writableDatabase.inTransaction())
             assertEquals("active", events.get(eventId)?.status)
+            assertTrue(ScheduleTime.epoch(checkNotNull(items.get(taskId)?.nextOccurrence)) > now)
             assertTrue(hasReminder(taskId))
         })
     }

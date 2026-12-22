@@ -9,10 +9,12 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import com.example.qqaihelper.R
 import com.example.qqaihelper.ai.ToolHistory
 import com.example.qqaihelper.data.ConversationMessage
 import com.example.qqaihelper.data.ConversationStore
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.tables.TablePlugin
 
@@ -90,7 +92,7 @@ class ConversationAdapter(
         init {
             root.orientation = LinearLayout.VERTICAL
             root.setPadding(dp(2), dp(5), dp(2), dp(5))
-            bubble.radius = dp(16).toFloat()
+            bubble.radius = context.resources.getDimension(R.dimen.notify_card_corner_radius)
             bubble.cardElevation = 0f
             bubble.strokeWidth = 0
             bubble.addView(column, FrameLayout.LayoutParams(
@@ -107,7 +109,7 @@ class ConversationAdapter(
             processCard.strokeWidth = dp(1)
             processHeader.setPadding(dp(14), dp(10), dp(14), dp(10))
             processHeader.textSize = 12f
-            processHeader.setTextColor(0xFF59616B.toInt())
+            processHeader.setTextColor(surfaceVariantColor())
             processDetails.orientation = LinearLayout.VERTICAL
             processDetails.setPadding(dp(14), 0, dp(14), dp(12))
             val processColumn = LinearLayout(context).apply {
@@ -128,11 +130,11 @@ class ConversationAdapter(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
             content.textSize = 15f
-            content.setTextColor(0xFF202124.toInt())
+            content.setTextColor(surfaceColor())
             content.setTextIsSelectable(true)
             content.setPadding(dp(14), dp(11), dp(14), dp(11))
             attachment.textSize = 12f
-            attachment.setTextColor(0xFF59616B.toInt())
+            attachment.setTextColor(surfaceVariantColor())
             attachment.setPadding(dp(12), dp(7), dp(12), dp(7))
             loading.orientation = LinearLayout.HORIZONTAL
             loading.gravity = Gravity.CENTER_VERTICAL
@@ -140,7 +142,7 @@ class ConversationAdapter(
             loadingText.apply {
                 text = "正在等待模型的首个输出…"
                 textSize = 13f
-                setTextColor(0xFF59616B.toInt())
+                setTextColor(surfaceVariantColor())
                 setPadding(dp(8), dp(8), 0, dp(8))
             }
             loading.addView(loadingIndicator)
@@ -165,10 +167,14 @@ class ConversationAdapter(
             val userBubbleWidthPx = ((context.resources.displayMetrics.widthPixels - dp(36)) *
                 USER_BUBBLE_WIDTH_FRACTION).toInt()
             bubble.apply {
-                radius = dp(if (isUser) 20 else 0).toFloat()
+                radius = if (isUser) {
+                    context.resources.getDimension(R.dimen.notify_card_corner_radius)
+                } else 0f
                 cardElevation = 0f
                 strokeWidth = 0
-                setCardBackgroundColor(if (isUser) 0xFFF0F0F0.toInt() else android.graphics.Color.TRANSPARENT)
+                setCardBackgroundColor(
+                    if (isUser) secondaryContainerColor() else android.graphics.Color.TRANSPARENT,
+                )
                 layoutParams = FrameLayout.LayoutParams(
                     if (isUser) userBubbleWidthPx else ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -178,10 +184,13 @@ class ConversationAdapter(
             if (isUser) {
                 // Let long-press reach the bubble's edit/retract action instead of text selection.
                 content.setTextIsSelectable(false)
+                content.setTextColor(onSecondaryContainerColor())
+                attachment.setTextColor(onSecondaryContainerColor())
                 content.text = item.content
                 column.addView(content)
-                if (!item.attachmentName.isNullOrBlank()) {
-                    attachment.text = "📎 ${item.attachmentName}  ·  查看已读取内容"
+                if (!item.attachmentName.isNullOrBlank() || item.attachments.isNotEmpty()) {
+                    val names = listOfNotNull(item.attachmentName?.takeIf { it.isNotBlank() }) + item.attachments.map { it.name }
+                    attachment.text = "📎 ${names.joinToString("、")}  ·  查看附件"
                     attachment.isClickable = true
                     attachment.setOnClickListener { onAttachmentClick(item) }
                     column.addView(attachment)
@@ -192,15 +201,18 @@ class ConversationAdapter(
                 }
             } else {
                 content.setTextIsSelectable(true)
+                content.setTextColor(surfaceColor())
                 bubble.setOnLongClickListener(null)
-                if (item.events.isNotEmpty()) {
-                    val statuses = ToolHistory.statuses(item.toolHistory)
+                val statuses = ToolHistory.statuses(item.toolHistory)
+                if (item.events.isNotEmpty() || statuses.isNotEmpty()) {
                     val outcome = when {
+                        statuses.any { it in TOOL_FAILURES } -> " · " + context.getString(R.string.chat_tool_failure)
                         !item.complete -> ""
+                        "declined" in statuses -> " · 已拒绝"
+                        "already_processed" in statuses -> " · " + context.getString(R.string.chat_tool_review)
                         "created" in statuses -> " · 已写入日程"
                         "draft" in statuses -> " · 待确认"
                         "pending" in statuses -> " · 待审核"
-                        "declined" in statuses -> " · 已拒绝"
                         "updated" in statuses -> " · 已修改日程"
                         "deleted" in statuses -> " · 已删除日程"
                         statuses.any { it !in setOf("ok", "written") } -> " · 请查看执行结果"
@@ -208,16 +220,21 @@ class ConversationAdapter(
                         "本轮未调用工具，日程未变更" in item.events -> " · 未调用工具"
                         else -> ""
                     }
-                    processHeader.text = (if (expanded) "⌄ " else "› ") + "模型过程 · ${item.events.size} 步$outcome"
-                    processHeader.isClickable = true
-                    processHeader.setOnClickListener { onExpand(!expanded) }
+                    if (item.events.isEmpty()) {
+                        processHeader.text = context.getString(R.string.chat_tool_result) + outcome
+                        processHeader.setOnClickListener(null)
+                        processHeader.isClickable = false
+                    } else {
+                        processHeader.text = (if (expanded) "⌄ " else "› ") + "模型过程 · ${item.events.size} 步$outcome"
+                        processHeader.setOnClickListener { onExpand(!expanded) }
+                    }
                     processDetails.removeAllViews()
                     if (expanded) {
                         item.events.forEachIndexed { index, event ->
                             processDetails.addView(TextView(context).apply {
                                 text = "${index + 1}. $event"
                                 textSize = 12f
-                                setTextColor(0xFF59616B.toInt())
+                                setTextColor(surfaceVariantColor())
                                 setPadding(0, dp(4), 0, dp(4))
                             })
                         }
@@ -247,8 +264,37 @@ class ConversationAdapter(
 
         private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
 
+        private fun surfaceColor(): Int = MaterialColors.getColor(
+            context,
+            com.google.android.material.R.attr.colorOnSurface,
+            0xFF202124.toInt(),
+        )
+
+        private fun surfaceVariantColor(): Int = MaterialColors.getColor(
+            context,
+            com.google.android.material.R.attr.colorOnSurfaceVariant,
+            0xFF59616B.toInt(),
+        )
+
+        private fun secondaryContainerColor(): Int = MaterialColors.getColor(
+            context,
+            com.google.android.material.R.attr.colorSecondaryContainer,
+            0xFFE8DEF8.toInt(),
+        )
+
+        private fun onSecondaryContainerColor(): Int = MaterialColors.getColor(
+            context,
+            com.google.android.material.R.attr.colorOnSecondaryContainer,
+            0xFF1D192B.toInt(),
+        )
+
         companion object {
             private const val USER_BUBBLE_WIDTH_FRACTION = 0.84f
+            // One successful call in a batch must not obscure a failure or a denied tool.
+            private val TOOL_FAILURES = setOf(
+                "failed", "execution_failed", "conversion_failed", "unknown_tool", "invalid_arguments",
+                "forbidden", "permission_denied", "unavailable", "timeout", "output_limit", "unsupported", "past",
+            )
         }
     }
 }

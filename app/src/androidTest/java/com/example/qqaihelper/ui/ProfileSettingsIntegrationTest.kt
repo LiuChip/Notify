@@ -8,11 +8,13 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.scrollTo
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import com.example.qqaihelper.R
 import java.util.UUID
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,15 +109,10 @@ class ProfileSettingsIntegrationTest {
 
     @Test
     fun profileManagementHasAnEntryInSettings() {
-        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                activity.supportFragmentManager.beginTransaction()
-                    .replace(android.R.id.content, SettingsFragment())
-                    .commitNow()
-                val root = activity.supportFragmentManager.findFragmentById(android.R.id.content)?.requireView()
-                val entry = root?.findViewWithTag<Button>("profile-settings-entry")
-                assertNotNull("Settings must expose a profile management entry", entry)
-            }
+        ActivityScenario.launch(HomeActivity::class.java).use {
+            onView(withId(R.id.settings)).perform(click())
+            onView(withId(R.id.profileSettingsButton)).perform(scrollTo(), click())
+            onView(withText(R.string.profile_add)).check(matches(isDisplayed()))
         }
     }
 }

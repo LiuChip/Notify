@@ -9,6 +9,12 @@ import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import com.example.qqaihelper.data.Action
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.qqaihelper.HomeActivity
@@ -47,8 +53,29 @@ class DraftInboxFragment : Fragment() {
         viewModel.editDraftId.observe(viewLifecycleOwner) { id ->
             if (id != null) {
                 viewModel.editOpened()
-                startActivity(ItemEditActivity.createDraftIntent(requireContext(), id))
+                val proposed = viewModel.drafts.value?.find { it.id == id }?.editableDecision()
+                if (proposed?.action == Action.UPDATE && proposed.changeKind != null) chooseTarget(id)
+                else startActivity(ItemEditActivity.createDraftIntent(requireContext(), id))
             }
+        }
+    }
+
+    private fun chooseTarget(id: Long) {
+        val graph = HomeActivity.graphFor(requireContext())
+        viewLifecycleOwner.lifecycleScope.launch {
+            val items = withContext(Dispatchers.IO) { graph.items.queryEffective(graph.clock.now()) }
+            if (items.isEmpty()) {
+                Toast.makeText(requireContext(), R.string.item_edit_unavailable, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val labels = items.map { item ->
+                listOfNotNull(item.title, item.dueAt, item.sourceApp, item.sourceSender).joinToString(" · ")
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.item_edit_choose_target)
+                .setItems(labels.toTypedArray()) { _, index ->
+                    startActivity(ItemEditActivity.createDraftIntent(requireContext(), id, items[index].id))
+                }.setNegativeButton(android.R.string.cancel, null).show()
         }
     }
 

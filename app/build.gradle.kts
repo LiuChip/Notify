@@ -7,6 +7,21 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+// A separate unsigned APK for installations that predate Notify and have no reachable exporter.
+// Never reuse Notify's signing configuration for the old application identity.
+val legacyExport = providers.gradleProperty("legacyExport").orNull == "true"
+val acceptanceTarget = providers.gradleProperty("acceptanceTarget").orNull
+if (legacyExport) {
+    require(acceptanceTarget == null) { "Legacy export and acceptance targets cannot be combined" }
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/legacy-export"))
+    androidComponents.beforeVariants { variant ->
+        if (variant.buildType != "release") variant.enable = false
+    }
+    tasks.matching { it.name == "bundleRelease" || it.name == "installRelease" }.configureEach {
+        doFirst { error("The legacy exporter is for manual offline signing and APK installation only") }
+    }
+}
+
 // ===== Release 签名配置 =====
 // 从 local.properties 读取（该文件已 gitignore，不入库）。
 // CI 环境没有该文件时 hasSigningConfig=false，构建照常进行（只是不生成签名包）。
@@ -14,7 +29,8 @@ val keystoreProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-val hasSigningConfig =
+val hasSigningConfig = !legacyExport &&
+    !keystoreProps.getProperty("RELEASE_KEY_ALIAS").isNullOrBlank() &&
     !keystoreProps.getProperty("RELEASE_STORE_FILE").isNullOrBlank() &&
     !keystoreProps.getProperty("RELEASE_STORE_PASSWORD").isNullOrBlank() &&
     !keystoreProps.getProperty("RELEASE_KEY_PASSWORD").isNullOrBlank()
@@ -63,6 +79,15 @@ if (termuxPayload != null) {
 }
 
 android {
+    if (legacyExport) {
+        sourceSets.getByName("main") {
+            manifest.srcFile("src/legacyExport/AndroidManifest.xml")
+            kotlin.srcDir("src/legacyExport/java")
+        }
+    } else if (acceptanceTarget == "automation") {
+        sourceSets.getByName("debug").kotlin.srcDir("src/legacyExport/java")
+        sourceSets.getByName("androidTest").kotlin.srcDir("src/legacyExportAndroidTest/java")
+    }
     sourceSets.getByName("main").assets.srcDir("src/main/python")
     sourceSets.getByName("debug").assets.srcDir("src/debug/python")
     if (termuxPayload != null) {
@@ -84,18 +109,21 @@ android {
     }
 
     namespace = "com.example.qqaihelper"
+    buildFeatures { buildConfig = true }
     compileSdk {
         version = release(37)
     }
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.example.qqaihelper"
+        applicationId = "com.github.liuchip.notify"
+        if (legacyExport) applicationId = "com.example.qqaihelper"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.2.2"
+        // Android requires an integer versionCode even when the user-facing version is 1.0.
+        versionCode = 10
+        versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -120,11 +148,11 @@ android {
     buildTypes {
         debug {
             // Instrumentation owns its database and may finish activities between tests.
-            when (val target = providers.gradleProperty("acceptanceTarget").orNull) {
+            when (val target = acceptanceTarget) {
                 null -> Unit
                 "manual", "automation" -> {
                     applicationIdSuffix = if (target == "manual") ".acceptance" else ".automation"
-                    manifestPlaceholders["appLabel"] = if (target == "manual") "messageAIHelper QA" else "messageAIHelper AUTOTEST"
+                    manifestPlaceholders["appLabel"] = if (target == "manual") "Notify QA" else "Notify AUTOTEST"
                 }
                 else -> error("acceptanceTarget must be manual or automation")
             }
@@ -163,6 +191,24 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+    }
+}
+
+/** Measure final files, including any optional runtime or signing overhead. MB is decimal. */
+abstract class VerifyReleaseSize : DefaultTask() {
+    @get:InputFiles
+    abstract val artifacts: ConfigurableFileCollection
+
+    @TaskAction
+    fun verify() {
+        val limit = 100_000_000L
+        val packages = artifacts.asFileTree.matching { include("**/*.apk", "**/*.aab") }.files
+        check(packages.isNotEmpty()) { "Release artifact missing" }
+        for (file in packages) {
+            val bytes = file.length()
+            logger.lifecycle("${file.name}: $bytes bytes (maximum $limit bytes)")
+            check(bytes in 1..limit) { "${file.name} is empty or exceeds the 100 MB release limit" }
+        }
     }
 }
 
@@ -271,6 +317,16 @@ abstract class VerifyDocumentAssetsTask : DefaultTask() {
 }
 
 androidComponents.onVariants { variant ->
+    if (variant.name == "release") {
+        val apkSize = tasks.register<VerifyReleaseSize>("verifyReleaseApkSize") {
+            artifacts.from(variant.artifacts.get(SingleArtifact.APK))
+        }
+        val bundleSize = tasks.register<VerifyReleaseSize>("verifyReleaseBundleSize") {
+            artifacts.from(variant.artifacts.get(SingleArtifact.BUNDLE))
+        }
+        tasks.matching { it.name == "assembleRelease" }.configureEach { dependsOn(apkSize) }
+        tasks.matching { it.name == "bundleRelease" }.configureEach { finalizedBy(bundleSize) }
+    }
     if (variant.name == "debug" || variant.name == "release") {
         val suffix = variant.name.replaceFirstChar { it.uppercase() }
         val verification = tasks.register<VerifyDocumentAssetsTask>("verify${suffix}DocumentAssets") {
@@ -294,7 +350,6 @@ dependencies {
     implementation("io.noties.markwon:core:4.6.2")
     implementation("io.noties.markwon:ext-tables:4.6.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     // 本地模型插件（MNN 推理 + 模型资源 + 本地 OpenAI 兼容服务）

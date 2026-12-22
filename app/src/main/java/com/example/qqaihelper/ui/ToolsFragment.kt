@@ -73,8 +73,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
             setOnCheckedChangeListener { _, enabled -> chatPolicy.creationEnabled = enabled }
         }
         view.findViewById<View>(R.id.chatPermissions).setOnClickListener {
-            val groups = listOf(ChatCapability.QUERY, ChatCapability.EDIT, ChatCapability.FILES,
-                ChatCapability.PACKAGES, ChatCapability.PYTHON, ChatCapability.TERMINAL)
+            val groups = ChatCapability.entries.filterNot { it == ChatCapability.CREATE }
             val checked = BooleanArray(groups.size) { chatPolicy.enabled(groups[it]) }
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.chat_permissions)
@@ -420,7 +419,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w("ToolsFragment", "Could not read tool catalog", e)
+                    Log.w("ToolsFragment", "Could not read tool catalog: ${e.javaClass.simpleName}")
                     showMessage(R.string.tools_catalog_read_error)
                     return@launch
                 }

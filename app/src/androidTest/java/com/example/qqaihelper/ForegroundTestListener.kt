@@ -11,8 +11,8 @@ class ForegroundTestListener : RunListener() {
 
     override fun testStarted(description: Description) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
-        check(target.packageName == "com.example.qqaihelper.automation")
-        val progress = "messageAIHelper AUTOTEST · ${++current}\n\n" +
+        check(target.packageName == "com.github.liuchip.notify.automation")
+        val progress = "Notify AUTOTEST · ${++current}\n\n" +
             "${description.testClass.simpleName}\n${description.methodName}"
         val intent = Intent(target, ForegroundTestActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("progress", progress)

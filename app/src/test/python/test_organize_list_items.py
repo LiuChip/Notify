@@ -15,7 +15,7 @@ class OrganizeListItemsTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.database = Path(temporary.name) / "schedule #?.db"
+        self.database = Path(temporary.name) / ("schedule #%3F.db" if sys.platform == "win32" else "schedule #?.db")
         with closing(sqlite3.connect(self.database)) as connection:
             connection.executescript("""
                 CREATE TABLE item(id INTEGER PRIMARY KEY, title TEXT, event_id INTEGER,

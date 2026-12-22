@@ -59,19 +59,21 @@ object AppLogger {
      * 写入格式：[MM-dd HH:mm:ss] [D] 消息内容
      */
     fun d(message: String) {
-        Log.d(TAG, message)
-        writeToFile("D", message)
+        val safe = DiagnosticText.redact(message)
+        Log.d(TAG, safe)
+        writeToFile("D", safe)
     }
 
     /**
      * 记录错误日志（对应 Log.e）。
      *
      * @param message  错误描述
-     * @param throwable 可选异常对象，会把堆栈一起写入文件（便于事后排查）
+     * @param throwable 只记录类型。异常正文、堆栈和关联异常可能包含请求或用户数据。
      */
     fun e(message: String, throwable: Throwable? = null) {
-        Log.e(TAG, message, throwable)
-        writeToFile("E", "$message ${throwable?.stackTraceToString() ?: ""}")
+        val safe = DiagnosticText.redact(message) + (throwable?.let { " (${it.javaClass.simpleName})" } ?: "")
+        Log.e(TAG, safe)
+        writeToFile("E", safe)
     }
 
     /**
@@ -101,7 +103,7 @@ object AppLogger {
             logFile.appendText(logLine) // 追加写入，同步落盘
         } catch (e: Exception) {
             // 写日志本身失败时，只能退回到 Logcat，避免死循环
-            Log.e(TAG, "写入日志文件失败", e)
+            Log.e(TAG, "写入日志文件失败")
         }
     }
 
@@ -115,6 +117,12 @@ object AppLogger {
         }
         return logFile
     }
+
+    /** Filter older logs too. A shared URI must never grant access to future entries. */
+    @Synchronized
+    internal fun snapshot(): String = getLogFile().takeIf { it.isFile }?.useLines { lines ->
+        lines.map(DiagnosticText::redact).toList().takeLast(2000).joinToString("\n")
+    }.orEmpty()
 
     /**
      * 清空日志内容。

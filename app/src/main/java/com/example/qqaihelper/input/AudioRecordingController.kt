@@ -2,6 +2,8 @@ package com.example.qqaihelper.input
 
 import android.content.Context
 import android.media.MediaRecorder
+import com.example.qqaihelper.security.CapabilityPolicy
+import com.example.qqaihelper.security.SystemAccess
 import java.io.File
 import java.io.IOException
 
@@ -76,11 +78,9 @@ internal class AudioRecordingController(
     }
 
     companion object {
-        fun platform(context: Context): AudioRecordingController = AudioRecordingController(
+        fun platform(context: Context, access: CapabilityPolicy = CapabilityPolicy.android(context)): AudioRecordingController = AudioRecordingController(
             cacheDirectory = File(context.cacheDir, "audio-recordings"),
-            hasRecordPermission = {
-                context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            },
+            hasRecordPermission = { access.system(SystemAccess.MICROPHONE) },
             recorderFactory = { file ->
                 @Suppress("DEPRECATION")
                 val recorder = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()

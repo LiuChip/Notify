@@ -8,7 +8,7 @@ import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
 /**
- * 有界重复规则计算器（design-notes:105 / DESIGN.md:1063-1099）。
+ * 有界重复规则计算器。
  *
  * 仅支持以下文法，**不是**完整 iCalendar：
  *  - `FREQ=DAILY[;INTERVAL=n]`
@@ -18,7 +18,7 @@ import java.time.temporal.TemporalAdjusters
  * 计算在 epoch millis 下进行，但日期推进用 [LocalDate.plusDays]/[LocalDate.plusWeeks]
  * 加 [LocalTime]，再经注入的 [ZoneId] 转回 epoch——因此跨 DST 保持本地墙钟时间，
  * 不会因 UTC 偏移变化而漂移。非法规则抛 [IllegalArgumentException]，调用方据此
- * 保留原数据（DESIGN.md 任务5约束）。
+ * 保留原数据。
  */
 object RecurrenceCalculator {
 

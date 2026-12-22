@@ -33,10 +33,13 @@ import java.time.ZoneOffset
 class ScheduleFragment : Fragment() {
     private lateinit var viewModel: ScheduleViewModel
     private lateinit var scheduleAdapter: ScheduleAdapter
+    private lateinit var graph: AppGraph
+
+    private val editItemLauncher = registerItemEditor({ graph }) { viewModel.loadSchedule() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val graph = HomeActivity.graphFor(requireContext().applicationContext)
+        graph = HomeActivity.graphFor(requireContext().applicationContext)
         viewModel = ViewModelProvider(
             this,
             ScheduleViewModelFactory(graph)
@@ -50,8 +53,9 @@ class ScheduleFragment : Fragment() {
     ): View = inflater.inflate(R.layout.fragment_schedule, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        ScheduleLargeFontLayout.apply(view, resources.configuration.fontScale)
         val openItem: (Long, Boolean) -> Unit = { itemId, confirmInferred ->
-            startActivity(ItemEditActivity.createIntent(requireContext(), itemId, confirmInferred))
+            editItemLauncher.launch(ItemEditActivity.createIntent(requireContext(), itemId, confirmInferred))
         }
         scheduleAdapter = ScheduleAdapter(viewModel::setDone, openItem) { eventId ->
             startActivity(EventEditActivity.newIntent(requireContext(), eventId))
@@ -64,6 +68,9 @@ class ScheduleFragment : Fragment() {
         }
         view.findViewById<MaterialButton>(R.id.scheduleDrafts).setOnClickListener {
             startActivity(Intent(requireContext(), DraftInboxActivity::class.java))
+        }
+        view.findViewById<MaterialButton>(R.id.scheduleSubtasks).setOnClickListener {
+            startActivity(Intent(requireContext(), SubtaskActivity::class.java))
         }
         view.findViewById<MaterialButton>(R.id.scheduleOrganize).apply {
             isEnabled = true
@@ -98,8 +105,17 @@ class ScheduleFragment : Fragment() {
             if (list.adapter !== activeAdapter) list.adapter = activeAdapter
             if (results == null) scheduleAdapter.submitList(state.events) else resultsAdapter.submitList(results)
             clearDates.visibility = if (state.hasDateFilter) View.VISIBLE else View.GONE
-            empty.setText(if (results == null) R.string.schedule_empty else R.string.schedule_search_empty)
+            empty.setText(when {
+                state.loadFailed -> R.string.schedule_load_retry
+                !state.loaded -> R.string.schedule_loading
+                results == null -> R.string.schedule_empty
+                else -> R.string.schedule_search_empty
+            })
+            empty.setOnClickListener(if (state.loadFailed) View.OnClickListener { viewModel.loadSchedule() } else null)
+            empty.isClickable = state.loadFailed
+            empty.isFocusable = state.loadFailed
             empty.visibility = if (state.isEmpty) View.VISIBLE else View.GONE
+            audit.visibility = if (state.loaded) View.VISIBLE else View.GONE
             audit.text = getString(
                 R.string.schedule_today_audit,
                 state.todayAudit.createdCount,

@@ -81,7 +81,7 @@ class AiUndoRepository(
         // AlarmManager is an IPC side effect: reconcile only after the DB commit.
         alarmIds.forEach { id ->
             runCatching { scheduler.reconcile(id) }
-                .onFailure { Log.e(TAG, "撤销已提交的提醒清理失败 itemId=$id", it) }
+                .onFailure { Log.e(TAG, "撤销已提交的提醒清理失败 itemId=$id: ${it.javaClass.simpleName}") }
         }
         return undone
     }
@@ -94,10 +94,9 @@ class AiUndoRepository(
     ): Int {
         var undone = 0
         val now = clock.now()
+        val items = ItemRepository(helper)
         ids.forEach { id ->
-            val eventId = db.rawQuery(
-                "SELECT event_id FROM item WHERE id = ?", arrayOf(id.toString())
-            ).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+            val before = items.get(id) ?: return@forEach
             val updated = db.update(
                 "item",
                 ContentValues().apply {
@@ -115,7 +114,9 @@ class AiUndoRepository(
                     put("reason", "undo latest AI batch")
                     put("created_at", ScheduleTime.iso(now))
                 })
-                EventArchiveRefresher.refresh(db, eventId, now)
+                val after = requireNotNull(items.get(id))
+                items.recordHistory(db, after, "ai_undo", before, after, now, actor = "user")
+                EventArchiveRefresher.refresh(db, before.eventId, now)
                 db.delete("reminder", "item_id = ?", arrayOf(id.toString()))
                 alarmIds += id
                 undone++

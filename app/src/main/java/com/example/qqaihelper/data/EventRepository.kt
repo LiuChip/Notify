@@ -8,7 +8,7 @@ import com.example.qqaihelper.reminder.ReminderStore
 import java.util.UUID
 
 /**
- * 事件容器的一行汇总，直接来自 `v_event_summary` 视图（DESIGN.md:1256-1266）。
+ * 事件容器的一行汇总，直接来自 `v_event_summary` 视图。
  * 一次查询拿到全部计数，日程页分组渲染不做 N+1。
  */
 data class EventSummary(
@@ -28,7 +28,7 @@ data class EventSummary(
 /**
  * 事件容器仓库：创建/改名/归档/取消归档/挂载与摘出条目。
  *
- * - 手动 archive/unarchive 是用户覆盖（DESIGN.md:1290 第③时机）；
+ * - 手动 archive/unarchive 保留用户的显式状态选择；
  * - attach/detach 与条目写入同事务刷新归档状态；
  * - attach 到不存在的 event 由外键约束直接拒绝（SQLiteConstraintException），
  *   事务回滚，条目保持原状。
@@ -52,7 +52,7 @@ class EventRepository(private val helper: SQLiteOpenHelper) {
         }
     }
 
-    /** 兼容现有调用方的容器创建；空容器保持原状态（design-notes:105）。 */
+    /** 兼容现有调用方的容器创建；空容器保持原状态。 */
     fun create(event: Event, now: Long): Long {
         val db = helper.writableDatabase
         return db.inTransaction {
@@ -141,7 +141,7 @@ class EventRepository(private val helper: SQLiteOpenHelper) {
         val membership = if (movingIn) "(event_id IS NULL OR event_id != ?)" else "event_id = ?"
         return helper.readableDatabase.rawQuery(
             """SELECT id, title, event_title, event_id FROM v_joined_item
-               WHERE $MOVABLE_ITEM AND $membership ORDER BY COALESCE(next_occurrence, due), id""",
+               WHERE $MOVABLE_ITEM AND $membership ORDER BY COALESCE(next_occurrence, due_at, due), id""",
             arrayOf(eventId.toString())
         ).use { cursor ->
             buildList {

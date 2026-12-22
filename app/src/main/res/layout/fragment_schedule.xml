@@ -5,17 +5,19 @@
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:background="?attr/colorSurface"
-    android:paddingHorizontal="20dp"
-    android:paddingTop="20dp"
-    android:paddingBottom="8dp">
+    android:paddingHorizontal="@dimen/notify_page_inset"
+    android:paddingTop="@dimen/notify_space_xl"
+    android:paddingBottom="@dimen/notify_space_sm">
 
     <LinearLayout
+        android:id="@+id/scheduleHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <LinearLayout
+            android:id="@+id/scheduleHeading"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -24,7 +26,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="日程与待办"
+                android:text="@string/schedule_heading"
                 android:textAppearance="?attr/textAppearanceHeadlineMedium"
                 android:textStyle="bold" />
 
@@ -32,33 +34,43 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="安排每天要做的事"
+                android:text="@string/schedule_subheading"
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 android:textColor="?attr/colorOnSurfaceVariant" />
         </LinearLayout>
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/scheduleDrafts"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+        <LinearLayout
+            android:id="@+id/scheduleTopActions"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:minWidth="0dp"
-            android:text="草稿箱"
-            android:textSize="13sp"
-            app:icon="@drawable/ic_drafts"
-            app:iconPadding="6dp" />
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/scheduleCreateEvent"
-            style="@style/Widget.Material3.Button"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="8dp"
-            android:minWidth="0dp"
-            android:text="新建"
-            android:textSize="13sp"
-            app:icon="@drawable/ic_add"
-            app:iconPadding="4dp" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/scheduleDrafts"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="0dp"
+                android:minHeight="44dp"
+                android:text="@string/schedule_drafts"
+                android:textSize="13sp"
+                app:icon="@drawable/ic_drafts"
+                app:iconPadding="6dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/scheduleCreateEvent"
+                style="@style/Widget.Material3.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:minWidth="0dp"
+                android:minHeight="44dp"
+                android:text="@string/schedule_new_item"
+                android:textSize="13sp"
+                app:icon="@drawable/ic_add"
+                app:iconPadding="4dp" />
+        </LinearLayout>
     </LinearLayout>
 
     <com.google.android.material.textfield.TextInputLayout
@@ -83,33 +95,64 @@
             android:maxLines="1" />
     </com.google.android.material.textfield.TextInputLayout>
 
-    <LinearLayout
+    <HorizontalScrollView
+        android:id="@+id/scheduleAiActionScroll"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:orientation="horizontal">
+        android:fillViewport="false"
+        android:scrollbars="none">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/scheduleOrganize"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_weight="1"
-            android:enabled="false"
-            android:text="整理日程"
-            android:textSize="13sp"
-            app:icon="@drawable/ic_auto_awesome" />
+        <LinearLayout
+            android:id="@+id/scheduleAiActions"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/scheduleUndoAi"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:text="撤销 AI 修改"
-            android:textSize="13sp"
-            app:icon="@drawable/ic_undo" />
-    </LinearLayout>
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/scheduleOrganize"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:enabled="false"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:minWidth="0dp"
+                android:textSize="12sp"
+                android:text="@string/schedule_organize"
+                app:icon="@drawable/ic_auto_awesome" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/scheduleSubtasks"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:minWidth="0dp"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:textSize="12sp"
+                android:text="@string/schedule_subtasks"
+                android:contentDescription="@string/schedule_subtasks" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/scheduleUndoAi"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:layout_marginStart="8dp"
+                android:minWidth="0dp"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:textSize="12sp"
+                android:text="@string/schedule_undo_ai"
+                app:icon="@drawable/ic_undo" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -122,7 +165,7 @@
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:text="日期筛选"
+            android:text="@string/schedule_search_dates"
             android:textSize="13sp"
             app:icon="@drawable/ic_calendar" />
 
@@ -131,7 +174,7 @@
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:text="清除"
+            android:text="@string/schedule_search_clear_dates"
             android:textSize="13sp"
             android:visibility="gone" />
     </LinearLayout>
@@ -159,6 +202,9 @@
 
         <TextView
             android:id="@+id/scheduleEmpty"
+            android:accessibilityLiveRegion="polite"
+            android:minHeight="48dp"
+            android:gravity="center"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"

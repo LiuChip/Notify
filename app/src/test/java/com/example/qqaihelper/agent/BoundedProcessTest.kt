@@ -4,6 +4,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assume.assumeFalse
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,6 +14,10 @@ import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 
 class BoundedProcessTest {
+    @Before fun requirePosixProcessTools() {
+        assumeFalse("This process fixture requires POSIX shell commands", isWindows())
+    }
+
     @Test fun preservesSeparateStreamsAndExitStatus() = runBlocking {
         val result = BoundedProcess().run(2_000) {
             ProcessBuilder("/bin/sh", "-c", "printf out; printf err >&2; exit 7").start()
@@ -56,4 +62,6 @@ class BoundedProcessTest {
             child.destroyForcibly()
         }
     }
+
+    private fun isWindows() = System.getProperty("os.name")?.startsWith("Windows", ignoreCase = true) == true
 }

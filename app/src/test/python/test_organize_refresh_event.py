@@ -17,10 +17,10 @@ class RefreshEventTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.executescript('''
             CREATE TABLE event(id INTEGER PRIMARY KEY, status TEXT);
-            CREATE TABLE item(event_id INTEGER, due TEXT, next_occurrence TEXT, done INTEGER, deleted_at TEXT, merged_into INTEGER);
+            CREATE TABLE item(event_id INTEGER, due TEXT, next_occurrence TEXT, done INTEGER, deleted_at TEXT, merged_into INTEGER, type TEXT);
             CREATE TABLE audit_log(id INTEGER PRIMARY KEY, action TEXT, reason TEXT);
             INSERT INTO event VALUES (1,'active'), (2,'active');
-            INSERT INTO item VALUES (1,'2030-01-01T00:00:00.000Z',NULL,0,NULL,NULL);
+            INSERT INTO item VALUES (1,'2030-01-01T00:00:00.000Z',NULL,0,NULL,NULL,'schedule');
         ''')
         self.db.execute('BEGIN IMMEDIATE')
 
@@ -42,3 +42,11 @@ class RefreshEventTest(unittest.TestCase):
         self.db.execute("INSERT INTO audit_log VALUES (2,'event_unarchive','event_id=1')")
         self.refresh(self.db, 1, NOW)
         self.assertEqual('active', self.status(1))
+
+    def test_overdue_task_keeps_event_active_until_done(self):
+        self.db.execute("UPDATE item SET type='task'")
+        self.refresh(self.db, 1, NOW)
+        self.assertEqual('active', self.status(1))
+        self.db.execute("UPDATE item SET done=1")
+        self.refresh(self.db, 1, NOW)
+        self.assertEqual('archived', self.status(1))

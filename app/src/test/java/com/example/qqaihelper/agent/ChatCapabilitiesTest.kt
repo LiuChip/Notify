@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.ScheduleTime
+import com.example.qqaihelper.reminder.ReminderStore
 import com.example.qqaihelper.tools.ToolRepository
 import java.io.File
 import java.util.UUID
@@ -21,17 +23,24 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ChatCapabilitiesTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val graph = AppGraph(context)
+    private val graph = com.example.qqaihelper.HomeActivity.graphFor(context)
     private val policy = ChatToolPolicy(context)
     private val space = ChatWorkspace(context, UUID.randomUUID().toString())
     private var allow = true
     private var beforeApproval: () -> Unit = {}
     private val prompts = mutableListOf<String>()
-    private val catalog = ToolCatalog.chat(ChatCapabilities(graph, space, policy) { _, summary ->
-        prompts.add(summary); beforeApproval(); allow
-    }.tools(), policy)
+    private val catalog = ToolCatalog.chat(
+        listOf(CreateScheduleTool(graph.decisionApplier, graph.clock, "测试输入")) +
+            ChatCapabilities(graph, space, policy) { _, summary ->
+                prompts.add(summary); beforeApproval(); allow
+            }.tools(),
+        policy,
+    )
 
     @Before fun setup() {
+        allow = true
+        beforeApproval = {}
+        prompts.clear()
         graph.thirdPartyToolPolicy.enableAfterAcknowledgement()
         ChatCapability.entries.forEach { policy.setEnabled(it, true) }
     }
@@ -41,6 +50,7 @@ class ChatCapabilitiesTest {
         graph.thirdPartyToolPolicy.disable()
         context.getSharedPreferences("chat_tools", 0).edit().clear().commit()
         graph.close()
+        com.example.qqaihelper.HomeActivity.resetGraphForTests()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
     }
 
@@ -49,6 +59,7 @@ class ChatCapabilitiesTest {
 
     @Test fun gatesAreIndependentAndRecheckedAfterConfirmation() = runBlocking {
         context.getSharedPreferences("chat_tools", 0).edit().clear().commit()
+        policy.setEnabled(ChatCapability.CREATE, false)
         assertTrue(catalog.modelToolsForPrompt().isEmpty())
         policy.setEnabled(ChatCapability.FILES, true)
         assertEquals(setOf("read_file", "list_files", "write_file"), catalog.modelToolsForPrompt().map { it.name }.toSet())
@@ -56,6 +67,32 @@ class ChatCapabilitiesTest {
         val error = runCatching { call("write_file", "name" to "a.txt", "content" to "hello") }.exceptionOrNull()
         assertTrue(error is AgentPermissionDenied)
         assertTrue(space.files().isEmpty())
+    }
+
+    @Test fun capabilityChecklistMatchesRegisteredToolsSchemasAndPermissionGroups() {
+        val described = catalog.namesForPrompt()
+        assertEquals(ChatCapability.byName.keys, described.map { it.name }.toSet())
+        assertEquals(described.size, described.map { it.name }.toSet().size)
+        for (tool in described) {
+            assertTrue(tool.description.isNotBlank())
+            val schema = JSONObject(tool.arguments)
+            assertEquals("object", schema.getString("type"))
+            val properties = schema.getJSONObject("properties")
+            val required = schema.getJSONArray("required")
+            for (index in 0 until required.length()) assertTrue(properties.has(required.getString(index)))
+            assertEquals(false, schema.getBoolean("additionalProperties"))
+            assertNotNull(ChatCapability.byName[tool.name])
+        }
+
+        val createSchedule = JSONObject(described.single { it.name == "create_schedule" }.arguments)
+            .getJSONObject("properties").keys().asSequence().toSet()
+        assertEquals(setOf("title", "type", "start_date", "start_time", "end_date", "reminder_at", "reminder_frequency", "content", "confidence"), createSchedule)
+        val updateSchedule = JSONObject(described.single { it.name == "update_schedule" }.arguments)
+            .getJSONObject("properties").keys().asSequence().toSet()
+        assertEquals(setOf("item_id", "title", "content", "done", "start_date", "start_time", "end_date"), updateSchedule)
+        val createReminder = JSONObject(described.single { it.name == "create_reminder" }.arguments)
+            .getJSONObject("properties").keys().asSequence().toSet()
+        assertEquals(setOf("item_id", "trigger_at", "label", "recurrence"), createReminder)
     }
 
     @Test fun rejectsPathsLinksAndUnexpectedFieldsAndScopesFiles() = runBlocking {
@@ -90,6 +127,41 @@ class ChatCapabilitiesTest {
         graph.thirdPartyToolPolicy.disable()
         assertFalse(catalog.modelToolsForPrompt().any { it.name == "create_tool" })
         assertEquals(ToolRepository.STATUS_PENDING, graph.toolRepository.get(id)?.status)
+    }
+
+    @Test fun declinedFileCannotBeReadThroughAnotherToolInTheSameTurn() = runBlocking {
+        space.save("sample.txt", "fixture".byteInputStream())
+        allow = false
+        assertEquals("declined", call("execute_shell", "command" to "cat sample.txt").getString("status"))
+        allow = true
+        assertEquals("declined", call("read_file", "name" to "sample.txt").getString("status"))
+        assertEquals("declined", call("run_python", "code" to "print(data)", "input_file" to "sample.txt").getString("status"))
+        assertEquals(1, prompts.size)
+        val next = ToolCatalog.chat(ChatCapabilities(graph, space, policy) { _, _ -> true }.tools(), policy)
+        assertEquals("fixture", next.dispatch("read_file", JSONObject().put("name", "sample.txt")).getString("text"))
+    }
+
+    @Test fun decliningAPackageBlocksOtherSubmissionRoutes() = runBlocking {
+        space.save("package.zip", "fixture".byteInputStream())
+        allow = false
+        assertEquals("declined", call("import_tool", "name" to "package.zip").getString("status"))
+        allow = true
+        assertEquals("declined", call("create_tool", "name" to "Reader", "extension" to "abc",
+            "description" to "Example", "source" to "print('fixture')").getString("status"))
+        assertTrue(graph.toolRepository.listByName("Reader").isEmpty())
+        assertEquals(1, prompts.size)
+    }
+
+    @Test fun toolDisabledDuringApprovalCannotOpenRuntime() = runBlocking {
+        val repo = graph.toolRepository
+        val tool = repo.create("Fixture", listOf("abc"), "test", "print('fixture')", builtin = false)
+        com.example.qqaihelper.tools.approvePendingToolForTest(repo, tool.id)
+        space.save("data.abc", "fixture".byteInputStream())
+        beforeApproval = { repo.setStatus(tool.id, ToolRepository.STATUS_STALE) }
+        graph.documentRuntimeOpenerForTests = { error("runtime must not be opened") }
+        assertEquals("unavailable", call("run_tool", "tool_id" to tool.id, "name" to "data.abc").getString("status"))
+        assertEquals(1, prompts.size)
+        assertEquals(0, repo.get(tool.id)?.useCount)
     }
 
     @Test fun pipOnlyAcceptsRequirementsAndCannotRetryAfterDeclineViaTerminal() = runBlocking {
@@ -179,5 +251,95 @@ class ChatCapabilitiesTest {
         assertEquals("deleted", next.dispatch("delete_schedule", JSONObject().put("item_id", id)).getString("status"))
         assertNotNull(graph.items.get(id)?.deletedAt)
         assertEquals(0, call("query_schedule", "keyword" to "月会").getJSONArray("items").length())
+    }
+
+    @Test fun reminderUpdateChecksNotificationAccessAndReplacesOnlyTheSelectedAlarm() = runBlocking {
+        val app = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+        val itemId = CreateScheduleTool(graph.decisionApplier, graph.clock, "复诊").execute(
+            JSONObject("""{"title":"复诊","start_date":"2099-12-20","start_time":"17:00"}""")
+        ).getLong("item_id")
+        val original = graph.items.get(itemId)
+        val db = graph.helper.readableDatabase
+        val auto = ReminderStore.list(db, itemId).single()
+        val newTime = "2099-12-19T09:00:00Z"
+        suspend fun replace() = call("update_reminder", "reminder_id" to auto.id, "trigger_at" to newTime)
+        app.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        assertEquals("permission_denied", replace().getString("status"))
+        assertEquals(listOf(auto), ReminderStore.list(db, itemId))
+        app.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val updated = replace()
+        assertEquals("scheduled", updated.getString("status"))
+        assertTrue(updated.getString("precision") in setOf("exact", "inexact"))
+        val replacement = requireNotNull(ReminderStore.get(db, updated.getLong("reminder_id")))
+        assertTrue(replacement.explicit)
+        assertEquals("scheduled", replacement.status)
+        assertEquals("canceled", ReminderStore.get(db, auto.id)?.status)
+        assertEquals(original, graph.items.get(itemId))
+        beforeApproval = { ReminderStore.cancel(graph.helper.writableDatabase, replacement.id) }
+        val stale = call("update_reminder", "reminder_id" to replacement.id, "trigger_at" to "2099-12-20T12:00:00Z")
+        assertEquals("unchanged", stale.getString("status"))
+        assertTrue(ReminderStore.list(db, itemId).all { it.status == "canceled" })
+    }
+
+    @Test fun remindersRequireApprovalAndLivePermissionAndReturnPersistedState() = runBlocking {
+        org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val itemId = CreateScheduleTool(graph.decisionApplier, graph.clock, "复诊").execute(
+            JSONObject("""{"title":"复诊","start_date":"2099-12-20","start_time":"17:00"}""")
+        ).getLong("item_id")
+        val oneTime = "2099-12-19T09:00:00Z"
+        val recurring = "2099-12-20T10:15:00Z"
+        val initialReminders = ReminderStore.list(graph.helper.readableDatabase, itemId)
+        assertTrue(initialReminders.isNotEmpty())
+        assertTrue(initialReminders.none { it.explicit })
+
+        allow = false
+        assertEquals(
+            "declined",
+            call("create_reminder", "item_id" to itemId, "trigger_at" to oneTime).getString("status"),
+        )
+        assertEquals(initialReminders, ReminderStore.list(graph.helper.readableDatabase, itemId))
+
+        allow = true
+        val nextTurn = ToolCatalog.chat(ChatCapabilities(graph, space, policy) { _, summary ->
+            prompts.add(summary)
+            beforeApproval()
+            allow
+        }.tools(), policy)
+        val first = nextTurn.dispatch("create_reminder", JSONObject()
+            .put("item_id", itemId).put("trigger_at", oneTime))
+        assertEquals(first.toString(), "scheduled", first.getString("status"))
+        assertTrue(first.has("reminder_id"))
+        assertEquals(ScheduleTime.iso(java.time.Instant.parse(oneTime).toEpochMilli()), first.getString("trigger_at"))
+
+        val recurringResult = nextTurn.dispatch("create_reminder", JSONObject()
+            .put("item_id", itemId).put("trigger_at", recurring)
+            .put("recurrence", "FREQ=MONTHLY;BYMONTHDAY=20"))
+        assertEquals("scheduled", recurringResult.getString("status"))
+        val rows = ReminderStore.list(graph.helper.readableDatabase, itemId)
+            .filter { it.status == "scheduled" }
+        val explicitRows = rows.filter { it.explicit }
+        assertEquals(2, explicitRows.size)
+        assertEquals("FREQ=MONTHLY;BYMONTHDAY=20", explicitRows.single { it.recurrenceRule != null }.recurrenceRule)
+        assertTrue(explicitRows.single { it.recurrenceRule != null }.localTime!!.isNotBlank())
+
+        val reminderId = first.getLong("reminder_id")
+        beforeApproval = { policy.setEnabled(ChatCapability.REMINDERS, false) }
+        val permissionFailure = runCatching {
+            nextTurn.dispatch("cancel_reminder", JSONObject().put("reminder_id", reminderId))
+        }.exceptionOrNull()
+        assertTrue(permissionFailure is AgentPermissionDenied)
+        assertEquals("scheduled", ReminderStore.list(graph.helper.readableDatabase, itemId)
+            .single { it.id == reminderId }.status)
+
+        policy.setEnabled(ChatCapability.REMINDERS, true)
+        beforeApproval = {}
+        val canceled = nextTurn.dispatch("cancel_reminder", JSONObject().put("reminder_id", reminderId))
+        assertEquals("canceled", canceled.getString("status"))
+        assertEquals("canceled", ReminderStore.list(graph.helper.readableDatabase, itemId)
+            .single { it.id == reminderId }.status)
+        val listed = nextTurn.dispatch("list_reminders", JSONObject().put("item_id", itemId))
+        assertEquals(3, listed.getJSONArray("reminders").length())
+        assertTrue(prompts.any { it.contains("复诊") && it.contains("2099") })
     }
 }
