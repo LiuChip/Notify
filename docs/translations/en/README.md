@@ -6,11 +6,12 @@ Notify is a lightweight Android assistant centered on notifications. It keeps sc
 
 ## Project scope
 
-- Cloud model requests and tool actions require user configuration and authorization.
-- The app focuses on notification capture, schedules, tasks, reminders, and AI-assisted organization.
-- The display name is `Notify` and the Android application ID is `com.github.liuchip.notify`. The Kotlin namespace and source package remain `com.example.qqaihelper` to avoid unrelated package-path changes.
+- User data is stored on the device by default. Cloud model requests and tool actions require user configuration and authorization.
+- The app focuses on notification capture, schedule and task management, reminders, and AI-assisted organization. It is not intended to become a general project-management or automation platform.
+- The display name is `Notify` and the Android application ID is `com.github.liuchip.notify`. The Kotlin source package remains `com.example.qqaihelper` to avoid unrelated package-path changes.
+- The current formal release is **1.0**. See the [English release history](CHANGELOG.md).
 - The old and new application IDs do not share app data automatically. Export from the old app, import and verify in the new app, and keep the old installation until the review is complete.
-- Each Release APK and AAB must stay at or below 100,000,000 bytes. App, model, database, attachment, runtime, and cache storage has a 300,000,000-byte hard limit. User tool packages and their dedicated dependencies are measured separately.
+- Each Release APK and AAB must stay at or below 100,000,000 bytes. App, model, database, attachment, runtime, and cache storage has a hard limit of 300,000,000 bytes. User tool packages and their dedicated dependencies are measured separately.
 
 ## Features
 
@@ -18,8 +19,8 @@ Notify is a lightweight Android assistant centered on notifications. It keeps sc
 
 - Capture notifications from apps selected by the user, with filtering, processing history, and safe retry.
 - Organize a notification into one or more schedule, task, or note candidates for individual review.
-- Use shared data rules for schedules, tasks, and notes, with source history, reminders, subtasks, and recycle-bin recovery.
-- The five main destinations are Today, Schedule and Tasks, AI Chat, Tools, and Settings. A task without a due date requires a user-selected one-time or recurring reminder.
+- Use shared data rules for schedules, tasks, and notes, with source history, change history, reminders, subtasks, and recycle-bin recovery.
+- The five main destinations are **Today**, **Schedule and Tasks**, **AI Chat**, **Tools**, and **Settings**. A task without a due date requires a user-selected one-time or recurring reminder.
 - Import and export standard iCalendar files. The app database remains the source of truth.
 
 ### AI chat and input
@@ -45,7 +46,7 @@ Never put API keys, endpoint secrets, or personal app data in source code, test 
 
 ## Build from source
 
-The current toolchain uses JDK 21, the Gradle Wrapper, Android API 37, NDK 27.2.12479018, and CMake 3.22.1. See [DEVELOPMENT.md](DEVELOPMENT.md) for setup, signing, and test guidance.
+The current toolchain uses JDK 21, the Gradle Wrapper, Android API 37, NDK 27.2.12479018, and CMake 3.22.1. See [DEVELOPMENT.md](DEVELOPMENT.md) for setup, signing, and test guidance on a clean development machine.
 
 ```bash
 ./gradlew --version
@@ -54,7 +55,23 @@ The current toolchain uses JDK 21, the Gradle Wrapper, Android API 37, NDK 27.2.
 ./gradlew :app:assembleDebug
 ```
 
-Run tests affected by a change during normal development. Broader regression runs are for completed release batches, necessary integration checks, or explicit requests. A developer must designate a physical device for device checks. Emulator results do not cover manufacturer background policies.
+Run tests affected by a change during normal development. Broader regression runs are for completed release batches, necessary integration checks, or explicit requests. A developer must designate a physical device for device checks. Emulator results do not cover manufacturer-specific background policies.
+
+## Repository layout
+
+```text
+app/src/main/java/com/example/qqaihelper/
+├── agent/       # Agent runs, tool protocol, and Python interfaces
+├── ai/          # Model providers, parsing, and decisions
+├── data/        # Capability graphs, SQLite, repositories, and migrations
+├── input/       # Audio, image, and file input
+├── reminder/    # Reminder scheduling and recovery
+├── tools/       # Tool packages, import review, and document adapters
+└── ui/          # Activities, fragments, ViewModels, and interactions
+localllm/        # Optional local-model module
+tools/           # Reproducible check and build-support scripts
+docs/            # Stable acceptance matrix and primary document translations
+```
 
 ## Project documents
 
@@ -64,10 +81,12 @@ Run tests affected by a change during normal development. Broader regression run
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution process and code requirements |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community discussion and collaboration standards |
 | [SECURITY.md](SECURITY.md) | Security boundaries and vulnerability reporting |
-| [../../../docs/ACCEPTANCE-MATRIX.md](../../../docs/ACCEPTANCE-MATRIX.md) | Host, emulator, device, and release acceptance |
+| [CHANGELOG.md](CHANGELOG.md) | User-facing release history |
+| [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) | Responsibilities of AppGraph and capability graphs |
+| [Acceptance matrix](../../../docs/ACCEPTANCE-MATRIX.md) | Host, emulator, physical-device, and release acceptance |
 | [GitHub Issues](https://github.com/LiuChip/Notify/issues) | Product requirements and task status |
 
-Implementation plans, temporary logs, device screenshots, host paths, and private handoff notes are not public product documentation and should not be committed.
+Implementation plans, temporary debug logs, device screenshots, host-specific paths, and private handoff notes are not public product documentation and should not be committed.
 
 ## License
 
