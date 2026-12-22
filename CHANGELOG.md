@@ -1,19 +1,24 @@
 # 更新日志 (Changelog)
 
-本项目所有值得注意的变更都会记录在此文件。
+本文按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的分类记录主要变化。版本号按以下规则递增。
 
-All notable changes to this project are documented in this file.
+- 单项小修或小任务的验证构建采用 `x.x.x`，只递增末位，通常仅在本地保留。
+- 集中修复一组问题或新增一项功能时，递增第二位，作为小版本更新。
+- 大规模重写、界面重构或重大功能更新时，递增第一位，作为大版本更新。
 
-格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+## [1.0]
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
+Notify 首个正式版本的 `versionName` 为 `1.0`，Android `versionCode` 为 `10`。后续可升级版本使用递增的整数 `versionCode`。
 
----
+### 今日、日程与数据迁移
 
-## [1.0] - 2026-12-21
+- “今日”按未完成事项、明日预览和此前逾期事项分组。晚间回顾与每周回顾按本地日期统计当天与近七天的任务和日程。
+- “日程”支持查看草稿、搜索和按日期范围筛选。两个页面都可以查看详情、勾选完成任务、撤销删除，或稍后从回收站恢复。
+- 应用 ID 从 `com.example.qqaihelper` 更改为 `com.github.liuchip.notify`。请通过备份预览并合并，核对数据和提醒后再移除旧版。旧版没有导出入口或同一应用 ID 的调试版签名不同时，先看[开发指南第 8 节](DEVELOPMENT.md)。
+- 新增“设置 → 导入旧备忘”。优先选择 `memo_list.txt`，旧 ZIP 可能含有密钥，请勿分享。
 
 ### 安全 / Security
-- 文本和图片模型密钥改用 Android Keystore 加密存储。升级时自动迁移，设置页不再显示已保存的密钥。切换站点时需重新输入。
+- 文本和图片模型密钥使用 Android Keystore 加密。仅在应用 ID 相同且签名兼容的原地升级中迁移已有密钥。跨应用迁移和切换站点时需要重新输入。设置页不会显示已保存的密钥。
 - 发布版云端 API 只接受 HTTPS。保留本机模型服务，收紧日志分享范围，过滤 URL 和常见敏感字段。
 - 通知重试、工具执行和用户确认后重新检查授权。拒绝读取文件或提交工具包后，同一轮对话不能换入口重试。
 
@@ -27,7 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### 文档与仓库整理 / Documentation & Repository Hygiene
 - 将本地模型模块说明和构建脚本中的产品名称更新为 Notify，并标注旧版公共存储路径的兼容用途。
-- 重写 `README.md`，按项目定位、能力、权限与数据边界、构建、仓库结构、协作规则和路线图重新编排，删除与当前实现不一致的旧说明。
+- `README.md` 增加语言索引、功能说明和数据迁移指引。主要文档提供英语、日语、韩语和西班牙语译文，需求与进度见 [GitHub Issues](https://github.com/LiuChip/Notify/issues)。
 - 修正 `SECURITY.md`：补充漏洞报告、API Key、附件、工具包、Python、网络和发布安全边界；原文件中的误复制贡献指南已移除。
 - 扩充 `CONTRIBUTING.md`：明确 Issue/PR 与长期文档的分工，并记录 Android SDK、模拟器、Docker、Gradle 缓存、ADB 日志和构建产物不入库的清理原则。
 - 删除历史 Plan、批次验收证据、设备截图、交接笔记和一次性 Agent 审计文档；详细实施任务应转移到 GitHub Issues/PR，稳定结论才进入公开文档。
@@ -42,7 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### 新增 / Added
 - **工具包运行时 pip 安装**：AI 可请求从 PyPI 安装纯 Python wheel 和传递依赖，逐次确认后供已审核工具共享；“工具 → Python 依赖管理”可手动安装、查看版本和清空。支持版本约束、失败回滚及受控的 `pip install` 终端命令。需要重新构建含 pip 的 ARM64 解释器包，不支持原生扩展或源码构建。
 - **AI 对话工具权限**：新增日程查询及确认后修改、删除；支持会话工作区、创建及导入 ZIP 工具包、审核后执行、提交新版本、受限 Python 计算、离线依赖验证及只读终端。除新增日程外默认关闭，运行 Python 需构建时打包解释器。
-- **AI 对话原生工具调用**：由模型自主选择 `create_schedule`，不再按关键词预判。支持指定钟点、单日全天和跨日活动；应用校验并写入，再通过 `tool_call_id` 回传实际结果。可在“工具”页关闭新增权限。展开“模型过程”能查看调用与执行结果。后续重构方向见 `README.md` 的路线图，具体实施任务通过 GitHub Issues 跟踪。
+- **AI 对话原生工具调用**：由模型自主选择 `create_schedule`，不再按关键词预判。支持指定钟点、单日全天和跨日活动；应用校验并写入，再通过 `tool_call_id` 回传实际结果。可在“工具”页关闭新增权限。展开“模型过程”能查看调用与执行结果。
 - **➕ 日程页新建可见条目**：右上角“新建”现在创建日程条目而非不可见的空事件容器；保存后返回列表可见，并拒绝已过时间。
 - **🧭 主界面重组为五栏**：今日、日程（草稿箱入口位于本页）、AI 对话、工具、设置；底栏使用统一线性图标。
 - **💬 独立 AI 对话页**：保存多轮会话，支持切换模型、发送消息、长按编辑并重新生成或撤回后续依赖轮次；思考状态、上下文、文件读取等过程可折叠查看，思维链正文不被强制展示。
@@ -61,14 +66,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **🎙️ 音频输入与本地 Whisper**：支持按需麦克风授权、私有临时录音、WAV/M4A 选择、SHA-256 校验后的离线 Whisper base 模型及明确同意后的云端转写；所有结果均先预览确认。
 - **📄 生产 PDF/XLSX 解析器**：将固定版本纯 Python 依赖打包并校验后释放到私有目录；已知文档格式不再退化为生成式脚本学习。
 - **🖼️ 图片输入安全边界**：识图前显示服务目的地，识别步骤不注入日程/画像；已审核图片工具须由用户显式选择，输出仍经过预览。
-- **🔐 本地/云端统一分析路径**：两个模型提供方共享统一 LlmClient 与 AnalysisCoordinator，上下文均包含全部有效日程及已确认画像；移除旧三档模式偏好。
+- **🔐 本地/云端统一分析路径**：两个模型提供方共享统一 `LlmClient` 与 `AnalysisCoordinator`，上下文均包含全部有效日程及已确认画像；移除旧三档模式偏好。
 
-- **🌐 远程模型清单（重要）**：模型清单支持**远程动态更新**——维护者只需修改仓库根目录的 `models.json`，App 即可获取新模型，**无需发版**。三级来源（远程 → 本地缓存 → 内置兜底），多候选地址（ModelScope 优先，GitHub 镜像兜底），缓存 6 小时，离线可用。
-- **🧠 模型清单扩展至 6 个**：可选 Qwen2.5 0.5B / 1.5B / 3B、Qwen3 0.6B、MiniCPM4 0.5B、DeepSeek-R1 1.5B（均托管于 ModelScope 国内源，按体积升序排列）。
+- 应用从配置的远程地址刷新 `models.json`，缓存有效期为 6 小时。离线时使用缓存或内置清单。
+- 仓库清单包含 Qwen2.5 0.5B、1.5B 和 3B，Qwen3 0.6B，MiniCPM4 0.5B 和 DeepSeek-R1 1.5B。下载和安装需满足应用的 300 MB 总预算。
 - **❓ 模型选择指南**：下载对话框中新增「如何选择？」按钮，按手机内存给出推荐、逐条说明各模型特点与首次使用建议。
 
 ### 安全与隐私 / Security & Privacy
-- 录音只在用户显式操作并授予 RECORD_AUDIO 权限后开始；云端转写上传前必须再次确认目的地。模型文件只接受固定 SHA-256 校验值。
+- 录音只在用户显式操作并授予 `RECORD_AUDIO` 权限后开始；云端转写上传前必须再次确认目的地。模型文件只接受固定 SHA-256 校验值。
 - 更新 README，明确区分离线处理、云端转写、图片识别、文档解析及用户生成工具的人工审批边界。
 
 ### 优化 / Changed
@@ -79,7 +84,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - 未提供时回退 Qwen2.5 ChatML 格式，保证旧插件完全兼容；不同对话格式的模型（如 DeepSeek 的 `<｜User｜>`）只需在插件中声明模板即可。
 
 ### 修复 / Fixed
-- **🧠 修复思考型模型（DeepSeek-R1 / Qwen3）思维链溢出**：此前 `maxTokens` 默认仅 512，思维链会耗尽预算导致正式答案被截断；且输出未剥离思维链。现已（1）在 JNI 层新增 `stripThinking()` 剥离 ` thinking…` 内容；（2）`maxTokens` 默认 512 → **2048**、上限 4096 → **8192**。
+- **🧠 修复思考型模型（DeepSeek-R1 / Qwen3）思维链溢出**：此前 `maxTokens` 默认仅 512，思维链会耗尽预算导致正式答案被截断；且输出未剥离思维链。现已（1）在 JNI 层新增 `stripThinking()` 剥离 `thinking…` 内容；（2）`maxTokens` 默认 512 → **2048**、上限 4096 → **8192**。
 
 ### 文档与版权 / Docs & Attribution
 - 本次版本包含对原项目的重大独立修改。保留原项目版权及第三方许可声明；本项目的修改不代表上游作者或项目审核、赞助或背书。

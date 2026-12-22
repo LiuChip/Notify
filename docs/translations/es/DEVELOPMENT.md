@@ -25,7 +25,7 @@ Una compilación Debug normal no necesita teléfono ni emulador, imagen de Docke
 ## 2. Obtener el código y configurar el equipo
 
 ```bash
-git clone https://github.com/LiuChip/Notify.git
+git clone --branch dev https://github.com/LiuChip/Notify.git
 cd Notify
 git status --short --branch
 ```
@@ -77,7 +77,13 @@ Para una compilación firmada, sustituye la ruta de análisis de Release por la 
 
 El APK Debug suele encontrarse en `app/build/outputs/apk/debug/app-debug.apk`. Instalarlo en un dispositivo de prueba personal es opcional. El desarrollador debe elegir el dispositivo y verificar que la identidad del paquete sea la esperada. Las pruebas automatizadas y en emulador no sustituyen las comprobaciones físicas de permisos de notificación, límites en segundo plano, enlaces a ajustes del sistema, recuperación tras reinicio o políticas de ahorro de energía del fabricante. Marca como pendientes las pruebas que no se hayan ejecutado.
 
-## 4. Firma de Release
+## 4. Versiones y firma de Release
+
+La primera versión oficial de Notify tiene el valor `1.0` en `versionName` y `10` en el campo `versionCode` de Android. Incrementa el número entero `versionCode` en cada actualización posterior.
+
+- Para verificar una corrección pequeña o una tarea individual, incrementa solo el último componente de `x.x.x`. Estas compilaciones suelen conservarse en local.
+- Para un conjunto de correcciones relacionadas o una función nueva, incrementa el segundo componente para una versión menor.
+- Para una reescritura amplia, una renovación de la interfaz o un cambio importante de funciones, incrementa el primer componente para una versión mayor.
 
 La firma Release no es necesaria para una compilación Debug normal. Los scripts crean la configuración de firma Release solo cuando `local.properties` contiene todos los valores requeridos. En caso contrario, el artefacto Release generado no debe considerarse un paquete formalmente firmado para distribuir. Las claves de configuración son:
 
@@ -87,6 +93,8 @@ La firma Release no es necesaria para una compilación Debug normal. Los scripts
 - `RELEASE_KEY_PASSWORD`
 
 Proporciona los archivos y contraseñas de firma solo mediante una configuración local segura o secretos protegidos de CI. No confirmes claves, archivos de firma, API Keys ni endpoints privados en el código, Issues, registros, datos de prueba o capturas. No reutilices una ruta de ejemplo de esta guía como configuración real.
+
+Usa una firma compatible en las siguientes versiones oficiales. Comprueba el ID de la aplicación, la versión y el certificado de firma antes de distribuirla. Firma por separado el exportador de la sección 8.
 
 ## 5. Payload opcional de Termux/CPython
 
@@ -121,9 +129,37 @@ Los artefactos y cachés suelen estar en directorios ignorados del repositorio o
 
 ## 8. Identidad de Notify y migración de datos
 
-El nombre visible es `Notify` y el applicationId de Android es `com.github.liuchip.notify`. El `namespace` de Kotlin y el paquete fuente siguen siendo `com.example.qqaihelper` para evitar una migración innecesaria de directorios. El repositorio está en `https://github.com/LiuChip/Notify`.
+El nombre visible es `Notify` y el `applicationId` de Android es `com.github.liuchip.notify`. El `namespace` de Kotlin y el paquete fuente siguen siendo `com.example.qqaihelper` para evitar una migración innecesaria de directorios. El repositorio está en `https://github.com/LiuChip/Notify`.
 
-Los applicationId antiguo y nuevo son diferentes, por lo que Android no conserva automáticamente los datos de la instalación antigua. Exporta una copia desde la aplicación antigua, impórtala en la nueva y comprueba las agendas, tareas, borradores, perfiles, conversaciones y adjuntos. Mantén instalada la aplicación antigua hasta terminar la verificación. Las API Keys, los secretos de endpoints y las autorizaciones de terceros deben configurarse o revisarse de nuevo en la aplicación nueva. Consulta las condiciones detalladas del [Issue #35](https://github.com/LiuChip/Notify/issues/35).
+### Migrar desde la aplicación anterior
+
+La aplicación anterior (`com.example.qqaihelper`) y Notify tienen distintos ID de aplicación. Pueden coexistir y Android mantiene sus datos separados. Consulta el [Issue #35](https://github.com/LiuChip/Notify/issues/35).
+
+1. Crea una copia de seguridad en la aplicación anterior y selecciona las categorías necesarias. Se recomienda cifrarla y guardarla fuera del directorio privado de la aplicación. Si no hay una opción de exportación, lee primero la siguiente sección.
+2. En Notify, abre **Settings → App backup and transfer → Preview and restore**. Selecciona el archivo y elige **Merge and keep local data**. Si la copia está cifrada, introduce la contraseña. Al seleccionar adjuntos o espacios de trabajo, incluye las conversaciones correspondientes. Revisa las incorporaciones, los conflictos y los elementos omitidos antes de confirmar la restauración.
+3. Comprueba los eventos, las tareas, las notas, los borradores, los perfiles, los filtros, las conversaciones y los adjuntos según lo que hayas exportado. Revisa los recordatorios. El formato antiguo 1 excluye las conversaciones y los adjuntos. Vuelve a configurar las claves de API y los secretos de los endpoints, revisa las herramientas y concede los permisos necesarios. Conserva la instalación anterior y la copia hasta completar las comprobaciones. Si la migración falla, evita borrar datos o desinstalar la aplicación anterior.
+
+### Aplicación anterior sin opción de exportación
+
+Para compilar el APK de transición, ejecuta este comando explícitamente en la raíz del repositorio.
+
+```powershell
+./gradlew.bat :app:assembleRelease -PlegacyExport=true
+```
+
+El comando genera únicamente el APK sin firmar `app/build/legacy-export/outputs/apk/release/app-release-unsigned.apk`. Omite la configuración de firma de Notify. Fírmalo por separado con la clave privada correspondiente al certificado de la aplicación instalada. Comprueba que el ID de aplicación, el certificado y el código de versión permitan actualizarla. **Sin la clave de firma original no puedes actualizar la instalación anterior.** Consérvala y utiliza una copia de seguridad existente o la opción de importar notas descrita más abajo.
+
+**La actualización conserva los datos y sustituye todas las funciones de la aplicación anterior por una pantalla que solo permite exportar.** Exporta eventos, tareas, notas, borradores, perfiles, filtros y preferencias de programación transferibles a partir de una copia de la base de datos y de los ajustes. Si no hay base de datos de agenda, busca notas antiguas en el directorio privado de la aplicación.
+
+El exportador excluye las conversaciones y los adjuntos de forma predeterminada. Para incluirlos, marca «同时导出 AI 对话和附件» (incluir conversaciones con IA y adjuntos). Se excluyen herramientas, espacios de trabajo, autorizaciones y claves. Debes introducir y confirmar una contraseña de al menos 8 caracteres. Si la pierdes, no podrás restaurar la copia. Tras la exportación, sigue los pasos anteriores para previsualizar, combinar y comprobar los datos en Notify.
+
+### Importar solo las notas antiguas
+
+En **Settings → Import legacy memos**, elige `memo_list.txt` si está disponible. Esta opción solo combina las notas y omite los ajustes de los ZIP antiguos. Estos archivos pueden contener claves. Guarda los originales de forma privada y evita subirlos o compartirlos.
+
+### Compilación Debug con el mismo ID de aplicación
+
+Si la compilación Debug instalada usa `com.github.liuchip.notify` y un certificado de firma distinto, no puedes actualizarla directamente a la versión oficial. Primero guarda una copia de seguridad fuera del directorio de la aplicación. Comprueba que se abre, que la contraseña funciona y que incluye los datos necesarios. Si hace falta, prueba a restaurarla en otro dispositivo de prueba. Solo después de comprobar que es recuperable, desinstala la compilación Debug, instala la versión oficial e importa la copia.
 
 ## 9. Pruebas dirigidas y aceptación
 

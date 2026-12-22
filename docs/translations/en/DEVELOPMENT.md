@@ -25,7 +25,7 @@ An ordinary Debug build needs no phone or emulator, Docker image, Termux payload
 ## 2. Get the source and configure the machine
 
 ```bash
-git clone https://github.com/LiuChip/Notify.git
+git clone --branch dev https://github.com/LiuChip/Notify.git
 cd Notify
 git status --short --branch
 ```
@@ -77,7 +77,13 @@ For a signed build, replace the Release scan path with the actual APK path. When
 
 The Debug APK is normally at `app/build/outputs/apk/debug/app-debug.apk`. Installing it on a personal test device is optional. The developer must select the device and ensure the package identity is expected. Emulator and automated tests do not replace physical-device checks for notification permission, background limits, system-settings links, restart recovery, or manufacturer power-management behavior. Mark checks that were not run as not accepted.
 
-## 4. Release signing
+## 4. Versioning and Release signing
+
+Notify’s first official release has `versionName` `1.0` and Android `versionCode` `10`. Increase the integer `versionCode` for each subsequent upgrade.
+
+- For a build that checks one small fix or task, increment only the final component of `x.x.x`. These builds usually stay local.
+- For a batch of related fixes or a new feature, increment the second component for a minor release.
+- For a substantial rewrite, UI overhaul, or major feature update, increment the first component for a major release.
 
 Release signing is not required for an ordinary Debug build. Build scripts create a Release signing configuration only when complete values are present in the local `local.properties`. Otherwise, the generated Release artifact is not a formally signed package for distribution. The configuration keys are:
 
@@ -87,6 +93,8 @@ Release signing is not required for an ordinary Debug build. Build scripts creat
 - `RELEASE_KEY_PASSWORD`
 
 Provide signing files and passwords only through secure local configuration or protected CI secrets. Do not commit keys, signing files, API keys, or private endpoints to source, Issues, logs, test fixtures, or screenshots. Do not reuse an example path in this guide as a real configuration.
+
+Use a compatible signing identity for subsequent releases. Check the app ID, version, and signing certificate before distribution. Sign the legacy exporter in section 8 separately.
 
 ## 5. Optional Termux/CPython payload
 
@@ -121,9 +129,37 @@ Build artifacts and caches normally live in ignored repository or user directori
 
 ## 8. Notify identity and app-data migration
 
-The display name is `Notify` and the Android application ID is `com.github.liuchip.notify`. The Kotlin `namespace` and source package remain `com.example.qqaihelper` to avoid an unnecessary directory migration. The repository is at `https://github.com/LiuChip/Notify`.
+The display name is `Notify` and the Android `applicationId` is `com.github.liuchip.notify`. The Kotlin `namespace` and source package remain `com.example.qqaihelper` to avoid an unnecessary directory migration. The repository is at `https://github.com/LiuChip/Notify`.
 
-The old and new application IDs differ, so Android does not automatically carry over data from the old installation. Export a backup from the old app, import it in the new app, and check schedules, tasks, drafts, profiles, conversations, and attachments. Keep the old app installed until verification is complete. API keys, endpoint secrets, and third-party authorization must be configured or reviewed again in the new app. See the detailed constraints in [Issue #35](https://github.com/LiuChip/Notify/issues/35).
+### Migrate from the old app
+
+The old app (`com.example.qqaihelper`) and Notify have different app IDs. They can coexist, and Android keeps their data separate. See [Issue #35](https://github.com/LiuChip/Notify/issues/35).
+
+1. Create a backup in the old app and select the categories you need. Prefer an encrypted backup saved outside the app’s private directory. If no export option is available, read the next section first.
+2. In Notify, open **Settings → App backup and transfer → Preview and restore**. Select the file and choose **Merge and keep local data**. Enter the password for an encrypted backup. Select the corresponding conversations when restoring attachments or workspaces. Review additions, conflicts, and skipped items before confirming.
+3. Check schedules, tasks, notes, drafts, profiles, filters, conversations, and attachments against the categories you exported. Check reminders. Legacy format 1 excludes conversations and attachments. Reconfigure API keys and endpoint secrets, review tools again, and grant the necessary permissions. Keep the old app and backup until verification is complete. If migration fails, leave the old installation and data intact.
+
+### Old app without an export option
+
+Run this command explicitly at the repository root to build the transition APK.
+
+```powershell
+./gradlew.bat :app:assembleRelease -PlegacyExport=true
+```
+
+This command produces only the unsigned `app/build/legacy-export/outputs/apk/release/app-release-unsigned.apk`. It skips Notify’s signing configuration. Sign it separately with the private key matching the installed app’s certificate. Verify the app ID, certificate, and version code are suitable for an update. **Without the matching legacy signing key, an in-place update is impossible.** Keep the old installation and use an existing backup or the memo importer below.
+
+**Installing this update retains the old data and replaces all old app features with an export-only screen.** It exports schedules, tasks, notes, drafts, profiles, filters, and portable scheduling preferences from a copy of the database and settings. If there is no schedule database, it looks for legacy memos in the app’s private directory.
+
+The exporter excludes conversations and attachments by default. To include them, check “同时导出 AI 对话和附件” (include AI chats and attachments). It excludes tools, workspaces, authorizations, and keys. Enter and confirm a backup password of at least 8 characters. You cannot restore the backup without this password. After export, follow the preview, merge, and verification steps above in Notify.
+
+### Import legacy memos only
+
+Use **Settings → Import legacy memos** and choose `memo_list.txt` when available. This importer merges only memos and skips settings in older ZIP archives. Those archives may contain keys. Keep the originals private and do not upload or share them.
+
+### Debug build with the same app ID
+
+A Debug build using `com.github.liuchip.notify` and a different signing certificate blocks an in-place update to Release. Back up the data outside the app directory first. Verify that the backup opens, the password works, and all required categories are present. Try restoring on another test device if needed. Only after verifying recovery should you uninstall Debug, install Release, and import the backup.
 
 ## 9. Targeted tests and acceptance
 

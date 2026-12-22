@@ -1,16 +1,25 @@
 # Registro de cambios
 
-Aquí se documentan todos los cambios importantes de este proyecto.
+Este registro agrupa los cambios destacados según las categorías de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). La numeración de versiones sigue estas reglas.
 
-El formato sigue [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) y este proyecto aplica [Semantic Versioning](https://semver.org/).
+- Para verificar una corrección pequeña o una tarea individual, incrementa solo el último componente de `x.x.x`. Estas compilaciones suelen conservarse en local.
+- Para un conjunto de correcciones relacionadas o una función nueva, incrementa el segundo componente para una versión menor.
+- Para una reescritura amplia, una renovación de la interfaz o un cambio importante de funciones, incrementa el primer componente para una versión mayor.
 
----
+## [1.0]
 
-## [1.0] - 2026-12-21
+La primera versión oficial de Notify tiene el valor `1.0` en `versionName` y `10` en el campo `versionCode` de Android. Incrementa el número entero `versionCode` en cada actualización posterior.
+
+### Hoy, Agenda y migración de datos
+
+- Hoy separa los pendientes del día, la vista previa de mañana y las tareas vencidas en días anteriores. Los resúmenes de la noche y de la semana cuentan las tareas y los eventos de hoy y de los últimos siete días según la fecha local.
+- Agenda permite consultar borradores, buscar y filtrar por fechas. En ambas pestañas puedes ver los detalles, completar tareas y deshacer eliminaciones. También puedes restaurar elementos desde la papelera más tarde.
+- El ID de aplicación cambió de `com.example.qqaihelper` a `com.github.liuchip.notify`. Previsualiza y combina una copia de seguridad. Comprueba los datos y recordatorios antes de retirar la aplicación anterior. Si la versión anterior carece de exportación o tienes una compilación Debug con el mismo ID y otra firma, lee primero la [sección 8 de la guía de desarrollo](DEVELOPMENT.md).
+- Se añadió **Settings → Import legacy memos**. Elige `memo_list.txt` si está disponible. Los ZIP antiguos pueden contener claves. No los compartas.
 
 ### Seguridad
 
-- Las claves de los modelos de texto e imagen ahora se cifran con Android Keystore. Durante la actualización se migran las claves existentes y Ajustes deja de mostrar las claves guardadas. Si cambias de endpoint, vuelve a introducir la clave.
+- Android Keystore protege las claves de los modelos de texto e imagen. Las claves guardadas solo se migran al actualizar la misma instalación con un ID de aplicación idéntico y una firma compatible. Vuelve a introducirlas al migrar entre aplicaciones o cambiar de endpoint. Ajustes oculta las claves guardadas.
 - Las API en la nube de Release solo aceptan HTTPS. Se mantienen los servicios de modelos locales. Se restringió el uso compartido de registros y se filtran las URL y los campos sensibles más comunes.
 - Se vuelven a comprobar los permisos antes de reintentar notificaciones, ejecutar herramientas y realizar acciones tras la confirmación del usuario. Si el usuario deniega la lectura de un archivo o el envío de un paquete de herramientas, ese turno de conversación no puede volver a intentarlo desde otra ruta.
 
@@ -27,7 +36,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) y este
 ### Documentación e higiene del repositorio
 
 - Se actualizó el nombre del producto a Notify en las descripciones del módulo de modelos locales y en los scripts de compilación. También se documentó la finalidad de compatibilidad de las antiguas rutas de almacenamiento público.
-- Se reescribió `README.md` para cubrir el alcance y las funciones del proyecto, los permisos y límites de datos, la compilación, la estructura del repositorio, las reglas de colaboración y la hoja de ruta. Se eliminaron descripciones que ya no coincidían con la implementación.
+- `README.md` incluye un índice de idiomas, un resumen de funciones e instrucciones de migración. Los documentos principales están disponibles en inglés, japonés, coreano y español. Consulta los requisitos y el progreso en [GitHub Issues](https://github.com/LiuChip/Notify/issues).
 - Se corrigió `SECURITY.md` para añadir el proceso de notificación de vulnerabilidades y los límites de seguridad de claves API, adjuntos, paquetes de herramientas, Python, red y versiones. Se quitó el texto de la guía de contribución que se había copiado allí por error.
 - Se amplió `CONTRIBUTING.md` para aclarar la función de los Issues y pull requests frente a la documentación duradera, y para indicar que Android SDK, emuladores, Docker, cachés de Gradle, registros ADB y artefactos de compilación no deben confirmarse.
 - Se eliminaron planes históricos, evidencias de aceptación por lote, capturas de dispositivos, notas de traspaso y documentos puntuales de auditoría del Agent. Las tareas detalladas de implementación corresponden a GitHub Issues o pull requests. La documentación pública solo debe conservar conclusiones estables.
@@ -44,7 +53,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) y este
 
 - **Instalación de pip en tiempo de ejecución para paquetes de herramientas** — La IA puede solicitar ruedas de Python puro y dependencias transitivas de PyPI, con confirmación para cada solicitud, para usarlas en herramientas revisadas. «Herramientas → Administración de dependencias de Python» permite instalarlas manualmente, consultar sus versiones y eliminarlas. Se admiten restricciones de versión, reversión tras un fallo y un comando controlado `pip install` en el terminal. Es necesario reconstruir un paquete de intérprete ARM64 que incluya pip. No se admiten extensiones nativas ni compilaciones desde el código fuente.
 - **Permisos de herramientas en el chat con IA** — Se añadieron consultas de agenda y, tras la confirmación, cambios o eliminaciones. Se admiten espacios de trabajo por sesión, creación e importación de paquetes de herramientas ZIP, ejecución tras revisión, envío de versiones nuevas, cálculos restringidos en Python, comprobación sin conexión de dependencias y un terminal de solo lectura. Todos los permisos, excepto el de crear agendas, están desactivados de forma predeterminada. Para ejecutar Python, el intérprete debe incluirse durante la compilación.
-- **Llamadas nativas a herramientas en el chat con IA** — El modelo elige `create_schedule` en vez de que la aplicación prediga las llamadas según palabras clave. Se admiten horas concretas, eventos de todo el día y eventos de varios días. La aplicación valida y guarda el evento y después devuelve el resultado real mediante `tool_call_id`. El permiso para crear agendas se puede desactivar en la página Herramientas. Despliega «Proceso del modelo» para revisar las llamadas y los resultados de ejecución. La hoja de ruta del README describe las refactorizaciones posteriores y los Issues de GitHub registran las tareas de implementación.
+- **Llamadas nativas a herramientas en el chat con IA** — El modelo elige `create_schedule` en vez de que la aplicación prediga las llamadas según palabras clave. Se admiten horas concretas, eventos de todo el día y eventos de varios días. La aplicación valida y guarda el evento y después devuelve el resultado real mediante `tool_call_id`. El permiso para crear agendas se puede desactivar en la página Herramientas. Despliega «Proceso del modelo» para revisar las llamadas y los resultados de ejecución.
 - **➕ Creación visible de elementos de agenda** — La acción «Nuevo», situada arriba a la derecha en la página Agenda, ahora crea un elemento visible en vez de un contenedor de evento vacío e invisible. Después de guardar, aparece en la lista y se rechazan las horas pasadas.
 - **🧭 Interfaz principal con cinco pestañas** — Hoy, Agenda (con el acceso a borradores en esta misma página), Chat con IA, Herramientas y Ajustes. La navegación inferior usa iconos lineales coherentes.
 - **💬 Página independiente de chat con IA** — Guarda conversaciones de varios turnos y permite cambiar de modelo, enviar mensajes, editar con una pulsación larga y volver a generar, o retirar los turnos posteriores que dependan de uno anterior. El estado de razonamiento, el contexto, la lectura de archivos y otros detalles del proceso se pueden contraer. No se fuerza la visualización del texto completo de la cadena de razonamiento.
@@ -66,8 +75,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) y este
 - **🖼️ Límites de seguridad para imágenes** — Se muestra el destino del servicio antes de reconocer una imagen. El reconocimiento no inserta datos en el contexto de agendas o perfiles. El usuario debe elegir explícitamente las herramientas de imagen revisadas y sus resultados siguen previsualizándose.
 - **🔐 Ruta de análisis unificada local y en la nube** — Ambos proveedores de modelos comparten `LlmClient` y `AnalysisCoordinator`. El contexto incluye todas las agendas vigentes y los perfiles confirmados. Se eliminó la antigua preferencia de tres niveles de modo.
 
-- **🌐 Catálogo remoto de modelos (importante)** — El catálogo admite actualizaciones remotas dinámicas. Las personas mantenedoras pueden añadir un modelo modificando el `models.json` de la raíz y la aplicación puede obtenerlo sin publicar una versión nueva. Usa fuentes remotas, caché local y alternativas integradas, con varias direcciones candidatas (primero ModelScope y, como alternativa, un espejo de GitHub), caché de seis horas y disponibilidad sin conexión.
-- **🧠 Catálogo ampliado a seis modelos** — Ofrece Qwen2.5 0.5B / 1.5B / 3B, Qwen3 0.6B, MiniCPM4 0.5B y DeepSeek-R1 1.5B. Todos están alojados en la fuente de ModelScope de China y se muestran en orden ascendente de tamaño.
+- La aplicación actualiza `models.json` desde los orígenes remotos configurados y lo almacena en caché durante seis horas. Sin conexión, utiliza la caché o el catálogo integrado.
+- El catálogo del repositorio incluye Qwen2.5 de 0.5B, 1.5B y 3B, Qwen3 0.6B, MiniCPM4 0.5B y DeepSeek-R1 1.5B. Las descargas e instalaciones deben respetar el límite total de 300 MB de la aplicación.
 - **❓ Guía para elegir un modelo** — Se añadió al diálogo de descarga el botón «¿Cómo elijo?», con recomendaciones según la memoria del teléfono, descripciones de los modelos y consejos para el primer uso.
 
 ### Seguridad y privacidad
@@ -85,7 +94,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) y este
 
 ### Corregido
 
-- **🧠 Desbordamiento del presupuesto de tokens en modelos de razonamiento (DeepSeek-R1 / Qwen3)** — El valor predeterminado de `maxTokens`, 512, podía consumirse durante el razonamiento y truncar la respuesta final. Además, el texto de razonamiento no se eliminaba de la salida. Se añadió `stripThinking()` en JNI para quitar el contenido ` thinking…`. El valor predeterminado de `maxTokens` subió de 512 a **2048** y el máximo de 4096 a **8192**.
+- **🧠 Desbordamiento del presupuesto de tokens en modelos de razonamiento (DeepSeek-R1 / Qwen3)** — El valor predeterminado de `maxTokens`, 512, podía consumirse durante el razonamiento y truncar la respuesta final. Además, el texto de razonamiento no se eliminaba de la salida. Se añadió `stripThinking()` en JNI para quitar el contenido `thinking…`. El valor predeterminado de `maxTokens` subió de 512 a **2048** y el máximo de 4096 a **8192**.
 
 ### Documentación y atribución
 

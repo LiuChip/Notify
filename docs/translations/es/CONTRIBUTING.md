@@ -14,6 +14,8 @@ Antes de enviar código, busca en los [Issues existentes](https://github.com/Liu
 - No confirmes planes puntuales de implementación, notas de aceptación en dispositivos ni registros temporales de depuración.
 - Si un plan contiene información útil para los usuarios, resume solo sus conclusiones estables en `README.md`, `SECURITY.md` o `CHANGELOG.md`.
 
+GitHub Issues define los requisitos y las prioridades del producto.
+
 ## 2. Entorno de desarrollo
 
 Usa Android Studio o una cadena de herramientas Android equivalente. Consulta [DEVELOPMENT.md](DEVELOPMENT.md) para conocer las versiones exactas de JDK, Android SDK, NDK y CMake, así como los pasos de compilación en un equipo limpio. Los teléfonos y emuladores se usan para las comprobaciones de aceptación. No copies datos del dispositivo, registros ADB ni imágenes de emulador al repositorio.
@@ -54,7 +56,8 @@ Si cambias modelos locales, Python, el análisis de documentos, paquetes de herr
 
 El repositorio debe contener documentación pública estable y reutilizable:
 
-- `README.md` para el alcance del proyecto, su uso, compilación y hoja de ruta pública.
+- `README.md` explica el alcance, el uso, la migración de datos y la compilación, e incluye un índice de idiomas y documentos.
+- Al actualizar un documento principal, revisa sus cuatro traducciones en [`docs/translations/`](../README.md) y mantenlas al día.
 - `SECURITY.md` para los límites de seguridad y el informe de vulnerabilidades.
 - `CONTRIBUTING.md` para las reglas de colaboración.
 - `DEVELOPMENT.md` para preparar el equipo de desarrollo y compilar.

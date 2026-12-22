@@ -25,7 +25,7 @@ Android メインプロジェクトの現在の要件は次のとおりです。
 ## 2. ソースの取得とローカル設定
 
 ```bash
-git clone https://github.com/LiuChip/Notify.git
+git clone --branch dev https://github.com/LiuChip/Notify.git
 cd Notify
 git status --short --branch
 ```
@@ -37,7 +37,7 @@ git status --short --branch
 Android Gradle Plugin は SDK Manager または Android Studio を通じて Android SDK を参照します。IDE が SDK パスを設定していない場合は、リポジトリのルートに端末専用の `local.properties` を作成できます。このファイルは Git の対象外です。
 
 ```properties
-sdk.dir=/本机/Android/Sdk
+sdk.dir=/path/to/Android/Sdk
 ```
 
 これは書式の例です。現在の端末の実際のパスに置き換えてください。`local.properties` をコミットしないでください。
@@ -77,7 +77,13 @@ python3 tools/check_no_bundled_ocr.py app/build/outputs/apk/release/app-release-
 
 Debug APK は通常 `app/build/outputs/apk/debug/app-debug.apk` に生成されます。個人用テスト端末へのインストールは任意です。開発者が端末を明示的に選び、インストール対象のアプリ識別子を確認してください。エミュレーターと自動テストは、通知権限、バックグラウンド制限、システム設定への遷移、再起動後の復旧、メーカー固有の省電力動作について、実機での受け入れ確認に代わるものではありません。実行していない手順は「未確認」と記録してください。
 
-## 4. Release 署名
+## 4. バージョン管理と Release 署名
+
+Notify の最初の正式版は `versionName` が `1.0`、Android の `versionCode` が `10` です。以降の更新では整数の `versionCode` を増やします。
+
+- 小さな修正や単一の作業を確認するビルドでは `x.x.x` の末尾だけを増やします。通常はローカルでのみ保管します。
+- 関連する修正をまとめたり、機能を追加したりする場合は、マイナー更新として 2 番目の数字を増やします。
+- 大規模な書き直し、UI の刷新、大きな機能変更では、メジャー更新として先頭の数字を増やします。
 
 Release 署名は通常の Debug ビルドに必要ありません。ビルドスクリプトは、ローカルの `local.properties` に必要な設定がすべてある場合に限り Release 署名設定を作成します。設定がない場合、生成される Release 成果物はそのまま配布できる正式な署名済みパッケージではありません。読み込む設定キーは次のとおりです。
 
@@ -88,6 +94,8 @@ Release 署名は通常の Debug ビルドに必要ありません。ビルド�
 
 署名ファイルとパスワードは、安全なローカル設定または保護された CI Secret からのみ設定してください。鍵、署名ファイル、API Key、非公開エンドポイントをソースコード、Issue、ログ、テストデータ、スクリーンショットに含めないでください。この手引きの例示パスを実際の設定にそのまま使わないでください。
 
+以降の正式版にも互換性のある署名を使用してください。配布前にアプリ ID、バージョン、署名証明書を確認します。第 8 節の旧版用エクスポートツールには別途署名します。
+
 ## 5. 任意の Termux/CPython payload
 
 通常の `assembleDebug` に `termuxPayloadDir` は必要ありません。CPython ランタイム payload を含む特定の variant を検証またはビルドすると明確に決めた場合に限り、検証済み payload を別途用意し、`app/build.gradle.kts` の要件に従って次のファイルを用意してください。
@@ -96,7 +104,7 @@ Release 署名は通常の Debug ビルドに必要ありません。ビルド�
 - `bootstrap-arm64-v8a.zip.sha256`
 - `jniLibs/arm64-v8a/libpython3.so`
 
-次に、ローカル Gradle プロパティ `-PtermuxPayloadDir=<payload目录>` で指定します。payload は該当する Issue またはツールの説明に従ってソースからビルドするか、安全な方法で取得してください。ランタイム payload、Docker イメージ、ビルドキャッシュ、実験用ディレクトリを通常のソースコード変更に含めないでください。`task33CpythonSpike` と `task33NativeLauncherSpike` は実験用のスイッチであり、通常の開発・リリース手順には含まれません。
+次に、ローカル Gradle プロパティ `-PtermuxPayloadDir=<payload-directory>` で指定します。payload は該当する Issue またはツールの説明に従ってソースからビルドするか、安全な方法で取得してください。ランタイム payload、Docker イメージ、ビルドキャッシュ、実験用ディレクトリを通常のソースコード変更に含めないでください。`task33CpythonSpike` と `task33NativeLauncherSpike` は実験用のスイッチであり、通常の開発・リリース手順には含まれません。
 
 ## 6. 実機受け入れ確認の範囲
 
@@ -121,11 +129,39 @@ Release 署名は通常の Debug ビルドに必要ありません。ビルド�
 
 ## 8. Notify の識別子とアプリデータの移行
 
-アプリの表示名は `Notify`、Android applicationId は `com.github.liuchip.notify` です。Kotlin の `namespace` とソースパッケージは `com.example.qqaihelper` のままです。不要なディレクトリ移動は行いません。リポジトリは `https://github.com/LiuChip/Notify` です。
+アプリの表示名は `Notify`、Android `applicationId` は `com.github.liuchip.notify` です。Kotlin の `namespace` とソースパッケージは `com.example.qqaihelper` のままです。不要なディレクトリ移動は行いません。リポジトリは `https://github.com/LiuChip/Notify` です。
 
-旧版と新版の applicationId が異なるため、Android は旧版のアプリデータを自動で引き継ぎません。移行時は旧版でバックアップを書き出し、新版に読み込んで予定、タスク、下書き、プロフィール、会話、添付ファイルを確認してください。確認が終わるまでは旧版をインストールしたままにしてください。API Key、エンドポイント秘密情報、第三者認可は新版で再設定または再確認が必要です。詳細は [Issue #35](https://github.com/LiuChip/Notify/issues/35) を参照してください。
+### 旧アプリからの移行
 
-## 9. 定向テストと受け入れ基準
+旧アプリ（`com.example.qqaihelper`）と Notify はアプリ ID が異なります。同じ端末にインストールできますが、Android は両者のデータを別々に管理します。[Issue #35](https://github.com/LiuChip/Notify/issues/35) も参照してください。
+
+1. 旧アプリで必要な項目を選んでバックアップを作成します。暗号化し、アプリの専用ディレクトリの外に保存することを推奨します。エクスポート機能がない場合は次の節を先に読んでください。
+2. Notify の「Settings → App backup and transfer → Preview and restore」でファイルを選び、「Merge and keep local data」を選択します。暗号化されている場合はパスワードを入力します。添付ファイルやワークスペースは対応する会話と一緒に選択します。追加、競合、スキップされる項目を確認してから復元を確定します。
+3. 書き出した項目に応じて予定、タスク、メモ、下書き、プロフィール、フィルター、会話、添付ファイルを照合し、リマインダーを確認します。旧バックアップ形式 1 には会話と添付ファイルが含まれません。API キーと接続先の秘密情報を再設定し、ツールを再審査して必要な権限を付与します。確認が済むまで旧アプリとバックアップを残してください。失敗した場合も旧アプリの削除やデータの消去は行わないでください。
+
+### 旧アプリにエクスポート機能がない場合
+
+移行用 APK をビルドするには、リポジトリのルートで次のコマンドを明示的に実行します。
+
+```powershell
+./gradlew.bat :app:assembleRelease -PlegacyExport=true
+```
+
+このコマンドで生成するのは未署名の `app/build/legacy-export/outputs/apk/release/app-release-unsigned.apk` だけです。Notify の署名設定は使いません。インストール済みの旧アプリの証明書に対応する秘密鍵で別途署名し、アプリ ID、証明書、バージョンコードが更新条件を満たすか確認します。**対応する旧署名鍵がない場合、上書き更新はできません。** 旧アプリを残し、既存のバックアップか下記のメモ取り込み機能を使ってください。
+
+**上書き更新すると旧データは残り、旧アプリのすべての機能がエクスポート専用画面に置き換わります。** データベースのコピーと設定から、予定、タスク、メモ、下書き、プロフィール、フィルター、移行可能なタイマー設定を書き出します。予定のデータベースがない場合、アプリ専用ディレクトリの旧メモを探します。
+
+会話と添付ファイルは既定では含まれません。必要な場合は「同时导出 AI 对话和附件」（AI の会話と添付ファイルも書き出す）を選択します。ツール、ワークスペース、認可情報、鍵は移行しません。8 文字以上のバックアップ用パスワードを 2 回入力してください。パスワードを紛失すると復元できません。書き出し後は上記の手順に従い、Notify でプレビュー、統合、確認を行います。
+
+### 旧メモのみを取り込む場合
+
+「Settings → Import legacy memos」で、できるだけ `memo_list.txt` を選択してください。メモだけを統合し、旧 ZIP 内の設定は読み飛ばします。元の ZIP に鍵が含まれている場合があります。安全に保管し、アップロードや共有は避けてください。
+
+### 同じアプリ ID の Debug 版
+
+インストール済みの Debug 版が `com.github.liuchip.notify` を使用し、署名証明書が正式版と異なる場合、上書き更新はできません。アプリのディレクトリ外にバックアップし、読み込めること、パスワードが合っていること、必要な項目が含まれることを確認します。必要に応じて別のテスト端末で復元を試してください。復元できると確認してから Debug 版をアンインストールし、正式版をインストールしてバックアップを取り込みます。
+
+## 9. 変更箇所に絞ったテストと受け入れ基準
 
 通常の開発では変更に関係するテストだけを実行します。例：
 

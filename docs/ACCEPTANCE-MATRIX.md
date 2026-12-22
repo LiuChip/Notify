@@ -29,23 +29,30 @@ POSIX subprocess fixtures use shell utilities and skip explicitly on Windows. Ru
 | #26–#30 Profile, model routing, usage, subtasks, and availability | Confirmed-profile filtering, binding invalidation, key redaction, usage accounting, subtask hierarchy/backup, interval math, and time-zone behavior | Edit profile/model bindings, inspect usage, confirm subtasks, and query availability without writing | Permission and time-zone changes during use; provider-specific capability behavior |
 | #31–#35 Recovery, exchange, budget, and branding | Trash restore/expiry, backup integrity/rollback, iCalendar UID/DST, byte budget boundaries, app-ID migration contracts | Restore preview, conflict handling, file picker import/export, install/upgrade identity, and storage display | Export/import legacy installation data, re-enable permissions, verify signed upgrade path and actual disk use |
 
-## Physical-device checklist
+## Notify 1.0 device results · 2026-12-22
 
-No physical device has been selected for this batch. Every row below remains pending until the maintainer designates a device. Emulator and host results do not change these states.
+The designated device ran Android API 37 at 1080 × 2400. Interactive and destructive fixtures used isolated QA packages with synthetic data. The signed app was installed separately. The device froze the background test process during some runs. The completed runs required the device to be unlocked and the test app brought to the foreground. They establish foreground behavior only.
 
-| Issue | Physical-device case | State |
+| Issue | Physical-device case | Result |
 | --- | --- | --- |
-| #12 | Status-bar cutout, gesture navigation, and app content insets | Pending device selection |
-| #12 | Large font scaling, narrow display, and TalkBack traversal of the five destinations | Pending device selection |
-| #8 | Process/background kill during a model request, tool call, and pending approval | Pending device selection |
-| #16 | Lock-screen transitions and network changes during model/tool work | Pending device selection |
-| #21–#23 | Real notification payload expansion, grouping, retry, and partial candidate review | Pending device selection |
-| #24 | Reminder delivery after reboot, time-zone change, and notification permission revocation/re-enable | Pending device selection |
-| #9, #15 | Tool execution while backgrounded, permission revocation, and constrained storage/network | Pending device selection |
-| #10, #25 | Share text, multiple images, and files from source apps, including expired URI access | Pending device selection |
-| #33 | System document-picker import/export behavior across the device's file providers | Pending device selection |
-| #34 | Installed storage breakdown and cleanup behavior under real device storage pressure | Pending device selection |
-| #35 | Signed legacy-install export, new-ID import, data verification, and permission re-enable path | Pending signed device setup |
+| #12 | Five destinations, cutout, status bar and gesture area | Passed in light and dark themes. Controls remained visible at 2.0 font scale and with high contrast enabled. Narrow-screen checks ran separately on an emulator. |
+| #12 | TalkBack focus and activation | Passed for Today, Schedule, AI Chat, Tools and Settings. Speech output was not verified. Accessibility and display settings were restored. |
+| #13 | Create, edit, complete, search, restore, cancel deletion, delete, undo and restore from trash | Passed with synthetic entries. Both schedule and Today Espresso journeys also passed on the device and on an API 30 emulator. |
+| #24 | One-time reminder on a task without a due date | Passed. An inexact notification appeared and the reminder was recorded as delivered. Exact timing, reboot, time-zone changes and permission revocation/re-enable remain untested on this device. |
+| #34 | Fresh signed install, storage breakdown | Passed. The app reported 18.9 MB for the installation and 494.6 KB of data. Models, attachments, cache and user tools were empty. Storage pressure was not simulated on the phone. |
+| #35 | Migration and rollback using synthetic legacy records | Passed all eight tests in NotifyMigrationDeviceTest and LegacyExportDeviceTest, including schedule v5, chat v2, a legacy v1 archive, memo TXT/ZIP, encrypted export, error handling and retry. Old secrets and tool trust were excluded. |
+| #35 | Signed installation and existing users | Notify 1.0 started after a clean install. The installed APK matched the signed file. The old signing key was unavailable and the maintainer chose a fresh start. The original installation's private data was not migrated. Upgrading the original legacy installation with the exporter and re-enabling grants were not tested. |
+| #8, #16 | Model requests, tool execution and pending approvals across process death, lock screen and network changes | Not exercised in this batch. |
+| #21–#23 | Real notification payload expansion, grouping, retry and partial candidate review | Not exercised in this batch. |
+| #9, #15 | Background tool execution, permission revocation and constrained storage or network | Not exercised in this batch. |
+| #10, #25 | Sharing text, multiple images and files from external apps, including expired URI access | Not exercised in this batch. |
+| #33 | Document-picker import and export across device file providers | Not exercised in this batch. |
+
+### Signed artifacts and update path
+
+Both signed artifacts use version 1.0 (version code 10) and the same release certificate. The APK measured **11,074,945 bytes** and the AAB **13,431,918 bytes**. Each passed the 100,000,000-byte file limit.
+
+On an API 30 emulator, a synthetic predecessor with the same Notify application ID, release certificate and version code 9 was upgraded in place to version code 10. The original installation time and a test schedule entry were preserved. Changing the application ID requires the separate [export and import procedure](../DEVELOPMENT.md).
 
 ## Targeted command examples
 

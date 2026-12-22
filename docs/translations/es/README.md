@@ -8,9 +8,8 @@ Notify es un asistente ligero para Android centrado en las notificaciones. Guard
 
 - Los datos del usuario se guardan de forma predeterminada en el dispositivo. Las solicitudes a modelos en la nube y las acciones de herramientas requieren configuración y autorización del usuario.
 - La aplicación se centra en capturar notificaciones, gestionar agendas y tareas, crear recordatorios y organizar información con IA. No pretende convertirse en una plataforma general de gestión de proyectos o automatización.
-- El nombre visible es `Notify` y el applicationId de Android es `com.github.liuchip.notify`. El paquete del código Kotlin sigue siendo `com.example.qqaihelper` para evitar cambios de rutas no relacionados.
-- La versión formal actual es **1.0**. Consulta el [registro de cambios](CHANGELOG.md).
-- Los applicationId de la instalación antigua y de la nueva no comparten los datos automáticamente. Exporta desde la aplicación antigua, importa y verifica en la nueva, y conserva la instalación antigua hasta terminar la revisión.
+- El nombre visible es `Notify` y el `applicationId` de Android es `com.github.liuchip.notify`. El paquete del código Kotlin sigue siendo `com.example.qqaihelper` para evitar cambios de rutas no relacionados.
+- La primera versión oficial de Notify es la **1.0** (`versionCode` de Android `10`). Consulta las reglas de numeración y las novedades en el [registro de cambios](CHANGELOG.md).
 - Cada APK y AAB de Release debe tener como máximo 100.000.000 bytes. El almacenamiento de la aplicación, los modelos, la base de datos, los adjuntos, el runtime y la caché tiene un límite total de 300.000.000 bytes. Los paquetes de herramientas del usuario y sus dependencias específicas se miden por separado.
 
 ## Funciones
@@ -20,7 +19,9 @@ Notify es un asistente ligero para Android centrado en las notificaciones. Guard
 - Captura notificaciones de las aplicaciones elegidas por el usuario, con filtros, historial de procesamiento y reintentos seguros.
 - Organiza una notificación en uno o varios candidatos de agenda, tarea o nota para que se revisen por separado.
 - Aplica reglas de datos compartidas a agendas, tareas y notas, con historial de origen y cambios, recordatorios, subtareas y recuperación desde la papelera.
-- Los cinco destinos principales son **Hoy**, **Agenda y tareas**, **Chat con IA**, **Herramientas** y **Ajustes**. Las tareas sin fecha límite requieren un recordatorio único o recurrente elegido por el usuario.
+- Las cinco pestañas son Hoy (Today), Agenda (Schedule), Chat con IA (AI Chat), Herramientas (Tools) y Ajustes (Settings). Las tareas sin fecha límite requieren un recordatorio único o recurrente.
+- Hoy muestra primero los eventos y las tareas pendientes del día. Cuando no queda nada pendiente, se despliega la agenda de mañana. Las tareas vencidas en días anteriores se muestran por separado. Los resúmenes de la noche y de la semana cuentan las tareas que vencen y los eventos que terminan hoy y en los últimos siete días según la fecha local.
+- Agenda permite consultar borradores, buscar y filtrar por fechas. En Hoy y Agenda puedes abrir los detalles, marcar tareas como completadas y deshacer eliminaciones. También puedes recuperar elementos más tarde desde la papelera de Ajustes.
 - Permite importar y exportar archivos iCalendar estándar. La base de datos de la aplicación sigue siendo la fuente de datos interna.
 
 ### Chat con IA y entrada de contenido
@@ -29,7 +30,7 @@ Notify es un asistente ligero para Android centrado en las notificaciones. Guard
 - El Agent usa llamadas nativas del modelo a herramientas para gestionar agendas, recordatorios, consultas y herramientas. La aplicación vuelve a comprobar permisos y estado antes de ejecutar.
 - Permite compartir texto, imágenes y archivos desde otras aplicaciones de Android y revisar los adjuntos antes de enviarlos.
 - Muestra el número de llamadas al modelo y el uso de tokens. Solo considera exactos los tokens que devuelve el proveedor.
-- El módulo opcional `localllm` ofrece modelos locales. Los pesos no se incluyen normalmente en el APK principal.
+- El módulo opcional `localllm` ofrece modelos locales. Los pesos no se incluyen normalmente en el APK principal. La descarga y descompresión de modelos cuentan para el límite total de 300 MB. Algunos modelos del catálogo pueden superar el espacio restante.
 
 ### Herramientas y protección de datos
 
@@ -37,6 +38,12 @@ Notify es un asistente ligero para Android centrado en las notificaciones. Guard
 - Ofrece puntos de acceso controlados para Python y el procesamiento de documentos. El runtime de Python y los modelos grandes se inicializan cuando hacen falta.
 - Permite previsualizar y restaurar copias completas, recuperar elementos eliminados y migrar datos entre dispositivos. Las claves API, los secretos de endpoints y las autorizaciones de terceros no se trasladan en las copias ordinarias.
 - Las operaciones de archivos y almacenamiento respetan el límite de 300 MB de datos de la aplicación. Al superar el límite, se prioriza la caché eliminable y se conservan los datos del usuario.
+
+## Migrar datos anteriores
+
+- La aplicación anterior (`com.example.qqaihelper`) y Notify pueden coexistir. Exporta una copia de seguridad desde la aplicación anterior. En Notify, abre **Settings → App backup and transfer → Preview and restore** y elige combinar los datos. Conserva la instalación anterior y la copia hasta comprobar los datos y recordatorios, volver a conceder permisos y configurar las claves.
+- Para migrar solo las notas, abre **Settings → Import legacy memos** y elige `memo_list.txt` si está disponible. Los ZIP antiguos pueden contener claves. No los compartas.
+- Si la versión anterior carece de una opción de exportación o tienes una compilación Debug con el mismo ID de aplicación y otra firma, consulta primero la [sección 8 de la guía de migración](DEVELOPMENT.md). Comprueba que la copia de seguridad funcione antes de desinstalar o borrar datos.
 
 ## Privacidad y permisos
 

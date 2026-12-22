@@ -1,16 +1,25 @@
 # Changelog
 
-All notable changes to this project are documented in this file.
+This log groups notable changes by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) categories. The following rules govern version numbers.
 
-This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/).
+- For a build that checks one small fix or task, increment only the final component of `x.x.x`. These builds usually stay local.
+- For a batch of related fixes or a new feature, increment the second component for a minor release.
+- For a substantial rewrite, UI overhaul, or major feature update, increment the first component for a major release.
 
----
+## [1.0]
 
-## [1.0] - 2026-12-21
+Notify’s first official release has `versionName` `1.0` and Android `versionCode` `10`. Increase the integer `versionCode` for each subsequent upgrade.
+
+### Today, Schedule, and data migration
+
+- Today groups unfinished plans, a preview of tomorrow, and earlier overdue tasks. Evening and weekly reviews count tasks and events for today and the last seven days using local dates.
+- Schedule includes drafts, search, and date range filters. In both tabs you can open details, check off tasks, and undo deletions. You can also restore items from the recycle bin later.
+- The app ID changed from `com.example.qqaihelper` to `com.github.liuchip.notify`. Preview and merge a backup, then verify data and reminders before removing the old app. For older builds without export or a Debug build with the same app ID and a different signature, first read [section 8 of the development guide](DEVELOPMENT.md).
+- Added **Settings → Import legacy memos**. Prefer `memo_list.txt` and keep old ZIP archives private because they may contain keys.
 
 ### Security
 
-- Text and image model keys are now encrypted with Android Keystore. Existing keys are migrated during upgrade, and Settings no longer displays saved keys. Enter the key again when changing endpoints.
+- Android Keystore protects text and image model keys. Existing keys migrate only during an in-place update with the same app ID and a compatible signature. Re-enter keys when migrating between apps or changing endpoints. Settings hides saved keys.
 - Release cloud APIs accept HTTPS only. Local model services remain supported. Log sharing is more restricted, and URLs and common sensitive fields are filtered.
 - Authorization is rechecked before notification retries, tool execution, and actions after user confirmation. After a user refuses a file read or tool-package submission, the same conversation turn cannot retry through another entry point.
 
@@ -27,7 +36,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ### Documentation and repository hygiene
 
 - Updated the product name to Notify in local-model module descriptions and build scripts, and documented the compatibility purpose of old public-storage paths.
-- Rewrote `README.md` to cover project scope, capabilities, permissions and data boundaries, builds, repository layout, collaboration rules, and roadmap. Removed descriptions inconsistent with the current implementation.
+- `README.md` includes a language index, feature overview, and migration instructions. The main documents are available in English, Japanese, Korean, and Spanish. Track requirements and progress in [GitHub Issues](https://github.com/LiuChip/Notify/issues).
 - Corrected `SECURITY.md` with vulnerability reporting and security boundaries for API keys, attachments, tool packages, Python, networking, and releases. Removed the contribution-guide text that had been copied into the file by mistake.
 - Expanded `CONTRIBUTING.md` to clarify the roles of Issues/pull requests and long-lived documentation, and to document that Android SDKs, emulators, Docker, Gradle caches, ADB logs, and build artifacts must not be committed.
 - Removed historical plans, batch acceptance evidence, device screenshots, handoff notes, and one-off Agent audit documents. Detailed implementation tasks belong in GitHub Issues or pull requests. Only stable conclusions belong in public documentation.
@@ -44,7 +53,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 - **Runtime pip installation for tool packages** — AI can request pure-Python wheels and transitive dependencies from PyPI, with confirmation for each request, for use by reviewed tools. “Tools → Python dependency management” supports manual installation, version viewing, and clearing. Version constraints, failure rollback, and a controlled `pip install` terminal command are supported. This requires rebuilding an ARM64 interpreter package with pip and does not support native extensions or source builds.
 - **AI chat tool permissions** — Added schedule queries and updates or deletions after confirmation. Supports session workspaces, creating and importing ZIP tool packages, running them after review, submitting new versions, restricted Python calculations, offline dependency checks, and a read-only terminal. All permissions except schedule creation are off by default. Running Python requires an interpreter packaged at build time.
-- **Native tool calls in AI chat** — The model chooses `create_schedule` instead of the app predicting calls from keywords. Supports specific times, single-day all-day events, and multi-day events. The app validates and saves the event, then returns the actual result with `tool_call_id`. The new-schedule permission can be turned off in the Tools page. Expand “Model process” to inspect calls and execution results. Follow-up refactoring direction is in the README roadmap, and implementation tasks are tracked in GitHub Issues.
+- **Native tool calls in AI chat** — The model chooses `create_schedule` instead of the app predicting calls from keywords. Supports specific times, single-day all-day events, and multi-day events. The app validates and saves the event, then returns the actual result with `tool_call_id`. The new-schedule permission can be turned off in the Tools page. Expand “Model process” to inspect calls and execution results.
 - **➕ Visible schedule creation** — The Schedule page’s top-right “New” action now creates a visible schedule item instead of an invisible empty event container. The item appears in the list after saving, and past times are rejected.
 - **🧭 Five-tab main interface** — Today, Schedule with the draft inbox on that page, AI Chat, Tools, and Settings. The bottom navigation uses consistent line icons.
 - **💬 Dedicated AI chat page** — Stores multi-turn conversations and supports model switching, sending messages, long-press editing and regeneration, and retracting dependent later turns. Thinking status, context, file reads, and other process details can be collapsed. Full chain-of-thought text is not forced into view.
@@ -66,8 +75,8 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - **🖼️ Image-input security boundaries** — Show the service destination before image recognition. Recognition does not inject data into schedule or profile context. Reviewed image tools must be explicitly selected by the user, and their output is still previewed.
 - **🔐 Unified local/cloud analysis path** — Both model providers share `LlmClient` and `AnalysisCoordinator`. Context includes all effective schedules and confirmed profiles. Removed the old three-level mode preference.
 
-- **🌐 Remote model catalog (important)** — The model catalog supports remote dynamic updates. A maintainer can add a model by editing root `models.json`, and the app can fetch it without a release. It uses remote, local-cache, and built-in fallback sources, with multiple candidate addresses (ModelScope first and a GitHub mirror as fallback), a six-hour cache, and offline availability.
-- **🧠 Expanded model catalog to six models** — Offers Qwen2.5 0.5B / 1.5B / 3B, Qwen3 0.6B, MiniCPM4 0.5B, and DeepSeek-R1 1.5B. All are hosted at the China ModelScope source and listed in ascending size order.
+- The app refreshes `models.json` from configured remote sources and caches it for six hours. Offline, it uses the cache or the built-in catalog.
+- The repository catalog lists Qwen2.5 0.5B, 1.5B and 3B, Qwen3 0.6B, MiniCPM4 0.5B, and DeepSeek-R1 1.5B. Downloads and installations must fit the app’s total 300 MB budget.
 - **❓ Model selection guide** — Added a “How do I choose?” button to the download dialog, with recommendations based on phone memory, model descriptions, and first-use guidance.
 
 ### Security and privacy
@@ -85,7 +94,7 @@ This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Fixed
 
-- **🧠 Reasoning-model token-budget overflow (DeepSeek-R1 / Qwen3)** — The default `maxTokens` value of 512 could be consumed by reasoning, truncating the final answer. Reasoning text also was not stripped from output. Added `stripThinking()` in JNI to remove ` thinking…` content. Raised the default `maxTokens` from 512 to **2048** and the maximum from 4096 to **8192**.
+- **🧠 Reasoning-model token-budget overflow (DeepSeek-R1 / Qwen3)** — The default `maxTokens` value of 512 could be consumed by reasoning, truncating the final answer. Reasoning text also was not stripped from output. Added `stripThinking()` in JNI to remove `thinking…` content. Raised the default `maxTokens` from 512 to **2048** and the maximum from 4096 to **8192**.
 
 ### Documentation and attribution
 

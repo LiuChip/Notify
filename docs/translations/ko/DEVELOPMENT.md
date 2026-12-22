@@ -25,7 +25,7 @@
 ## 2. 소스 가져오기와 로컬 설정
 
 ```bash
-git clone https://github.com/LiuChip/Notify.git
+git clone --branch dev https://github.com/LiuChip/Notify.git
 cd Notify
 git status --short --branch
 ```
@@ -37,7 +37,7 @@ git status --short --branch
 Android Gradle Plugin과 빌드 도구는 SDK Manager 또는 Android Studio에서 Android SDK를 찾습니다. IDE가 SDK 경로를 기록하지 않았다면 저장소 루트에 컴퓨터에서만 사용하는 `local.properties`를 만들 수 있습니다. 이 파일은 Git에서 제외됩니다.
 
 ```properties
-sdk.dir=/本机/Android/Sdk
+sdk.dir=/path/to/Android/Sdk
 ```
 
 위 경로는 형식 예시입니다. 현재 기기의 실제 경로로 바꾸세요. `local.properties`를 커밋하지 마세요.
@@ -77,7 +77,13 @@ python3 tools/check_no_bundled_ocr.py app/build/outputs/apk/release/app-release-
 
 Debug APK는 보통 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다. 개인 테스트 기기에 설치하는 것은 선택 사항이며, 개발자가 기기를 명확히 지정하고 설치 패키지의 앱 ID가 예상과 맞는지 확인해야 합니다. 에뮬레이터 및 자동화 테스트는 알림 권한, 백그라운드 제한, 시스템 설정 이동, 재시작 복구, 제조사 배터리 절약 정책에 대한 실제 기기 검증을 대신할 수 없습니다. 실행하지 않은 항목은 “미검증”으로 표시하세요.
 
-## 4. Release 서명
+## 4. 버전 관리 및 Release 서명
+
+Notify의 첫 정식 버전은 `versionName`이 `1.0`이고 Android `versionCode`가 `10`입니다. 이후 업데이트마다 정수인 `versionCode`를 올립니다.
+
+- 작은 수정이나 단일 작업을 확인하는 빌드는 `x.x.x`의 마지막 숫자만 올리며 보통 로컬에만 보관합니다.
+- 관련 오류를 한꺼번에 수정하거나 기능을 추가하는 경우 마이너 업데이트로 두 번째 숫자를 올립니다.
+- 대규모 코드 재작성, UI 개편, 주요 기능 변경 시 메이저 업데이트로 첫 번째 숫자를 올립니다.
 
 Release 서명은 일반 Debug 빌드의 선행 조건이 아닙니다. 빌드 스크립트는 로컬 `local.properties`에 필요한 전체 설정이 있을 때만 Release 서명 구성을 만듭니다. 그렇지 않으면 생성된 Release 산출물을 바로 배포할 수 있는 정식 서명 패키지로 간주하면 안 됩니다. 현재 사용하는 설정 키는 다음과 같습니다.
 
@@ -88,6 +94,8 @@ Release 서명은 일반 Debug 빌드의 선행 조건이 아닙니다. 빌드 �
 
 서명 파일과 비밀번호는 안전한 로컬 설정 또는 보호된 CI Secret으로만 전달해야 합니다. Key, 서명 파일, API Key, 비공개 엔드포인트를 소스, Issue, 로그, 테스트 데이터, 스크린샷에 넣지 마세요. 이 가이드의 예시 경로를 실제 설정에 그대로 사용하지 마세요.
 
+이후 정식 버전은 호환되는 서명을 사용해야 합니다. 배포 전에 앱 ID, 버전, 서명 인증서를 확인하세요. 8절의 이전 앱용 내보내기 도구는 따로 서명합니다.
+
 ## 5. 선택 사항인 Termux/CPython payload
 
 일반 `assembleDebug` 빌드에는 `termuxPayloadDir`가 필요하지 않습니다. CPython 런타임 payload를 포함하는 특정 변형을 검증하거나 빌드하려는 경우에만 별도로 검증된 payload를 준비하고, `app/build.gradle.kts`가 요구하는 다음 파일을 제공하세요.
@@ -96,7 +104,7 @@ Release 서명은 일반 Debug 빌드의 선행 조건이 아닙니다. 빌드 �
 - `bootstrap-arm64-v8a.zip.sha256`
 - `jniLibs/arm64-v8a/libpython3.so`
 
-그런 다음 로컬 Gradle 속성 `-PtermuxPayloadDir=<payload目录>`로 위치를 지정합니다. payload는 관련 Issue나 도구 설명에 따라 소스에서 빌드하거나 안전하게 가져오세요. 런타임 payload, Docker 이미지, 빌드 캐시, 실험 디렉터리를 일반 소스 커밋에 넣지 마세요. `task33CpythonSpike`와 `task33NativeLauncherSpike`는 실험용 스위치이며 일상적인 개발/릴리스 과정에는 포함되지 않습니다.
+그런 다음 로컬 Gradle 속성 `-PtermuxPayloadDir=<payload-directory>`로 위치를 지정합니다. payload는 관련 Issue나 도구 설명에 따라 소스에서 빌드하거나 안전하게 가져오세요. 런타임 payload, Docker 이미지, 빌드 캐시, 실험 디렉터리를 일반 소스 커밋에 넣지 마세요. `task33CpythonSpike`와 `task33NativeLauncherSpike`는 실험용 스위치이며 일상적인 개발/릴리스 과정에는 포함되지 않습니다.
 
 ## 6. 실제 기기 인수 검증 범위
 
@@ -123,7 +131,35 @@ Release 서명은 일반 Debug 빌드의 선행 조건이 아닙니다. 빌드 �
 
 제품 표시 이름은 `Notify`, Android `applicationId`는 `com.github.liuchip.notify`입니다. Kotlin `namespace`와 소스 패키지는 `com.example.qqaihelper`로 유지하며, 필요하지 않은 디렉터리 단위 이동은 하지 않습니다. 저장소 주소는 `https://github.com/LiuChip/Notify`입니다.
 
-이전 앱과 새 앱의 `applicationId`가 다르므로 Android는 이전 앱 데이터를 자동으로 이어서 사용하지 않습니다. 이전 앱에서 백업을 내보내 새 앱에서 가져온 뒤 일정, 할 일, 초안, 프로필, 대화, 첨부 파일을 확인하세요. 검증을 마칠 때까지 이전 앱 설치를 유지하세요. API Key, 엔드포인트 비밀 정보, 제3자 권한은 새 앱에서 별도로 설정하거나 검토해야 합니다. 자세한 제약은 [Issue #35](https://github.com/LiuChip/Notify/issues/35)를 참고하세요.
+### 이전 앱에서 옮기기
+
+이전 앱(`com.example.qqaihelper`)과 Notify는 앱 ID가 다릅니다. 두 앱을 함께 설치할 수 있으며 Android는 각 앱의 데이터를 따로 관리합니다. [Issue #35](https://github.com/LiuChip/Notify/issues/35)를 참고하세요.
+
+1. 이전 앱에서 필요한 항목을 선택해 백업을 만드세요. 암호화한 뒤 앱 전용 디렉터리 밖에 저장하는 것을 권장합니다. 내보내기 기능이 없다면 다음 절을 먼저 읽으세요.
+2. Notify의 **Settings → App backup and transfer → Preview and restore**에서 파일을 선택하고 **Merge and keep local data**를 누르세요. 암호화된 백업이면 비밀번호를 입력하세요. 첨부 파일 또는 작업 공간을 선택할 때는 해당 대화도 함께 선택하세요. 추가 항목, 충돌, 건너뛸 항목을 확인한 후 복원을 승인하세요.
+3. 내보낸 항목에 따라 일정, 할 일, 메모, 초안, 프로필, 필터, 대화, 첨부 파일을 대조하고 알림을 확인하세요. 기존 백업 형식 1에는 대화와 첨부 파일이 포함되지 않습니다. API 키와 엔드포인트 비밀 정보를 다시 설정하고 도구를 재검토한 뒤 필요한 권한을 부여하세요. 확인을 마칠 때까지 이전 앱과 백업을 보관하세요. 실패해도 이전 앱을 제거하거나 데이터를 지우지 마세요.
+
+### 이전 앱에 내보내기 기능이 없는 경우
+
+전환용 APK를 빌드하려면 저장소 루트에서 다음 명령을 명시적으로 실행합니다.
+
+```powershell
+./gradlew.bat :app:assembleRelease -PlegacyExport=true
+```
+
+이 명령은 서명되지 않은 `app/build/legacy-export/outputs/apk/release/app-release-unsigned.apk`만 생성합니다. Notify의 서명 설정은 사용하지 않습니다. 기기에 설치된 이전 앱의 인증서와 일치하는 개인 키로 별도 서명하고 앱 ID, 인증서, 버전 코드가 업데이트 조건에 맞는지 점검하세요. **일치하는 이전 서명 키가 없으면 덮어쓸 수 없습니다.** 이전 앱을 유지하고 기존 백업이나 아래의 메모 가져오기 기능을 사용하세요.
+
+**덮어쓰면 이전 데이터가 유지되며 앱의 모든 기능이 내보내기 전용 화면으로 바뀝니다.** 데이터베이스 사본과 설정에서 일정, 할 일, 메모, 초안, 프로필, 필터, 이전 가능한 예약 설정을 내보냅니다. 일정 데이터베이스가 없으면 앱 전용 디렉터리에서 이전 메모를 찾습니다.
+
+기본적으로 대화와 첨부 파일은 제외됩니다. 필요하면 “同时导出 AI 对话和附件”(AI 대화와 첨부 파일도 내보내기)를 선택하세요. 도구, 작업 공간, 권한 및 키는 이전하지 않습니다. 8자 이상의 백업 비밀번호를 두 번 입력하세요. 비밀번호를 잊으면 복원할 수 없습니다. 내보내기가 끝나면 위 절차에 따라 Notify에서 미리 보기, 병합 및 확인을 진행하세요.
+
+### 이전 메모만 가져오기
+
+**Settings → Import legacy memos**에서 가능하면 `memo_list.txt`를 선택하세요. 메모만 병합하며 이전 ZIP 파일의 설정은 건너뜁니다. 원본 ZIP에 키가 포함될 수 있으므로 안전하게 보관하고 업로드하거나 공유하지 마세요.
+
+### 앱 ID가 같은 Debug 버전
+
+설치된 Debug 버전의 앱 ID가 `com.github.liuchip.notify`이고 서명 인증서가 정식 버전과 다르면 덮어쓸 수 없습니다. 앱 디렉터리 밖에 백업한 후 파일을 읽을 수 있는지, 비밀번호가 맞는지, 필요한 항목이 모두 있는지 확인하세요. 필요하면 다른 테스트 기기에서 복원해 보세요. 복원 가능 여부를 확인한 후에만 Debug 버전을 제거하고 정식 버전을 설치해 백업을 가져오세요.
 
 ## 9. 선택 테스트와 인수 검증
 

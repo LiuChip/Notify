@@ -14,6 +14,8 @@ Before submitting code, search the existing [Issues](https://github.com/LiuChip/
 - Do not commit one-off implementation plans, device acceptance notes, or temporary debug logs.
 - If a plan contains information useful to users, distill only its stable conclusions into `README.md`, `SECURITY.md`, or `CHANGELOG.md`.
 
+GitHub Issues define product requirements and priorities.
+
 ## 2. Development environment
 
 Use Android Studio or an equivalent Android toolchain. See [DEVELOPMENT.md](DEVELOPMENT.md) for the exact JDK, Android SDK, NDK, and CMake versions and for clean-machine build steps. Phones and emulators are for acceptance checks. Do not copy device data, ADB logs, or emulator images into the repository.
@@ -54,7 +56,8 @@ For changes to local models, Python, document parsing, tool packages, or notific
 
 The repository should contain stable, reusable public documentation:
 
-- `README.md` for project scope, usage, builds, and the public roadmap.
+- `README.md` covers scope, usage, migration, and builds and indexes languages and project documents.
+- When updating a primary document, check its four translations in [`docs/translations/`](../README.md) and keep them in sync.
 - `SECURITY.md` for security boundaries and vulnerability reporting.
 - `CONTRIBUTING.md` for collaboration rules.
 - `DEVELOPMENT.md` for development-machine setup and builds.

@@ -12,6 +12,8 @@
 - 一次性实施计划、设备验收记录、临时调试日志不要直接提交到仓库；
 - 如果计划最终对用户有价值，只把稳定结论提炼到 `README.md`、`SECURITY.md` 或 `CHANGELOG.md`。
 
+项目需求和优先级以 GitHub Issues 为准。
+
 ## 2. 开发环境
 
 可使用 Android Studio 或等效 Android 工具链；仓库的精确 JDK、Android SDK、NDK、CMake 版本与干净设备的构建步骤见 [DEVELOPMENT.md](DEVELOPMENT.md)。真机或模拟器仅用于验收，不应把设备数据、ADB 日志或模拟器镜像复制进仓库。
@@ -52,7 +54,8 @@ Release 构建和签名的约束见 [DEVELOPMENT.md](DEVELOPMENT.md)；签名配
 
 仓库只保留稳定、可复用的公开文档：
 
-- `README.md`：项目定位、使用、构建和公开路线图；
+- `README.md` 介绍项目定位、使用方法、数据迁移和构建步骤，并提供语言与文档索引。
+- 更新主要文档时，请同步核对 [`docs/translations/`](docs/translations/README.md) 中对应的四种译文。
 - `SECURITY.md`：安全边界和漏洞报告；
 - `CONTRIBUTING.md`：协作规则；
 - `DEVELOPMENT.md`：开发机环境与构建指南；

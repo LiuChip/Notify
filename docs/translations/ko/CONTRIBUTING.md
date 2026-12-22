@@ -14,6 +14,8 @@
 - 일회성 구현 계획, 기기 인수 기록, 임시 디버그 로그를 저장소에 바로 커밋하지 마세요.
 - 계획이 사용자에게 지속적인 가치가 있다면 안정된 결론만 `README.md`, `SECURITY.md`, `CHANGELOG.md`에 정리합니다.
 
+제품 요구 사항과 우선순위는 GitHub Issues를 따릅니다.
+
 ## 2. 개발 환경
 
 Android Studio 또는 동등한 Android 도구 체인을 사용할 수 있습니다. 정확한 JDK, Android SDK, NDK, CMake 버전과 새 개발 환경에서의 빌드 절차는 [DEVELOPMENT.md](DEVELOPMENT.md)를 참고하세요. 실제 기기나 에뮬레이터는 인수 검증에만 사용하며 기기 데이터, ADB 로그, 에뮬레이터 이미지를 저장소로 복사하지 마세요.
@@ -54,7 +56,8 @@ Release 빌드와 서명 규칙은 [DEVELOPMENT.md](DEVELOPMENT.md)를 참고하
 
 저장소에는 안정적이고 재사용할 수 있는 공개 문서만 유지합니다.
 
-- `README.md`: 프로젝트 범위, 사용법, 빌드, 공개 로드맵
+- `README.md`에서는 프로젝트 범위, 사용법, 데이터 이전 및 빌드 절차를 설명하고 언어와 문서 색인을 제공합니다.
+- 주요 문서를 수정하면 [`docs/translations/`](../README.md)에 있는 네 가지 번역본도 확인하고 내용을 맞춰 주세요.
 - `SECURITY.md`: 보안 경계와 취약점 보고
 - `CONTRIBUTING.md`: 협업 규칙
 - `DEVELOPMENT.md`: 개발 환경과 빌드 가이드
