@@ -1,0 +1,101 @@
+name: Build Notify 1.0 APKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_release:
+        description: Type publish to add the built APKs to the existing v1.0.0 GitHub Release
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: notify-v1.0.0-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build and publish v1.0.0 APKs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm intent
+        shell: bash
+        env:
+          CONFIRMATION: ${{ inputs.confirm_release }}
+        run: |
+          if [[ "$CONFIRMATION" != "publish" ]]; then
+            echo 'Enter exactly "publish" to continue.' >&2
+            exit 1
+          fi
+
+      # Run this workflow from dev. Build the immutable historical v1.0.0 tag,
+      # rather than silently labeling current development code as version 1.0.
+      - name: Check out v1.0.0 source
+        uses: actions/checkout@v4
+        with:
+          ref: v1.0.0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build release and debug APKs
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Package APKs and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp app/build/outputs/apk/release/app-release-unsigned.apk \
+            release-assets/Notify-v1.0.0-arm64-v8a-release-unsigned.apk
+          cp app/build/outputs/apk/debug/app-debug.apk \
+            release-assets/Notify-v1.0.0-arm64-v8a-debug.apk
+          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Notify-v1.0.0-APKs
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Add APKs and release description
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload v1.0.0 release-assets/* --repo "$GITHUB_REPOSITORY"
+
+          marker='## Notify 1.0.0 · CI 构建补充'
+          current_notes="$(gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          if ! grep -Fq "$marker" <<< "$current_notes"; then
+            cat > release-notes-addendum.md <<'NOTES'
+          ## Notify 1.0.0 · CI 构建补充
+
+          Notify 是一款轻量的通知整理与日程管理应用，可帮助用户回顾重要通知、整理待办，并按需连接用户自行配置的 AI 服务。
+
+          本次附加两个 Android 安装包：
+          - `Notify-v1.0.0-arm64-v8a-debug.apk`：可直接安装的调试构建，仅用于试用和问题排查。
+          - `Notify-v1.0.0-arm64-v8a-release-unsigned.apk`：优化后的 Release 构建，但未签名，不能作为普通 APK 直接安装；正式分发前需由维护者使用受控签名密钥签名。
+
+          当前 1.0.0 源码仅配置 `arm64-v8a` 原生库，因此这次不生成或伪装成其他 CPU 架构的 APK。SHA-256 校验值见 `SHA256SUMS.txt`。
+
+          首次使用时仅授予实际需要的通知和后台权限。如需 AI 功能，由用户自行配置 API 端点、密钥与模型；请勿公开分享密钥、个人通知或日程数据。
+          NOTES
+            printf '\n\n' >> release-notes-addendum.md
+            printf '%s\n' "$current_notes" >> release-notes-addendum.md
+            gh release edit v1.0.0 --repo "$GITHUB_REPOSITORY" --notes-file release-notes-addendum.md
+          fi
