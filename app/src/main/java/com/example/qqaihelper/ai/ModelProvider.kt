@@ -52,7 +52,7 @@ internal class ModelProvider(
         return OpenAiCompatibleClient(
             endpoint, apiKey, selection.model,
             capabilities = if (selection.model == primary) ModelCapabilitiesStore(preferences).resolve(values)
-                else ProviderCapabilities.TEXT_ONLY,
+                else bindings.capabilities(purpose, values),
             callPurpose = purpose,
             onUsage = onUsage,
             onModelUnavailable = if (selection.source == ModelBindingStore.Source.EXPLICIT) {

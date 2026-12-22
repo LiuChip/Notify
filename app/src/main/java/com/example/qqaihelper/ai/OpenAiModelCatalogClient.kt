@@ -17,7 +17,8 @@ import org.json.JSONObject
 /** A model exposed by an OpenAI-compatible GET /models endpoint. */
 data class DiscoveredModel(
     val id: String,
-    val provider: String
+    val provider: String,
+    val capabilities: ProviderCapabilities? = null,
 )
 
 /** Successful response metadata is useful for the standalone connection test. */
@@ -97,7 +98,7 @@ class OpenAiModelCatalogClient(
                 if (id.isEmpty()) continue
                 val owner = item.optString("owned_by").trim()
                 val provider = owner.ifEmpty { id.substringBefore('/').takeIf { '/' in id } ?: "其他模型" }
-                add(DiscoveredModel(id, provider))
+                add(DiscoveredModel(id, provider, ModelMetadata.read(item)))
             }
         }.distinctBy(DiscoveredModel::id).sortedWith(
             compareBy<DiscoveredModel> { it.provider.lowercase() }.thenBy { it.id.lowercase() }

@@ -243,6 +243,104 @@ class OpenAiCompatibleClientTest {
         assertEquals(2, server.requestCount)
     }
 
+    @Test fun unsupportedProtocolTextOrToolHistoryIsRejectedBeforeSending() = runBlocking {
+        val user = LlmMessage("user", USER)
+        val tools = listOf(com.example.qqaihelper.agent.ToolDescription("query", "{}", "查询"))
+        val noTools = ProviderCapabilities(toolCalling = false)
+        suspend fun rejected(profile: ProviderCapabilities, history: List<LlmMessage>, offerTools: Boolean = false) {
+            val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, capabilities = profile)
+            val error = runCatching {
+                client.completeAgent(SYSTEM, history, if (offerTools) tools else emptyList(), 3000)
+            }.exceptionOrNull() as LlmException
+            assertEquals(LlmException.Kind.CAPABILITY, error.kind)
+            assertFalse(error.message.orEmpty().contains(USER))
+            assertFalse(error.message.orEmpty().contains(API_KEY))
+        }
+        rejected(ProviderCapabilities(dialect = ChatDialect.UNSUPPORTED), listOf(user))
+        rejected(ProviderCapabilities(textInput = false), listOf(user))
+        rejected(noTools, listOf(user), offerTools = true)
+        val call = LlmMessage("assistant", "", listOf(ToolCall("id", "query", "{}")))
+        rejected(noTools, listOf(user, call))
+        rejected(noTools, listOf(user, LlmMessage("tool", "{}", toolCallId = "id")))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun dialectStreamingAndOutputLimitsShapeThePayloadWithoutGuessingUnknownLimits() = runBlocking {
+        suspend fun request(profile: ProviderCapabilities): JSONObject {
+            server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("ok"))))
+            val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, capabilities = profile)
+            assertEquals("ok", client.complete(SYSTEM, USER, 3000))
+            val recorded = server.takeRequest()
+            if (profile.streaming == false) assertEquals("application/json", recorded.getHeader("Accept"))
+            return JSONObject(recorded.body.readUtf8())
+        }
+        val standard = request(ProviderCapabilities())
+        assertTrue(standard.getBoolean("stream"))
+        assertTrue(standard.has("stream_options"))
+        assertFalse(standard.has("max_tokens"))
+        assertFalse(standard.has("max_completion_tokens"))
+
+        val nonStreaming = request(ProviderCapabilities(streaming = false, toolCalling = false, outputTokens = 512))
+        assertFalse(nonStreaming.getBoolean("stream"))
+        assertFalse(nonStreaming.has("stream_options"))
+        assertEquals(512, nonStreaming.getInt("max_tokens"))
+
+        val legacy = request(ProviderCapabilities(dialect = ChatDialect.LEGACY, contextTokens = 4096))
+        assertTrue(legacy.getBoolean("stream"))
+        assertFalse(legacy.has("stream_options"))
+        assertEquals(1024, legacy.getInt("max_tokens"))
+
+        val reasoning = request(ProviderCapabilities(
+            dialect = ChatDialect.REASONING, contextTokens = 8192, outputTokens = Int.MAX_VALUE,
+        ))
+        assertFalse(reasoning.has("temperature"))
+        assertFalse(reasoning.has("max_tokens"))
+        assertEquals(4096, reasoning.getInt("max_completion_tokens"))
+    }
+
+    @Test fun contextBudgetReservesOutputAndKeepsOnlyCompleteToolExchanges() = runBlocking {
+        val profile = ProviderCapabilities(toolCalling = true, contextTokens = 2048, outputTokens = 512)
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, capabilities = profile)
+        val tools = listOf(com.example.qqaihelper.agent.ToolDescription("query", "{}", "查询"))
+        fun turn(text: String, id: String) = listOf(
+            LlmMessage("user", text),
+            LlmMessage("assistant", "", listOf(ToolCall(id, "query", "{}"))),
+            LlmMessage("tool", "result", toolCallId = id),
+        )
+        // The older assistant and tool result fit individually. The user message does not.
+        val history = turn("旧".repeat(500), "old") + turn(USER, "current")
+        server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("ok"))))
+        client.completeAgent(SYSTEM, history, tools, 3000)
+        val request = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(512, request.getInt("max_tokens"))
+        val rows = request.getJSONArray("messages")
+        assertEquals(4, rows.length())
+        assertEquals(USER, rows.getJSONObject(1).getString("content"))
+        assertEquals("current", rows.getJSONObject(2).getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+        assertEquals("current", rows.getJSONObject(3).getString("tool_call_id"))
+    }
+
+    @Test fun contextCountsSystemToolsResultsAndMediaEvenWithinTheByteBudget() = runBlocking {
+        val profile = ProviderCapabilities(imageInput = true, fileInput = true, contextTokens = 1024, outputTokens = 256)
+        val client = OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, capabilities = profile)
+        val big = "字".repeat(230)
+        val user = LlmMessage("user", USER)
+        suspend fun rejected(system: String, history: List<LlmMessage>, description: String = "查询") {
+            val tools = listOf(com.example.qqaihelper.agent.ToolDescription("query", "{}", description))
+            val error = runCatching { client.completeAgent(system, history, tools, 3000) }.exceptionOrNull() as LlmException
+            assertEquals(LlmException.Kind.LIMIT, error.kind)
+            assertTrue(error.message.orEmpty().contains("上下文"))
+        }
+        rejected(big, listOf(user))
+        rejected(SYSTEM, listOf(user), description = big)
+        rejected(SYSTEM, listOf(user, LlmMessage("assistant", "", listOf(ToolCall("id", "query", "{}"))),
+            LlmMessage("tool", big, toolCallId = "id")))
+        for (mime in listOf("image/png", "application/pdf")) {
+            rejected(SYSTEM, listOf(user.copy(attachments = listOf(LlmAttachment("sample", mime, byteArrayOf(1))))))
+        }
+        assertEquals(0, server.requestCount)
+    }
+
     @Test fun textImagesAndFileAreSentInOrderToTheSameSelectedModel() = runBlocking {
         server.enqueue(MockResponse().setBody(cannedBody(contentJsonLiteral("received"))))
         val message = LlmMessage(

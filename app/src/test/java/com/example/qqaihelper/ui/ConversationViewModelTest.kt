@@ -63,6 +63,10 @@ class ConversationViewModelTest {
         listOf(
             DecisionParseException(privateText) to "格式",
             LlmException(privateText, kind = LlmException.Kind.CONFIGURATION) to "配置",
+            LlmException(privateText, kind = LlmException.Kind.CAPABILITY,
+                unsupported = LlmException.Unsupported.TOOLS) to "工具调用",
+            LlmException(privateText, kind = LlmException.Kind.CAPABILITY,
+                unsupported = LlmException.Unsupported.DIALECT) to "协议",
             LlmException(privateText, kind = LlmException.Kind.NETWORK) to "网络",
             LlmException(privateText, kind = LlmException.Kind.TIMEOUT) to "超时",
             LlmException(privateText, kind = LlmException.Kind.TIMEOUT, timeoutStage = LlmException.TimeoutStage.IDLE) to "后续内容",

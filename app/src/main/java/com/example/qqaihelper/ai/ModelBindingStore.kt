@@ -9,15 +9,19 @@ internal class ModelBindingStore(private val preferences: SharedPreferences) {
     enum class Source { PRIMARY, EXPLICIT, INVALID }
     data class Selection(val model: String, val source: Source)
 
-    fun bind(purpose: String, model: String, identity: String): Boolean = synchronized(lock) {
+    fun bind(
+        purpose: String, model: String, identity: String, detected: ProviderCapabilities? = null,
+    ): Boolean = synchronized(lock) {
         require(purpose in purposes && model.isNotBlank() && model.length <= 256 && model.none(Char::isISOControl))
         if (identity != fingerprint()) return@synchronized false
         preferences.edit().putString(key(purpose), model)
-            .putString(fingerprintKey(purpose), identity).commit()
+            .putString(fingerprintKey(purpose), identity)
+            .putString(capabilityKey(purpose), detected?.let(ModelMetadata::encode)).commit()
     }
 
     fun clear(purpose: String) = synchronized(lock) {
-        preferences.edit().remove(key(purpose)).remove(fingerprintKey(purpose)).apply()
+        preferences.edit().remove(key(purpose)).remove(fingerprintKey(purpose))
+            .remove(capabilityKey(purpose)).apply()
     }
 
     fun selection(purpose: String, values: Map<String, *> = preferences.all): Selection {
@@ -28,14 +32,30 @@ internal class ModelBindingStore(private val preferences: SharedPreferences) {
         else Selection(primary, Source.INVALID)
     }
 
+    fun capabilities(purpose: String, values: Map<String, *>): ProviderCapabilities {
+        if (selection(purpose, values).source != Source.EXPLICIT) return ProviderCapabilities.TEXT_ONLY
+        // A task binding never grants permission to send attachments.
+        return ModelMetadata.decode(values[capabilityKey(purpose)])?.copy(imageInput = false, fileInput = false)
+            ?: ProviderCapabilities.TEXT_ONLY
+    }
+
     // A delayed response from an old account must never invalidate a later selection.
-    fun refresh(identity: String, available: Set<String>) = synchronized(lock) {
+    fun refresh(
+        identity: String,
+        available: Set<String>,
+        declarations: Map<String, ProviderCapabilities?> = emptyMap(),
+    ) = synchronized(lock) {
         val values = preferences.all
         if (identity != fingerprint(values)) return@synchronized
         val editor = preferences.edit()
         for (purpose in purposes) {
             val current = selection(purpose, values)
-            if (current.source == Source.EXPLICIT && current.model !in available) editor.remove(fingerprintKey(purpose))
+            if (current.source != Source.EXPLICIT) continue
+            if (current.model !in available) {
+                editor.remove(fingerprintKey(purpose)).remove(capabilityKey(purpose))
+            } else if (current.model in declarations) {
+                editor.putString(capabilityKey(purpose), declarations[current.model]?.let(ModelMetadata::encode))
+            }
         }
         editor.apply()
     }
@@ -54,6 +74,7 @@ internal class ModelBindingStore(private val preferences: SharedPreferences) {
         return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     }
 
+    private fun capabilityKey(purpose: String) = "task_model.$purpose.capabilities"
     private fun key(purpose: String) = "task_model.$purpose"
     private fun fingerprintKey(purpose: String) = "task_model.$purpose.fingerprint"
 

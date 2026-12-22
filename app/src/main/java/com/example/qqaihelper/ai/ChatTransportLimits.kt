@@ -35,7 +35,16 @@ data class ChatTransportLimits(
         val files = messages.flatMap { it.attachments }
         if (files.size > 8 || files.sumOf { it.bytes.size.toLong() } > 8L * 1024 * 1024) requestTooLarge()
         val limit = if (files.isEmpty()) requestBytes else multimodalRequestBytes
-        var remaining = limit - payload.toString().utf8Size()
+        val context = capabilities.contextTokens?.toLong()
+        val output = outputBudget(capabilities, context)
+        if (output != null) {
+            val key = if (capabilities.dialect == ChatDialect.REASONING) "max_completion_tokens" else "max_tokens"
+            payload.put(key, output)
+        }
+        // Include the system prompt, tool definitions, output request and JSON framing.
+        val envelope = payload.toString().utf8Size()
+        var remaining = limit - envelope
+        var tokensLeft = (context ?: Long.MAX_VALUE) - (output ?: 0L) - envelope
         val kept = ArrayDeque<JSONObject>()
         var start = messages.size
         for (index in messages.indices.reversed()) {
@@ -43,14 +52,49 @@ data class ChatTransportLimits(
             // One comma per additional row, including the first row after the system prompt.
             if (message.content.utf8Size() >= remaining) break
             val row = message.toChatJson(capabilities)
-            remaining -= row.toString().utf8Size() + 1
+            val wireBytes = row.toString().utf8Size() + 1L
+            remaining -= wireBytes
             if (remaining < 0) break
+            if (context != null) {
+                tokensLeft -= estimatedInputTokens(message, wireBytes)
+                if (tokensLeft < 0) break
+            }
             kept.addFirst(row)
             if (message.role == "user" || index == 0) start = index
         }
-        if (start == messages.size) requestTooLarge()
+        if (start == messages.size) {
+            if (tokensLeft < 0) {
+                throw LlmException("当前请求和预留输出超过模型上下文限制，请缩短输入或减少附件。", kind = LlmException.Kind.LIMIT)
+            }
+            requestTooLarge()
+        }
         kept.takeLast(messages.size - start).forEach { rows.put(it) }
         return payload.toString().also { if (it.utf8Size() > limit) requestTooLarge() }
+    }
+
+    /** Reserve generation space without letting a large advertised maximum consume the entire context. */
+    private fun outputBudget(capabilities: ProviderCapabilities, context: Long?): Long? {
+        val maximum = capabilities.outputTokens?.toLong()
+        if (context == null) return maximum
+        return if (maximum == null) (context / 4L).coerceIn(1L, 4096L)
+        else minOf(maximum, (context / 2L).coerceAtLeast(1L))
+    }
+
+    /** Conservative estimate only, never a usage report. Count one token per UTF-8 byte for
+     * text, tool arguments and results. Replace base64 transport bytes with a media allowance
+     * since providers decode these parts before inference. The independent byte cap still applies. */
+    private fun estimatedInputTokens(message: LlmMessage, wireBytes: Long): Long {
+        var tokens = wireBytes
+        for (attachment in message.attachments) {
+            val bytes = attachment.bytes.size.toLong()
+            tokens -= 4L * ((bytes + 2L) / 3L)
+            tokens += if (attachment.mimeType.startsWith("image/")) {
+                2048L + (bytes + 511L) / 512L
+            } else {
+                bytes.coerceAtLeast(1024L)
+            }
+        }
+        return tokens
     }
 
     private fun requestTooLarge(): Nothing =

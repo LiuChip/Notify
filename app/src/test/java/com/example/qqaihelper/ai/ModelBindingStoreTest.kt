@@ -40,6 +40,24 @@ class ModelBindingStoreTest {
         }
     }
 
+    @Test fun catalogRefreshUpdatesTaskLimitsButDoesNotEnableMediaOrAcceptStaleAccounts() {
+        prefs.edit().clear().putString(ModelCredentials.IDENTITY, "account").commit()
+        val store = ModelBindingStore(prefs)
+        try {
+            val identity = store.fingerprint()
+            assertTrue(store.bind("analysis", "bound", identity, ProviderCapabilities(contextTokens = 8192)))
+            val updated = ProviderCapabilities(streaming = false, imageInput = true, contextTokens = 4096)
+            store.refresh(identity, setOf("bound"), mapOf("bound" to updated))
+            assertEquals(updated.copy(imageInput = false), store.capabilities("analysis", prefs.all))
+            store.refresh("stale", setOf("bound"), mapOf("bound" to null))
+            assertEquals(updated.copy(imageInput = false), store.capabilities("analysis", prefs.all))
+            store.refresh(identity, emptySet())
+            assertEquals(ProviderCapabilities.TEXT_ONLY, store.capabilities("analysis", prefs.all))
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun staleCatalogResponseCannotInvalidateNewerConfiguration() {
         prefs.edit().clear().putString(AiOptionsActivity.KEY_MODEL_NAME, "primary")
             .putString(AiOptionsActivity.KEY_API_URL, "https://one.example/v1")

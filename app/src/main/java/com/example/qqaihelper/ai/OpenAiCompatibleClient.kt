@@ -71,6 +71,20 @@ class OpenAiCompatibleClient(
             }) {
             throw LlmException("LLM 对话消息无效")
         }
+        if (capabilities.dialect == ChatDialect.UNSUPPORTED) {
+            throw LlmException("当前模型的协议不兼容，请选择支持聊天补全的模型。", kind = LlmException.Kind.CAPABILITY,
+                unsupported = LlmException.Unsupported.DIALECT)
+        }
+        if (!capabilities.textInput) {
+            throw LlmException("当前模型不支持文本输入，请更换模型。", kind = LlmException.Kind.CAPABILITY,
+                unsupported = LlmException.Unsupported.TEXT)
+        }
+        if (capabilities.toolCalling == false &&
+            (tools.isNotEmpty() || messages.any { it.role == "tool" || it.toolCalls.isNotEmpty() })
+        ) {
+            throw LlmException("当前模型不支持工具调用或工具记录，请更换模型。", kind = LlmException.Kind.CAPABILITY,
+                unsupported = LlmException.Unsupported.TOOLS)
+        }
         messages.flatMap { it.attachments }.firstOrNull { !capabilities.supports(it.mimeType) }?.let { file ->
             val kind = if (file.mimeType.startsWith("image/")) "图片" else "文件"
             throw LlmException(
@@ -83,12 +97,15 @@ class OpenAiCompatibleClient(
             throw LlmException("本地模型暂不支持附件。", kind = LlmException.Kind.ATTACHMENT)
         }
         val payloadMessages = JSONArray().put(JSONObject().put("role", ROLE_SYSTEM).put("content", system))
+        val streaming = capabilities.streaming != false
         val payload = JSONObject()
             .put("model", model)
-            .put("temperature", TEMPERATURE)
-            .put("stream", true)
-            .put("stream_options", JSONObject().put("include_usage", true))
+            .put("stream", streaming)
             .put("messages", payloadMessages)
+        if (capabilities.dialect != ChatDialect.REASONING) payload.put("temperature", TEMPERATURE)
+        if (streaming && capabilities.dialect != ChatDialect.LEGACY) {
+            payload.put("stream_options", JSONObject().put("include_usage", true))
+        }
         if (tools.isNotEmpty()) {
             val functions = JSONArray()
             tools.forEach { tool ->
@@ -103,7 +120,7 @@ class OpenAiCompatibleClient(
             Request.Builder()
                 .url(requireNotNull(OpenAiEndpoints.chat(endpoint, localModel)))
                 .header("Authorization", "Bearer $apiKey")
-                .header("Accept", "text/event-stream, application/json")
+                .header("Accept", if (streaming) "text/event-stream, application/json" else "application/json")
                 .post(encoded.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
         } catch (_: IllegalArgumentException) {

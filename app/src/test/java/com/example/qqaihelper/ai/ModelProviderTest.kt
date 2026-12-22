@@ -72,6 +72,50 @@ class ModelProviderTest {
         assertEquals("image_url", content.getJSONObject(1).getString("type"))
     }
 
+    @Test fun overridesStaySeparateFromCatalogAndExpireWhenIdentityChanges() {
+        prefs.edit().putString(AiOptionsActivity.KEY_API_URL, "https://provider.example/v1")
+            .putString(AiOptionsActivity.KEY_MODEL_NAME, "primary")
+            .putString(ModelCredentials.IDENTITY, "profile-one").commit()
+        val store = ModelCapabilitiesStore(prefs)
+        val detected = ProviderCapabilities(imageInput = true, fileInput = true, toolCalling = false,
+            streaming = false, dialect = ChatDialect.LEGACY, contextTokens = 8192, outputTokens = 512)
+        val selected = detected.copy(imageInput = false, fileInput = false, toolCalling = true)
+        store.save(selected, detected, setOf("tools", "streaming"))
+        assertEquals(setOf("tools", "streaming"), store.overrides())
+        assertEquals(detected, store.detected())
+        assertEquals(selected, store.resolve())
+        prefs.edit().putString(AiOptionsActivity.KEY_MODEL_NAME, "other").commit()
+        assertEquals(ProviderCapabilities.TEXT_ONLY, store.resolve())
+        assertEquals(null, store.detected())
+        assertEquals(null, store.overrides())
+        prefs.edit().putString(AiOptionsActivity.KEY_MODEL_NAME, "primary")
+            .putString(ModelCredentials.IDENTITY, "profile-two").commit()
+        assertEquals(ProviderCapabilities.TEXT_ONLY, store.resolve())
+        assertEquals(null, store.detected())
+        store.save(ProviderCapabilities())
+        assertEquals(null, store.detected())
+    }
+
+    @Test fun explicitTaskHonorsItsOwnWireOptionsWithoutInheritingMediaAccess() = runBlocking {
+        prefs.edit().putString(AiOptionsActivity.KEY_API_URL, server.url("/v1").toString())
+            .putString(AiOptionsActivity.KEY_API_KEY, "test-secret")
+            .putString(AiOptionsActivity.KEY_MODEL_NAME, "primary").commit()
+        ModelCapabilitiesStore(prefs).save(ProviderCapabilities(imageInput = true, streaming = true))
+        val binding = ModelBindingStore(prefs)
+        val nested = ProviderCapabilities(imageInput = true, streaming = false,
+            dialect = ChatDialect.REASONING, contextTokens = 8192, outputTokens = 512)
+        assertTrue(binding.bind("analysis", "secondary", binding.fingerprint(), nested))
+        assertEquals(nested.copy(imageInput = false), binding.capabilities("analysis", prefs.all))
+        server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
+        assertEquals("ok", ModelProvider(prefs, local).createClient("analysis").complete("s", "u", 5_000))
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(false, body.getBoolean("stream"))
+        assertEquals(512, body.getInt("max_completion_tokens"))
+        assertTrue(!body.has("temperature"))
+        binding.clear("analysis")
+        assertEquals(ProviderCapabilities.TEXT_ONLY, binding.capabilities("analysis", prefs.all))
+    }
+
     @Test fun localProviderUsesPluginAndConfiguredPortThroughSameClientContract() = runBlocking {
         prefs.edit().putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, true)
             .putString(AiOptionsActivity.KEY_LOCAL_MODEL_PORT, "23456").commit()

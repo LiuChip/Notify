@@ -669,6 +669,12 @@ class ConversationViewModel(
 internal fun scheduleFailureMessage(error: Exception): String = when (error) {
     is DecisionParseException -> "模型返回的日程格式不正确，未写入。请重新发送或切换模型。"
     is LlmException -> when (error.kind) {
+        LlmException.Kind.CAPABILITY -> when (error.unsupported) {
+            LlmException.Unsupported.DIALECT -> "当前模型的协议不兼容，未写入日程。请核对模型协议格式。"
+            LlmException.Unsupported.TEXT -> "当前模型不支持文本输入，未写入日程。请选择文本模型。"
+            LlmException.Unsupported.TOOLS -> "当前模型不支持工具调用或工具记录，未写入日程。请检查模型能力或切换模型。"
+            null -> "当前模型不支持所需能力，未写入日程。请检查模型设置。"
+        }
         LlmException.Kind.CONFIGURATION -> "模型配置不可用，未写入日程。请在设置中检查端点、密钥和所选模型。"
         LlmException.Kind.TIMEOUT -> when (error.timeoutStage) {
             LlmException.TimeoutStage.CONNECTION -> "连接模型服务超时，未写入日程。请检查网络和端点地址。"

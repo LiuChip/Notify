@@ -12,6 +12,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.ai.DiscoveredModel
 import com.example.qqaihelper.ai.CloudModelSettings
@@ -19,7 +20,6 @@ import com.example.qqaihelper.ai.ModelEndpointException
 import com.example.qqaihelper.ai.OpenAiModelCatalogClient
 import com.example.qqaihelper.ai.ModelCapabilitiesStore
 import com.example.qqaihelper.ai.ModelBindingStore
-import com.example.qqaihelper.ai.ProviderCapabilities
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.snackbar.Snackbar
@@ -37,8 +37,8 @@ class ModelEndpointActivity : BaseActivity() {
     private lateinit var endpointInput: TextInputEditText
     private lateinit var keyInput: TextInputEditText
     private lateinit var modelInput: TextInputEditText
-    private lateinit var imageInput: android.widget.CheckBox
-    private lateinit var fileInput: android.widget.CheckBox
+    private val capabilities by lazy { ModelCapabilitiesStore(preferences) }
+    private lateinit var form: ModelCapabilityForm
     private lateinit var statusText: TextView
     private lateinit var progress: ProgressBar
     private lateinit var connectionButton: View
@@ -47,7 +47,7 @@ class ModelEndpointActivity : BaseActivity() {
     private var requestJob: Job? = null
     private var selectingTaskBinding = false
     private var taskCatalogIdentity: String? = null
-    private var initialValues = EndpointValues("", "", "", false, false)
+    private lateinit var initialValues: EndpointValues
     private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,8 +58,7 @@ class ModelEndpointActivity : BaseActivity() {
         endpointInput = findViewById(R.id.modelEndpointUrl)
         keyInput = findViewById(R.id.modelEndpointKey)
         modelInput = findViewById(R.id.modelEndpointModel)
-        imageInput = findViewById(R.id.modelEndpointImageInput)
-        fileInput = findViewById(R.id.modelEndpointFileInput)
+        form = ModelCapabilityForm(this)
         statusText = findViewById(R.id.modelEndpointStatus)
         progress = findViewById(R.id.modelEndpointProgress)
         connectionButton = findViewById(R.id.modelEndpointTestConnection)
@@ -72,13 +71,17 @@ class ModelEndpointActivity : BaseActivity() {
             }
         }
 
-        val loaded = readValues()
-        endpointInput.setText(loaded.endpoint)
+        endpointInput.setText(preferences.getString(AiOptionsActivity.KEY_API_URL, "").orEmpty())
         clearKey = bindModelKeyOptions(cloud, keyInput)
-        modelInput.setText(loaded.model)
-        imageInput.isChecked = loaded.imageInput
-        fileInput.isChecked = loaded.fileInput
-        initialValues = loaded
+        modelInput.setText(preferences.getString(AiOptionsActivity.KEY_MODEL_NAME, "").orEmpty())
+        form.load(capabilities.resolve(), capabilities.detected(), capabilities.overrides())
+        initialValues = currentValues()
+
+        // Even if the user changes back, do not reapply old media consent to a new identity.
+        listOf(endpointInput, keyInput, modelInput).forEach { field ->
+            field.doAfterTextChanged { form.load() }
+        }
+        clearKey.setOnClickListener { form.load() }
 
         connectionButton.setOnClickListener { runEndpointRequest(discover = false) }
         discoveryButton.setOnClickListener { runEndpointRequest(discover = true) }
@@ -98,31 +101,26 @@ class ModelEndpointActivity : BaseActivity() {
         super.onDestroy()
     }
 
-    private fun readValues() = EndpointValues(
-        preferences.getString(AiOptionsActivity.KEY_API_URL, "").orEmpty(),
-        "",
-        preferences.getString(AiOptionsActivity.KEY_MODEL_NAME, "").orEmpty(),
-        preferences.getBoolean(KEY_IMAGE_INPUT, false),
-        preferences.getBoolean(KEY_FILE_INPUT, false),
-    )
-
     private fun currentValues() = EndpointValues(
         endpointInput.text?.toString()?.trim().orEmpty(),
         keyInput.text?.toString()?.trim().orEmpty(),
         modelInput.text?.toString()?.trim().orEmpty(),
-        imageInput.isChecked,
-        fileInput.isChecked,
+        form.draft(),
     )
 
     private fun saveValues(): Boolean {
         val values = currentValues()
+        val effective = form.validated() ?: return false
         if (!cloud.save(values.endpoint, values.apiKey, values.model, clearKey.isChecked)) {
             Snackbar.make(findViewById(R.id.modelEndpointSave), R.string.config_key_error, Snackbar.LENGTH_LONG).show()
             return false
         }
-        ModelCapabilitiesStore(preferences).save(
-            ProviderCapabilities(imageInput = values.imageInput, fileInput = values.fileInput),
-        )
+        try {
+            capabilities.save(effective, values.capabilities.detected, values.capabilities.overrides())
+        } catch (_: IllegalStateException) {
+            Snackbar.make(findViewById(R.id.modelEndpointSave), R.string.cap_save_error, Snackbar.LENGTH_LONG).show()
+            return false
+        }
         return true
     }
 
@@ -163,6 +161,12 @@ class ModelEndpointActivity : BaseActivity() {
         requestJob = lifecycleScope.launch {
             try {
                 val result = catalogClient.testConnection(values.endpoint, key)
+                if (requestValues != currentValues() ||
+                    (requestIdentity != null && requestIdentity != ModelBindingStore(preferences).fingerprint())
+                ) {
+                    statusText.setText(R.string.cap_try_again)
+                    return@launch
+                }
                 if (discover) {
                     if (result.models.isEmpty()) {
                         statusText.text = "连接成功，但没有发现可用模型"
@@ -170,17 +174,12 @@ class ModelEndpointActivity : BaseActivity() {
                         statusText.text = "连接成功，发现 ${result.models.size} 个模型"
                         if (selectingTaskBinding) {
                             selectingTaskBinding = false
-                            if (requestValues != currentValues() ||
-                                requestIdentity != ModelBindingStore(preferences).fingerprint()
-                            ) {
-                                statusText.text = "端点或设置在请求期间改变，未应用过期的模型列表。请重新检索。"
-                            } else {
-                                taskCatalogIdentity = requestIdentity
-                                showTaskPurposePicker(result.models)
-                            }
+                            taskCatalogIdentity = requestIdentity
+                            showTaskPurposePicker(result.models)
                         } else showModelPicker(result.models)
                     }
                 } else {
+                    result.models.firstOrNull { it.id == values.model }?.let { form.showSource(it.capabilities) }
                     statusText.text = "连接成功 · HTTP ${result.httpCode} · ${result.models.size} 个模型可见"
                 }
             } catch (cancelled: CancellationException) {
@@ -203,10 +202,17 @@ class ModelEndpointActivity : BaseActivity() {
         discoveryButton.isEnabled = !busy
         taskBindingButton.isEnabled = !busy
         endpointInput.isEnabled = !busy
-        keyInput.isEnabled = !busy
+        keyInput.isEnabled = !busy && !clearKey.isChecked
+        clearKey.isEnabled = !busy
         modelInput.isEnabled = !busy
-        imageInput.isEnabled = !busy
-        fileInput.isEnabled = !busy
+        form.setEnabled(!busy)
+        findViewById<View>(R.id.modelEndpointSave).isEnabled = !busy
+    }
+
+    internal fun selectModel(entry: DiscoveredModel) {
+        if (modelInput.text?.toString() != entry.id) modelInput.setText(entry.id)
+        modelInput.setSelection(modelInput.text?.length ?: 0)
+        form.showSource(entry.capabilities)
     }
 
     private fun showModelPicker(models: List<DiscoveredModel>) {
@@ -281,8 +287,7 @@ class ModelEndpointActivity : BaseActivity() {
                         isFocusable = true
                         background = androidx.core.content.ContextCompat.getDrawable(context, android.R.drawable.list_selector_background)
                         setOnClickListener {
-                            modelInput.setText(entry.id)
-                            modelInput.setSelection(modelInput.text?.length ?: 0)
+                            selectModel(entry)
                             dialog.dismiss()
                         }
                     })
@@ -305,7 +310,8 @@ class ModelEndpointActivity : BaseActivity() {
     private fun showTaskPurposePicker(models: List<DiscoveredModel>) {
         val bindings = ModelBindingStore(preferences)
         val identity = taskCatalogIdentity ?: return
-        bindings.refresh(identity, models.map { it.id }.toSet())
+        val declarations = models.associate { it.id to it.capabilities }
+        bindings.refresh(identity, declarations.keys, declarations)
         val labels = ModelBindingStore.purposes.map { purpose ->
             val name = when (purpose) {
                 "notification_filter" -> "通知过滤"
@@ -344,7 +350,11 @@ class ModelEndpointActivity : BaseActivity() {
                 if (index == 0) bindings.clear(purpose)
                 else {
                     val selected = models[index - 1]
-                    check(bindings.bind(purpose, selected.id, taskCatalogIdentity ?: return@setItems)) { "任务模型设置未保存" }
+                    val identity = taskCatalogIdentity ?: return@setItems
+                    if (!bindings.bind(purpose, selected.id, identity, selected.capabilities)) {
+                        statusText.setText(R.string.cap_try_again)
+                        return@setItems
+                    }
                 }
                 statusText.text = if (index == 0) "此任务将跟随主模型" else "已设置专用任务模型"
                 showTaskPurposePicker(models)
@@ -355,13 +365,8 @@ class ModelEndpointActivity : BaseActivity() {
 
     private data class EndpointValues(
         val endpoint: String, val apiKey: String, val model: String,
-        val imageInput: Boolean, val fileInput: Boolean,
+        val capabilities: ModelCapabilityForm.Draft,
     ) {
         override fun toString() = "EndpointValues([redacted])"
-    }
-
-    internal companion object {
-        const val KEY_IMAGE_INPUT = "provider_image_input_confirmed"
-        const val KEY_FILE_INPUT = "provider_file_input_confirmed"
     }
 }

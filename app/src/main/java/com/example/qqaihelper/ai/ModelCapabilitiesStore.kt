@@ -9,10 +9,17 @@ import java.security.MessageDigest
  * Stale values fail closed after endpoint, key or model selection changes.
  */
 class ModelCapabilitiesStore(private val preferences: SharedPreferences) {
-    fun save(capabilities: ProviderCapabilities) {
+    fun save(
+        capabilities: ProviderCapabilities,
+        detected: ProviderCapabilities? = null,
+        overrides: Set<String>? = null,
+    ) {
         check(preferences.edit()
             .putBoolean(KEY_IMAGE, capabilities.imageInput)
             .putBoolean(KEY_FILE, capabilities.fileInput)
+            .putStringSet(KEY_OVERRIDES, overrides?.toSet())
+            .putString(KEY_EFFECTIVE, ModelMetadata.encode(capabilities))
+            .putString(KEY_DETECTED, detected?.let(ModelMetadata::encode))
             .putString(KEY_FINGERPRINT, fingerprint())
             .commit()) { "无法保存模型能力确认" }
     }
@@ -20,10 +27,25 @@ class ModelCapabilitiesStore(private val preferences: SharedPreferences) {
     fun resolve(values: Map<String, *> = preferences.all): ProviderCapabilities {
         val identity = fingerprint(values)
         if (values[KEY_FINGERPRINT] != identity) return ProviderCapabilities.TEXT_ONLY
+        if (KEY_EFFECTIVE in values) return ModelMetadata.decode(values[KEY_EFFECTIVE]) ?: ProviderCapabilities.TEXT_ONLY
+        // Existing installations have only the two explicitly confirmed attachment flags.
         return ProviderCapabilities(
             imageInput = values[KEY_IMAGE] == true,
             fileInput = values[KEY_FILE] == true,
         )
+    }
+
+    /** An explicit choice can equal the old catalog value. Keep that intent across refreshes. */
+    fun overrides(): Set<String>? {
+        val values = preferences.all
+        if (values[KEY_FINGERPRINT] != fingerprint(values)) return null
+        return (values[KEY_OVERRIDES] as? Set<*>)?.filterIsInstance<String>()?.toSet()
+    }
+
+    fun detected(): ProviderCapabilities? {
+        val values = preferences.all
+        if (values[KEY_FINGERPRINT] != fingerprint(values)) return null
+        return ModelMetadata.decode(values[KEY_DETECTED])
     }
 
     private fun fingerprint(values: Map<String, *> = preferences.all): String {
@@ -35,6 +57,9 @@ class ModelCapabilitiesStore(private val preferences: SharedPreferences) {
     }
 
     companion object {
+        private const val KEY_OVERRIDES = "provider_capabilities_overrides"
+        private const val KEY_EFFECTIVE = "provider_capabilities_effective"
+        private const val KEY_DETECTED = "provider_capabilities_detected"
         private const val KEY_IMAGE = "provider_image_input_confirmed"
         private const val KEY_FILE = "provider_file_input_confirmed"
         private const val KEY_FINGERPRINT = "provider_capabilities_fingerprint"
