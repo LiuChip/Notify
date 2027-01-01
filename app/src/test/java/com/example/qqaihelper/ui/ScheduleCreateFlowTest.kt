@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
-import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.ScheduleDbHelper
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -32,18 +31,25 @@ class ScheduleCreateFlowTest {
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
     }
 
-    @Test fun topRightNewButtonOpensNewScheduleItemEditorNotEmptyEventContainerEditor() {
+    @Test fun newButtonOpensQuickTaskThenOffersFullEditorWithoutCreatingAnEmptyGroup() {
         val controller = Robolectric.buildActivity(HomeActivity::class.java).setup()
         try {
             val activity = controller.get()
-            activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
-                .selectedItemId = R.id.schedule
+            assertEquals(R.id.schedule, activity.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(
+                R.id.bottomNav
+            ).selectedItemId)
             await { activity.findViewById<android.view.View>(R.id.scheduleCreateEvent) != null }
             activity.findViewById<android.view.View>(R.id.scheduleCreateEvent).performClick()
 
-            val opened = shadowOf(activity).nextStartedActivity
+            val schedule = activity.supportFragmentManager.fragments.filterIsInstance<ScheduleFragment>().single()
+            val sheet = schedule.childFragmentManager.fragments.filterIsInstance<QuickItemSheet>().single()
+            val full = sheet.requireView().findViewById<android.view.View>(R.id.quickFullEdit)
+            await { full.isEnabled }
+            full.performClick()
+            val opened = requireNotNull(shadowOf(activity).nextStartedActivity)
             assertEquals(ItemEditActivity::class.java.name, opened.component?.className)
-            assertEquals(0L, opened.getLongExtra(ItemEditActivity.EXTRA_ITEM_ID, 0L))
+            assertEquals(0L, opened.getLongExtra(ItemEditActivity.EXTRA_ITEM_ID, -1L))
+            assertEquals(0, HomeActivity.graphFor(context).events.listWithSummary().size)
         } finally {
             controller.destroy()
         }

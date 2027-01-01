@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/itemEditRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -124,12 +125,33 @@
                 android:text="@string/item_edit_event"
                 android:textAppearance="?attr/textAppearanceLabelLarge" />
 
-            <Spinner
-                android:id="@+id/itemEditEvent"
+            <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:saveEnabled="false" />
+                android:layout_marginTop="@dimen/notify_space_xs"
+                android:background="@drawable/notify_card_surface">
+
+                <Spinner
+                    android:id="@+id/itemEditEvent"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:minHeight="@dimen/notify_settings_action_height"
+                    android:paddingStart="@dimen/notify_space_md"
+                    android:paddingEnd="@dimen/notify_touch_target_min"
+                    android:prompt="@string/item_edit_event"
+                    android:saveEnabled="false"
+                    android:spinnerMode="dialog" />
+
+                <ImageView
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="end|center_vertical"
+                    android:layout_marginEnd="@dimen/notify_space_md"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_expand_more"
+                    app:tint="?attr/colorOnSurfaceVariant" />
+            </FrameLayout>
 
             <com.google.android.material.textfield.TextInputLayout
                 android:layout_width="match_parent"

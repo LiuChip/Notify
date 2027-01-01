@@ -1,223 +1,176 @@
-<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="?attr/colorSurface"
-    android:paddingHorizontal="@dimen/notify_page_inset"
-    android:paddingTop="@dimen/notify_space_xl"
-    android:paddingBottom="@dimen/notify_space_sm">
+    android:paddingHorizontal="@dimen/notify_page_inset_compact">
 
     <LinearLayout
         android:id="@+id/scheduleHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingVertical="8dp">
 
         <LinearLayout
-            android:id="@+id/scheduleHeading"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:orientation="vertical">
-
             <TextView
-                android:layout_width="wrap_content"
+                android:id="@+id/homeDate"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/schedule_heading"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textAppearance="?attr/textAppearanceBodySmall"
+                android:textColor="@color/notify_muted" />
+            <TextView
+                android:id="@+id/scheduleHeading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/tab_schedule"
                 android:textAppearance="?attr/textAppearanceHeadlineMedium"
                 android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="@string/schedule_subheading"
-                android:textAppearance="?attr/textAppearanceBodyMedium"
-                android:textColor="?attr/colorOnSurfaceVariant" />
         </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/scheduleTopActions"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/scheduleDrafts"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="0dp"
-                android:minHeight="44dp"
-                android:text="@string/schedule_drafts"
-                android:textSize="13sp"
-                app:icon="@drawable/ic_drafts"
-                app:iconPadding="6dp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/scheduleCreateEvent"
-                style="@style/Widget.Material3.Button"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:minWidth="0dp"
-                android:minHeight="44dp"
-                android:text="@string/schedule_new_item"
-                android:textSize="13sp"
-                app:icon="@drawable/ic_add"
-                app:iconPadding="4dp" />
-        </LinearLayout>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/homeViewMode"
+            style="@style/Widget.Notify.HomeIcon"
+            android:contentDescription="@string/home_list"
+            app:icon="@drawable/ic_home_priority" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/homeMore"
+            style="@style/Widget.Notify.HomeIcon"
+            android:contentDescription="@string/home_more"
+            app:icon="@drawable/ic_home_options" />
     </LinearLayout>
-
-    <com.google.android.material.textfield.TextInputLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
-        android:hint="@string/schedule_search_hint"
-        app:boxBackgroundMode="filled"
-        app:boxCornerRadiusBottomEnd="18dp"
-        app:boxCornerRadiusBottomStart="18dp"
-        app:boxCornerRadiusTopEnd="18dp"
-        app:boxCornerRadiusTopStart="18dp"
-        app:endIconMode="clear_text"
-        app:startIconDrawable="@drawable/ic_search">
-
-        <com.google.android.material.textfield.TextInputEditText
-            android:id="@+id/scheduleSearch"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:imeOptions="actionSearch"
-            android:inputType="text"
-            android:maxLines="1" />
-    </com.google.android.material.textfield.TextInputLayout>
-
-    <HorizontalScrollView
-        android:id="@+id/scheduleAiActionScroll"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:fillViewport="false"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:id="@+id/scheduleAiActions"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/scheduleOrganize"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:enabled="false"
-                android:maxLines="1"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:minWidth="0dp"
-                android:textSize="12sp"
-                android:text="@string/schedule_organize"
-                app:icon="@drawable/ic_auto_awesome" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/scheduleSubtasks"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:minWidth="0dp"
-                android:maxLines="1"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:textSize="12sp"
-                android:text="@string/schedule_subtasks"
-                android:contentDescription="@string/schedule_subtasks" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/scheduleUndoAi"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:layout_marginStart="8dp"
-                android:minWidth="0dp"
-                android:maxLines="1"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:textSize="12sp"
-                android:text="@string/schedule_undo_ai"
-                app:icon="@drawable/ic_undo" />
-        </LinearLayout>
-    </HorizontalScrollView>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@drawable/home_search"
         android:gravity="center_vertical"
         android:orientation="horizontal">
-
+        <EditText
+            android:id="@+id/scheduleSearch"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@null"
+            android:drawableStart="@drawable/ic_search"
+            android:drawablePadding="8dp"
+            android:drawableTint="@color/notify_muted"
+            android:ellipsize="end"
+            android:hint="@string/home_search"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:maxLines="1"
+            android:minHeight="48dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="4dp"
+            android:saveEnabled="false"
+            android:textColorHint="@color/notify_muted"
+            android:textSize="15sp" />
         <com.google.android.material.button.MaterialButton
             android:id="@+id/scheduleSearchDates"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:text="@string/schedule_search_dates"
-            android:textSize="13sp"
-            app:icon="@drawable/ic_calendar" />
+            style="@style/Widget.Notify.HomeIcon"
+            android:contentDescription="@string/home_date"
+            app:icon="@drawable/ic_home_day"
+            app:iconTint="@color/notify_muted" />
+    </LinearLayout>
 
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/scheduleSearchClearDates"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:text="@string/home_active_dates"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/homeFilters"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginVertical="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/scheduleSearchClearDates"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:text="@string/schedule_search_clear_dates"
-            android:textSize="13sp"
-            android:visibility="gone" />
+            android:id="@+id/filterAll"
+            style="@style/Widget.Notify.Filter"
+            android:text="@string/home_all" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/filterToday"
+            style="@style/Widget.Notify.Filter"
+            android:text="@string/tab_today" />
+        <HorizontalScrollView
+            android:id="@+id/homeGroupScroll"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:scrollbars="none">
+            <LinearLayout
+                android:id="@+id/homeGroupFilters"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
     </LinearLayout>
 
     <TextView
         android:id="@+id/reminderFallbackWarning"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
         android:text="@string/reminder_inexact_persistent"
         android:visibility="gone" />
 
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:layout_marginTop="4dp">
-
+        android:layout_weight="1">
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/scheduleList"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:paddingBottom="8dp" />
+            android:layout_marginHorizontal="-5dp"
+            android:paddingBottom="88dp" />
 
-        <TextView
-            android:id="@+id/scheduleEmpty"
-            android:accessibilityLiveRegion="polite"
-            android:minHeight="48dp"
-            android:gravity="center"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:id="@+id/homeEmptyContainer"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="@string/schedule_empty"
-            android:textAppearance="?attr/textAppearanceTitleMedium" />
+            android:gravity="center"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/scheduleEmpty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center"
+                android:minHeight="48dp"
+                android:textAppearance="?attr/textAppearanceTitleMedium"
+                android:textColor="@color/notify_muted" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/homeEmptyReview"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/home_review" />
+        </LinearLayout>
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/scheduleCreateEvent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="12dp"
+            android:contentDescription="@string/home_add"
+            app:backgroundTint="@color/notify_accent"
+            app:elevation="3dp"
+            app:srcCompat="@drawable/ic_add"
+            app:tint="@color/black" />
     </FrameLayout>
-
-    <TextView
-        android:id="@+id/todayAudit"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingVertical="6dp"
-        android:text="@string/schedule_today_audit_zero"
-        android:textAppearance="?attr/textAppearanceBodySmall"
-        android:textColor="?attr/colorOnSurfaceVariant" />
 </LinearLayout>

@@ -5,7 +5,9 @@
         <item name="alertDialogTheme">@style/AppAlertDialogTheme</item>
     </style>
 
-    <style name="Theme.QQAIHelper" parent="Base.Theme.QQAIHelper">
+    <style name="Theme.Notify.SystemBars" parent="Base.Theme.QQAIHelper" />
+
+    <style name="Theme.QQAIHelper" parent="Theme.Notify.SystemBars">
         <item name="colorSurface">@color/notify_canvas</item>
         <item name="colorSurfaceContainerLowest">@color/notify_card</item>
         <item name="colorSurfaceContainerLow">@color/notify_card</item>
@@ -32,7 +34,6 @@
         <item name="android:statusBarColor">@color/notify_canvas</item>
         <item name="android:navigationBarColor">@color/notify_canvas</item>
         <item name="android:windowLightStatusBar">?attr/isLightTheme</item>
-        <item name="android:windowLightNavigationBar">?attr/isLightTheme</item>
     </style>
     <style name="PermissionStatus">
         <item name="android:layout_width">match_parent</item>

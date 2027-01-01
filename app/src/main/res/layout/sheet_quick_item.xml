@@ -1,0 +1,154 @@
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:clipToPadding="false">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="@dimen/notify_page_inset"
+        android:paddingBottom="@dimen/notify_space_lg">
+
+        <View
+            android:layout_width="36dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginVertical="@dimen/notify_space_md"
+            android:background="@drawable/notify_sheet_handle"
+            android:importantForAccessibility="no" />
+
+        <TextView
+            android:id="@+id/quickHeading"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/quick_item_heading"
+            android:textAppearance="?attr/textAppearanceTitleLarge"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/quickGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/notify_space_xs"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="@color/notify_muted"
+            android:visibility="gone" />
+
+        <EditText
+            android:id="@+id/quickTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginVertical="@dimen/notify_space_md"
+            android:background="@drawable/notify_card_surface"
+            android:enabled="false"
+            android:hint="@string/quick_item_title"
+            android:imeOptions="actionDone"
+            android:inputType="textCapSentences"
+            android:maxLines="1"
+            android:minHeight="@dimen/notify_touch_target_min"
+            android:paddingHorizontal="@dimen/notify_card_padding"
+            android:paddingVertical="@dimen/notify_space_md"
+            android:saveEnabled="false"
+            android:textColor="@color/notify_ink"
+            android:textColorHint="@color/notify_muted"
+            android:textSize="18sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/quickDue"
+                style="@style/Widget.Notify.SheetAction"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:minHeight="@dimen/notify_touch_target_min"
+                android:paddingHorizontal="@dimen/notify_space_sm"
+                android:text="@string/quick_item_due"
+                app:icon="@drawable/ic_calendar"
+                app:iconSize="22dp" />
+
+            <ImageButton
+                android:id="@+id/quickClearDue"
+                android:layout_width="@dimen/notify_touch_target_min"
+                android:layout_height="@dimen/notify_touch_target_min"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/quick_item_clear_due"
+                android:src="@drawable/ic_quick_clear"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/quickReminder"
+                style="@style/Widget.Notify.SheetAction"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:minHeight="@dimen/notify_touch_target_min"
+                android:paddingHorizontal="@dimen/notify_space_sm"
+                android:text="@string/item_edit_add_reminder"
+                app:icon="@drawable/ic_today"
+                app:iconSize="22dp" />
+
+            <ImageButton
+                android:id="@+id/quickClearReminder"
+                android:layout_width="@dimen/notify_touch_target_min"
+                android:layout_height="@dimen/notify_touch_target_min"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/quick_item_clear_reminder"
+                android:src="@drawable/ic_quick_clear"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/quickStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/notify_space_xs"
+            android:accessibilityLiveRegion="polite"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorError"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/notify_space_md"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/quickFullEdit"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:enabled="false"
+                android:minHeight="@dimen/notify_touch_target_min"
+                android:paddingHorizontal="@dimen/notify_space_sm"
+                android:text="@string/quick_item_full" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/quickSave"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/notify_space_sm"
+                android:layout_weight="1"
+                android:enabled="false"
+                android:minHeight="@dimen/notify_touch_target_min"
+                android:paddingHorizontal="@dimen/notify_space_sm"
+                android:text="@string/item_edit_save" />
+        </LinearLayout>
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>

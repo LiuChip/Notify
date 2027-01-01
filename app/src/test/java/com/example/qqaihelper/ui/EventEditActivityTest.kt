@@ -68,6 +68,35 @@ class EventEditActivityTest {
     }
 
     @Test
+    fun archiveCanBeReversedAndRenamingTheEmptyEventKeepsItsIdentity() {
+        val graph = HomeActivity.graphFor(context)
+        val id = graph.events.createManual("Project", null, null, graph.clock.now())
+        val controller = Robolectric.buildActivity(EventEditActivity::class.java, EventEditActivity.newIntent(context, id)).setup()
+        try {
+            val activity = controller.get()
+            val archive = activity.button(R.id.eventEditArchive)
+            val moveIn = activity.button(R.id.eventEditMoveIn)
+            await { moveIn.isEnabled }
+            archive.performClick()
+            await { archive.isEnabled && archive.text == activity.getString(R.string.event_edit_unarchive) }
+            assertEquals("archived", graph.events.get(id)?.status)
+            assertEquals(false, moveIn.isEnabled)
+            archive.performClick()
+            await { moveIn.isEnabled }
+            assertEquals("active", graph.events.get(id)?.status)
+            activity.findViewById<TextInputEditText>(R.id.eventEditTitle).setText("New name")
+            activity.button(R.id.eventEditSave).performClick()
+            await { activity.isFinishing }
+            val renamed = graph.events.listWithSummary().single()
+            assertEquals(id, renamed.id)
+            assertEquals("New name", renamed.title)
+            assertEquals(0, renamed.itemCount)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun moveSelectionSurvivesViewModelRecreation() {
         val graph = HomeActivity.graphFor(context)
         val now = graph.clock.now()
@@ -88,6 +117,12 @@ class EventEditActivityTest {
             assertEquals(eventId, graph.items.get(first)?.eventId)
             assertEquals(eventId, graph.items.get(second)?.eventId)
             assertEquals(2, graph.events.getSummary(eventId)?.itemCount)
+            restored.undoMove()
+            await { !restored.state.value.working }
+            assertEquals(null, restored.state.value.undo)
+            assertEquals(0, restored.state.value.itemCount)
+            assertEquals(null, graph.items.get(first)?.eventId)
+            assertEquals(null, graph.items.get(second)?.eventId)
         } finally {
             controller.destroy()
         }

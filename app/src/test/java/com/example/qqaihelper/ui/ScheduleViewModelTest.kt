@@ -60,6 +60,109 @@ class ScheduleViewModelTest {
     }
 
     @Test
+    fun emptyActiveGroupsRemainSelectableAndSearchIntersectsTheSelectedFilter() {
+        val empty = graph.events.createManual("Empty", null, null, NOW)
+        val project = graph.events.createManual("Course", null, null, NOW)
+        val hidden = graph.events.createManual("Old", null, null, NOW)
+        graph.events.archive(hidden, NOW)
+        val trigger = ScheduleTime.iso(NOW)
+        val report = graph.items.create(item("Report", project).copy(type = ItemType.TASK), NOW,
+            listOf(ReminderStore.Spec(trigger), ReminderStore.Spec(trigger)))
+        val next = graph.items.create(item("Class", project), NOW)
+        val historical = graph.items.create(item("Report archive", null).copy(
+            type = ItemType.TASK, due = trigger, dueAt = trigger, done = true
+        ), NOW)
+        val memo = graph.items.create(item("Report memo", null).copy(type = ItemType.MEMO), NOW)
+
+        viewModel.loadSchedule()
+        val state = awaitState()
+        assertEquals(listOf(empty, project), state.activeEvents.map { it.id })
+        assertTrue(state.homeItems(empty).isEmpty())
+        assertEquals(listOf(report, next), state.homeItems(project).map { it.id })
+        assertEquals(listOf(report), state.homeItems(HOME_TODAY).map { it.id })
+        assertEquals(listOf(trigger), state.todayReminders[report])
+        assertEquals(ScheduleTime.iso(FUTURE), state.homeItems(HOME_TODAY).single().dueAt)
+
+        viewModel.search("Report")
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+        awaitCondition { viewModel.uiState.value?.searchResults != null }
+        val filtered = awaitState()
+        assertEquals(listOf(empty, project), filtered.activeEvents.map { it.id })
+        assertEquals(listOf(report), filtered.homeItems(project).map { it.id })
+        assertEquals(listOf(report), filtered.homeItems(HOME_TODAY, priority = true).map { it.id })
+        assertEquals(setOf(report, historical, memo), filtered.homeItems().map { it.id }.toSet())
+    }
+
+    @Test
+    fun todayIncludesDeliveredAndRecurringRemindersAfterReopeningUntilLocalMidnight() {
+        val zone = ZoneId.systemDefault()
+        val time = Instant.ofEpochMilli(NOW).atZone(zone)
+        val midnight = time.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val trigger = ScheduleTime.iso(NOW)
+        val db = graph.helper.writableDatabase
+        val recurring = graph.items.create(item("Daily", null).copy(type = ItemType.TASK, dueAt = null), NOW,
+            listOf(ReminderStore.Spec(trigger, recurrenceRule = "FREQ=DAILY", localTime = time.toLocalTime().toString())))
+        val delivered = graph.items.create(item("One-off", null).copy(type = ItemType.TASK, dueAt = null), NOW,
+            listOf(ReminderStore.Spec(trigger)))
+        for (id in listOf(recurring, delivered)) {
+            val row = ReminderStore.list(db, id).single()
+            assertNotNull(ReminderStore.consumeDue(db, row.id, NOW, NOW, zone, id))
+            assertNull(ReminderStore.consumeDue(db, row.id, NOW, NOW, zone, id))
+        }
+        val next = ReminderStore.list(db, recurring).single()
+        assertTrue(next.triggerAt >= ScheduleTime.iso(midnight))
+        assertEquals("scheduled", next.status)
+        assertEquals("delivered", ReminderStore.list(db, delivered).single().status)
+        graph.close()
+        graph = AppGraph(context, FixedClock(NOW))
+        viewModel = ScheduleViewModel(graph)
+        viewModel.loadSchedule()
+        val state = awaitState()
+        assertEquals(setOf(recurring, delivered), state.homeItems(HOME_TODAY).map { it.id }.toSet())
+        assertEquals(listOf(trigger), state.todayReminders[recurring])
+        assertEquals(listOf(trigger), state.todayReminders[delivered])
+
+        graph.close()
+        graph = AppGraph(context, FixedClock(midnight))
+        viewModel = ScheduleViewModel(graph)
+        viewModel.loadSchedule()
+        val tomorrow = awaitState()
+        assertEquals(listOf(recurring), tomorrow.homeItems(HOME_TODAY).map { it.id })
+        assertEquals(listOf(next.triggerAt), tomorrow.todayReminders[recurring])
+    }
+
+    @Test
+    fun reminderWindowIsHalfOpenAndOnlyVisibleActiveRemindersCount() {
+        val zone = ZoneId.systemDefault()
+        val day = Instant.ofEpochMilli(NOW).atZone(zone).toLocalDate()
+        val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val future = ScheduleTime.iso(end + 1_000L)
+        val row = item("Task", null).copy(type = ItemType.TASK, due = future, dueAt = future)
+        val id = graph.items.create(row, NOW)
+        val db = graph.helper.writableDatabase
+        for (at in listOf(start - 1, end, end - 1, start, start)) {
+            ReminderStore.create(db, id, ReminderStore.Spec(ScheduleTime.iso(at)))
+        }
+        val canceled = graph.items.create(row, NOW)
+        ReminderStore.cancel(db, ReminderStore.create(db, canceled, ReminderStore.Spec(ScheduleTime.iso(NOW))))
+        val failed = graph.items.create(row, NOW)
+        ReminderStore.markFailed(db, ReminderStore.create(db, failed, ReminderStore.Spec(ScheduleTime.iso(NOW))))
+        val archived = graph.events.createManual("Old", null, null, NOW)
+        graph.items.create(row.copy(eventId = archived), NOW, listOf(ReminderStore.Spec(ScheduleTime.iso(NOW))))
+        graph.events.archive(archived, NOW)
+        val past = ScheduleTime.iso(NOW - 1)
+        graph.items.create(row.copy(type = ItemType.SCHEDULE, due = past, dueAt = past), NOW,
+            listOf(ReminderStore.Spec(ScheduleTime.iso(NOW))))
+
+        viewModel.loadSchedule()
+        val state = awaitState()
+        assertEquals(listOf(id), state.homeItems(HOME_TODAY).map { it.id })
+        assertEquals(listOf(ScheduleTime.iso(start), ScheduleTime.iso(end - 1)), state.todayReminders[id])
+        assertTrue(canceled !in state.todayReminders && failed !in state.todayReminders)
+    }
+
+    @Test
     fun groupsEffectiveItemsUnderTwoEventsAndUncategorizedContainer() {
         val firstEvent = graph.events.create(event("Trip"), NOW)
         val secondEvent = graph.events.create(event("Work"), NOW)

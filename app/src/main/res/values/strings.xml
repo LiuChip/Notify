@@ -47,7 +47,7 @@
 
     <!-- ================ 五栏导航（Issue #12） ================ -->
     <string name="tab_schedule">日程</string>
-    <string name="tab_chat">AI 对话</string>
+    <string name="tab_chat">对话</string>
     <string name="draft_inbox_empty">暂无待确认草稿</string>
     <string name="draft_accept">确认</string>
     <string name="draft_dismiss">忽略</string>

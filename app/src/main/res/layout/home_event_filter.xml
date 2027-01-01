@@ -1,0 +1,3 @@
+<com.google.android.material.button.MaterialButton xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Widget.Notify.Filter"
+    android:maxWidth="220dp" />

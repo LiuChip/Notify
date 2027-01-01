@@ -74,6 +74,7 @@ class EventEditActivity : AppCompatActivity() {
         findViewById<View>(R.id.eventEditMoveIn).setOnClickListener { viewModel.showMove(EventActionsViewModel.MoveDirection.IN) }
         findViewById<View>(R.id.eventEditMoveOut).setOnClickListener { viewModel.showMove(EventActionsViewModel.MoveDirection.OUT) }
         findViewById<View>(R.id.eventEditApplyMove).setOnClickListener { viewModel.applyMove() }
+        findViewById<View>(R.id.eventEditUndoMove).setOnClickListener { viewModel.undoMove() }
         findViewById<TextInputEditText>(R.id.eventEditTitle).doAfterTextChanged {
             if (!rendering) viewModel.setTitle(it?.toString().orEmpty())
         }
@@ -122,6 +123,7 @@ class EventEditActivity : AppCompatActivity() {
                 EventActionsViewModel.Error.DATE_RANGE -> R.string.event_edit_error_range
                 EventActionsViewModel.Error.SAVE -> R.string.event_edit_error_save
                 EventActionsViewModel.Error.MOVE -> R.string.event_edit_error_move
+                EventActionsViewModel.Error.UNDO -> R.string.event_undo_conflict
                 EventActionsViewModel.Error.STATUS -> R.string.event_edit_error_status
                 EventActionsViewModel.Error.REMINDER -> R.string.event_edit_reminder_warning
                 EventActionsViewModel.Error.TITLE -> null // Rendered on the field.
@@ -162,7 +164,18 @@ class EventEditActivity : AppCompatActivity() {
                 isEnabled = enabled
                 setText(if (state.archived) R.string.event_edit_unarchive else R.string.event_edit_archive)
             }
-            findViewById<View>(R.id.eventEditMoveIn).isEnabled = enabled
+            findViewById<View>(R.id.eventEditMoveIn).isEnabled = enabled && !state.archived
+            findViewById<View>(R.id.eventEditNewHint).isVisible = eventId == null
+            findViewById<TextView>(R.id.eventEditArchiveEffect).setText(
+                if (state.archived) R.string.event_archived_effect else R.string.event_archive_effect
+            )
+            findViewById<MaterialButton>(R.id.eventEditUndoMove).apply {
+                isVisible = state.undo != null
+                isEnabled = enabled
+                state.undo?.let {
+                    text = resources.getQuantityString(R.plurals.event_undo_batch, it.sources.size, it.sources.size)
+                }
+            }
             findViewById<View>(R.id.eventEditMoveOut).isEnabled = enabled && state.itemCount > 0
         } finally {
             rendering = false

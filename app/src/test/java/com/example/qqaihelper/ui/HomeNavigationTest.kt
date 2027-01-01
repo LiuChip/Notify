@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Parcelable
+import android.view.View
+import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ActivityScenario
@@ -13,6 +15,7 @@ import com.example.qqaihelper.parseSharedInput
 import com.example.qqaihelper.R
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,16 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/**
- * 五栏 XML 导航壳与 DayNight（Robolectric）。
- *
- * 行为契约见 GitHub Issue #12 和应用的 Material 3 主题资源：
- * - HomeActivity 是纯导航壳：BottomNavigationView 恰好五项 today/schedule/chat/tools/settings；
- * - 点击切换 fragmentContainer 内的 Fragment（按 tag，不叠加重复）；
- * - 默认选中 today；重建（配置变更）后保留选中项；
- * - 主题 values 与 values-night 均以 Theme.Material3.DayNight.NoActionBar 为 parent：
- *   日间解析浅色 Material3 调色板、夜间解析深色调色板（colorPrimary 必须不同）。
- */
+/** The schedule owns Today as a filter. Its four peers share one navigation stack. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26, 35])
 class HomeNavigationTest {
@@ -97,16 +91,14 @@ class HomeNavigationTest {
     }
 
     @Test
-    fun bottomNavHasExactlyFiveTabsInDeclaredOrder() {
+    fun bottomNavHasExactlyFourTabsInDeclaredOrder() {
         launchHome().use { scenario ->
             scenario.onActivity { activity ->
                 val menu = bottomNavOf(activity).menu
-                assertEquals(5, menu.size())
-                assertEquals(R.id.today, menu.getItem(0).itemId)
-                assertEquals(R.id.schedule, menu.getItem(1).itemId)
-                assertEquals(R.id.chat, menu.getItem(2).itemId)
-                assertEquals(R.id.tools, menu.getItem(3).itemId)
-                assertEquals(R.id.settings, menu.getItem(4).itemId)
+                assertEquals(
+                    listOf(R.id.schedule, R.id.chat, R.id.tools, R.id.settings),
+                    (0 until menu.size()).map { menu.getItem(it).itemId },
+                )
             }
         }
     }
@@ -114,49 +106,48 @@ class HomeNavigationTest {
     @Test
     @Config(sdk = [35], qualifiers = "zh")
     fun tabsUseChineseDefaultLabels() {
-        launchHome().use { scenario ->
-            scenario.onActivity { activity ->
-                val menu = bottomNavOf(activity).menu
-                assertEquals("今日", menu.getItem(0).title.toString())
-                assertEquals("日程", menu.getItem(1).title.toString())
-                assertEquals("AI 对话", menu.getItem(2).title.toString())
-                assertEquals("工具", menu.getItem(3).title.toString())
-                assertEquals("设置", menu.getItem(4).title.toString())
-                assertEquals(menu.getItem(0).title, activity.findViewById<android.widget.TextView>(R.id.todayTitle).text)
-                assertTrue(activity.findViewById<android.widget.TextView>(R.id.todaySummary).text.startsWith("今天"))
-            }
-        }
+        assertLabels(listOf("日程", "对话", "工具", "设置"), "全部", "今日")
     }
 
     @Test
     @Config(sdk = [35], qualifiers = "en")
     fun tabsUseEnglishLabels() {
+        assertLabels(listOf("Schedule", "Chat", "Tools", "Settings"), "All", "Today")
+    }
+
+    private fun assertLabels(tabs: List<String>, all: String, today: String) {
         launchHome().use { scenario ->
             scenario.onActivity { activity ->
+                activity.supportFragmentManager.executePendingTransactions()
                 val menu = bottomNavOf(activity).menu
-                assertEquals("Today", menu.getItem(0).title.toString())
-                assertEquals("Schedule", menu.getItem(1).title.toString())
-                assertEquals("AI Chat", menu.getItem(2).title.toString())
-                assertEquals("Tools", menu.getItem(3).title.toString())
-                assertEquals("Settings", menu.getItem(4).title.toString())
-                assertEquals(menu.getItem(0).title, activity.findViewById<android.widget.TextView>(R.id.todayTitle).text)
-                assertTrue(activity.findViewById<android.widget.TextView>(R.id.todaySummary).text.startsWith("Today"))
+                assertEquals(tabs, (0 until menu.size()).map { menu.getItem(it).title.toString() })
+                assertEquals(tabs.first(), activity.findViewById<TextView>(R.id.scheduleHeading).text.toString())
+                assertEquals(all, activity.findViewById<TextView>(R.id.filterAll).text.toString())
+                assertEquals(today, activity.findViewById<TextView>(R.id.filterToday).text.toString())
             }
         }
     }
 
     @Test
-    fun launchSelectsTodayTabAndFragmentByDefault() {
+    fun launchSelectsTodayInsideScheduleAndSwitchesFiltersWithoutNavigation() {
         launchHome().use { scenario ->
             scenario.onActivity { activity ->
-                assertEquals(R.id.today, bottomNavOf(activity).selectedItemId)
-                fragmentActivityOf(activity).supportFragmentManager.executePendingTransactions()
-                val fragment = currentFragment(activity)
-                assertTrue(
-                    "expected ScheduleFragment but was $fragment",
-                    fragment is TodayFragment
-                )
-                assertEquals(1, fragmentActivityOf(activity).supportFragmentManager.fragments.size)
+                activity.supportFragmentManager.executePendingTransactions()
+                val schedule = currentFragment(activity)
+                assertTrue(schedule is ScheduleFragment)
+                val all = activity.findViewById<View>(R.id.filterAll)
+                val today = activity.findViewById<View>(R.id.filterToday)
+                assertTrue(today.isSelected)
+                assertFalse(all.isSelected)
+                assertTrue(all.performClick())
+                assertTrue(all.isSelected)
+                assertFalse(today.isSelected)
+                assertTrue(today.performClick())
+                assertTrue(today.isSelected)
+                assertFalse(all.isSelected)
+                assertEquals(R.id.schedule, bottomNavOf(activity).selectedItemId)
+                assertEquals(schedule, currentFragment(activity))
+                assertEquals(1, activity.supportFragmentManager.fragments.size)
             }
         }
     }
@@ -167,14 +158,13 @@ class HomeNavigationTest {
             scenario.onActivity { activity ->
                 val nav = bottomNavOf(activity)
                 fragmentActivityOf(activity).supportFragmentManager.executePendingTransactions()
-                assertTrue(currentFragment(activity) is TodayFragment)
+                assertTrue(currentFragment(activity) is ScheduleFragment)
 
                 val expected: List<Pair<Int, Class<out Fragment>>> = listOf(
-                    R.id.schedule to ScheduleFragment::class.java,
                     R.id.chat to ConversationFragment::class.java,
                     R.id.tools to ToolsFragment::class.java,
                     R.id.settings to SettingsFragment::class.java,
-                    R.id.today to TodayFragment::class.java
+                    R.id.schedule to ScheduleFragment::class.java,
                 )
                 for ((tabId, fragmentClass) in expected) {
                     nav.selectedItemId = tabId

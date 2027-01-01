@@ -525,13 +525,11 @@ class TextInputIntegrationTest {
         ).itemIds.single()
         assertNotNull(pendingAlarm(itemId))
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            awaitAllFilterCard(scenario)
             scenario.onActivity { activity ->
                 val list = activity.findViewById<RecyclerView>(R.id.scheduleList)
                 assertEquals("真实生产条目应先显示在日程页", 1, list.adapter?.itemCount)
-                val eventHolder = list.findViewHolderForAdapterPosition(0)!!
-                val eventItems = eventHolder.itemView.findViewById<RecyclerView>(R.id.eventItems)
-                val itemHolder = eventItems.findViewHolderForAdapterPosition(0)!!
+                val itemHolder = requireNotNull(list.findViewHolderForAdapterPosition(0))
                 // CheckBox.performClick() 不切换 checked；必须真实改变状态才触发监听器。
                 itemHolder.itemView.findViewById<android.widget.CheckBox>(R.id.scheduleItemDone).isChecked = true
             }
@@ -565,7 +563,7 @@ class TextInputIntegrationTest {
         assertNotNull("AppGraph 的真实 ReminderScheduler 应注册 Alarm", pendingAlarm(itemId))
 
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            awaitAllFilterCard(scenario)
             scenario.onActivity { activity ->
                 activity.supportFragmentManager.fragments.filterIsInstance<ScheduleFragment>().single()
                 assertEquals(1, activity.findViewById<RecyclerView>(R.id.scheduleList).adapter?.itemCount)
@@ -573,7 +571,13 @@ class TextInputIntegrationTest {
                 // 该模拟器的 Espresso 坐标注入不会调用此 MaterialButton 的 OnClickListener。
                 assertTrue(
                     "页面撤销按钮必须成功分发点击",
-                    activity.findViewById<MaterialButton>(R.id.scheduleUndoAi).performClick()
+                    activity.run {
+                        findViewById<android.view.View>(R.id.homeMore).performClick()
+                        val manager = supportFragmentManager.findFragmentById(R.id.fragmentContainer)!!.childFragmentManager
+                        manager.executePendingTransactions()
+                        val sheet = manager.fragments.filterIsInstance<com.example.qqaihelper.ui.ScheduleActionsSheet>().single()
+                        sheet.requireView().findViewById<android.view.View>(R.id.scheduleUndoAi).performClick()
+                    }
                 )
             }
             awaitScheduleUndo(itemId)
@@ -582,6 +586,21 @@ class TextInputIntegrationTest {
         assertNull("Schedule 按钮撤销必须取消本批闹钟", pendingAlarm(itemId))
         assertNotNull("Schedule 按钮撤销必须软删 item", graph.items.get(itemId)?.deletedAt)
         assertTrue("撤销后列表数据源不应再返回该 item", graph.items.queryEffective(graph.clock.now()).none { it.id == itemId })
+    }
+
+    private fun awaitAllFilterCard(scenario: ActivityScenario<HomeActivity>) {
+        scenario.onActivity { it.findViewById<android.view.View>(R.id.filterAll).performClick() }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (System.nanoTime() < deadline) {
+            var bound = false
+            scenario.onActivity { activity ->
+                val list = activity.findViewById<RecyclerView>(R.id.scheduleList)
+                bound = list.findViewHolderForAdapterPosition(0) != null
+            }
+            if (bound) return
+            Thread.sleep(50)
+        }
+        error("The All filter did not bind the saved item")
     }
 
     private fun awaitScheduleUndo(itemId: Long) {

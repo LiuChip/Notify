@@ -1,0 +1,29 @@
+<resources>
+    <string name="home_all">全部</string>
+    <string name="home_date">选择日期范围</string>
+    <string name="home_today">今天</string>
+    <string name="home_tomorrow">明天</string>
+    <string name="home_yesterday">昨天</string>
+    <string name="home_overdue">已逾期</string>
+    <string name="home_deadline">%1$s 截止</string>
+    <string name="home_reminder">今天 %1$s 提醒</string>
+    <string name="home_undated">无截止日期</string>
+    <string name="home_list">切换为优先级列表</string>
+    <string name="home_grid">切换为双栏卡片</string>
+    <string name="home_search">搜索日程、待办和备忘</string>
+    <string name="home_more">更多操作</string>
+    <string name="home_review">明日预览与回顾</string>
+    <string name="home_history">查看历史事项</string>
+    <string name="home_group">新建事件分组</string>
+    <string name="home_edit_group">管理「%1$s」</string>
+    <string name="home_full_edit">完整新建</string>
+    <string name="home_today_empty">今天暂无安排</string>
+    <string name="home_group_empty">这个分组还没有事项</string>
+    <string name="home_active_dates">清除日期筛选</string>
+    <string name="home_tools">日程操作</string>
+    <string name="home_clock">%1$s  %2$s</string>
+    <string name="home_add">快速新建</string>
+    <string name="home_archives">已归档的事件</string>
+    <string name="home_no_archives">暂时没有已归档的事件</string>
+    <string name="home_multiple_reminders">提醒 %1$s</string>
+</resources>

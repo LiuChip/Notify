@@ -202,7 +202,13 @@ class OrganizeProductionIntegrationTest {
                         assertEquals("Confirmation $phase, model requests=${server.requestCount}", true, ready)
                     }
                     scenario.onActivity { activity ->
-                        activity.findViewById<View>(R.id.scheduleOrganize).performClick()
+                        activity.run {
+                        findViewById<android.view.View>(R.id.homeMore).performClick()
+                        val manager = supportFragmentManager.findFragmentById(R.id.fragmentContainer)!!.childFragmentManager
+                        manager.executePendingTransactions()
+                        val sheet = manager.fragments.filterIsInstance<com.example.qqaihelper.ui.ScheduleActionsSheet>().single()
+                        sheet.requireView().findViewById<android.view.View>(R.id.scheduleOrganize).performClick()
+                    }
                         activity.supportFragmentManager.findFragmentById(R.id.fragmentContainer)!!
                             .childFragmentManager.executePendingTransactions()
                     }

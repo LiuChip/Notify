@@ -486,21 +486,17 @@ class ItemEditIntegrationTest {
 
     @Test
     fun scheduleRowAndInferredBadgeOpenTheSameEditorInDifferentModes() {
-        val original = createItem()
+        val original = createItem(dueMillis = System.currentTimeMillis() + day)
         org.robolectric.Robolectric.buildActivity(com.example.qqaihelper.HomeActivity::class.java).setup().use { controller ->
             val home = controller.get()
-            home.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(com.example.qqaihelper.R.id.bottomNav)
-                .selectedItemId = com.example.qqaihelper.R.id.schedule
             home.supportFragmentManager.executePendingTransactions()
+            home.findViewById<android.view.View>(com.example.qqaihelper.R.id.filterAll).performClick()
             val outer = home.findViewById<androidx.recyclerview.widget.RecyclerView>(com.example.qqaihelper.R.id.scheduleList)
-            val events = outer.adapter as com.example.qqaihelper.ui.ScheduleAdapter
-            await { events.itemCount == 1 }
-            // Bind a real group and its row through the ScheduleFragment's adapter and callbacks.
-            val eventHolder = events.onCreateViewHolder(outer, 0).also { events.onBindViewHolder(it, 0) }
-            val inner = eventHolder.itemView.findViewById<androidx.recyclerview.widget.RecyclerView>(com.example.qqaihelper.R.id.eventItems)
-            val items = inner.adapter as com.example.qqaihelper.ui.ScheduleItemAdapter
-            await { items.itemCount == 1 }
-            val row = items.onCreateViewHolder(inner, 0).also { items.onBindViewHolder(it, 0) }.itemView
+            val cards = outer.adapter as com.example.qqaihelper.ui.HomeCards
+            await { cards.itemCount == 1 }
+            assertEquals(original.id, cards.getItemId(0))
+            val row = cards.onCreateViewHolder(outer, cards.getItemViewType(0))
+                .also { cards.onBindViewHolder(it, 0) }.itemView
             val badge = row.findViewById<android.view.View>(com.example.qqaihelper.R.id.scheduleItemInferred)
             fun assertEditorIntent(confirm: Boolean) {
                 val opened = requireNotNull(shadowOf(home).nextStartedActivity)
@@ -751,10 +747,10 @@ class ItemEditIntegrationTest {
     private fun open(id: Long, state: SavedStateHandle = SavedStateHandle()): ItemEditViewModel =
         ItemEditViewModel(graph, id, state).also { editor -> await { editor.state.value.draft != null } }
 
-    private fun createItem(): Item {
+    private fun createItem(dueMillis: Long = now + day): Item {
         val item = Item(
             id = 0, eventId = null, type = ItemType.MEMO, title = "Travel",
-            due = ScheduleTime.iso(now + day), dueInferred = true, dueRaw = "soon",
+            due = ScheduleTime.iso(dueMillis), dueInferred = true, dueRaw = "soon",
             nextOccurrence = null, rrule = null, done = false, content = "Original content",
             sourceItems = "[42]", mergedInto = null, deletedAt = null,
             sourceApp = "chat", sourceSender = "sender", importance = "high",

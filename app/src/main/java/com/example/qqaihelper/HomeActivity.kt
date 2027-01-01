@@ -21,7 +21,6 @@ import com.example.qqaihelper.ui.ConversationFragment
 import com.example.qqaihelper.ui.ScheduleFragment
 import com.example.qqaihelper.ui.SettingsFragment
 import com.example.qqaihelper.ui.ToolsFragment
-import com.example.qqaihelper.ui.TodayFragment
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import kotlinx.coroutines.launch
 
@@ -93,7 +92,12 @@ class HomeActivity : BaseActivity() {
 
         val bottomNav = findViewById<BottomNavigationView>(R.id.bottomNav)
         val shared = savedInstanceState == null && handleShareIntent(intent)
-        val selectedTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, R.id.today) ?: if (shared) R.id.chat else R.id.today
+        val previousTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, R.id.schedule)
+        val selectedTab = when {
+            shared -> R.id.chat
+            previousTab != null && bottomNav.menu.findItem(previousTab) != null -> previousTab
+            else -> R.id.schedule
+        }
         // The root already reserves the system navigation area.
         ViewCompat.setOnApplyWindowInsetsListener(bottomNav) { _, insets -> insets }
         bottomNav.isItemActiveIndicatorEnabled = false
@@ -136,7 +140,7 @@ class HomeActivity : BaseActivity() {
 
     /**
      * 以 tag 替换容器内 fragment：同一栏重复选择不叠加、不重建视图；
-     * 不加入回栈——底部五栏是平级导航，返回键应直接退出应用。
+     * 不加入回栈——底部四栏是平级导航，返回键应直接退出应用。
      */
     private fun showFragment(fragment: Fragment) {
         if (supportFragmentManager.findFragmentById(R.id.fragmentContainer)?.javaClass == fragment.javaClass) return
@@ -147,7 +151,6 @@ class HomeActivity : BaseActivity() {
     }
 
     private fun fragmentFor(itemId: Int): Fragment = when (itemId) {
-        R.id.today -> TodayFragment()
         R.id.schedule -> ScheduleFragment()
         R.id.chat -> ConversationFragment()
         R.id.tools -> ToolsFragment()

@@ -7,7 +7,10 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
-import androidx.fragment.app.Fragment
+import android.content.DialogInterface
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -25,8 +28,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Focused Today surface. It switches to tomorrow only when no open item is due today. */
-class TodayFragment : Fragment() {
+/** Tomorrow and reviews are kept outside the Today filter so their entries never mix. */
+class TodayFragment : BottomSheetDialogFragment() {
+    override fun onStart() {
+        super.onStart()
+        (dialog as? BottomSheetDialog)?.behavior?.state = BottomSheetBehavior.STATE_EXPANDED
+    }
+
+    override fun onDismiss(dialog: DialogInterface) {
+        if (isAdded) parentFragmentManager.setFragmentResult("reviews_closed", Bundle.EMPTY)
+        super.onDismiss(dialog)
+    }
+
     private val graph by lazy { HomeActivity.graphFor(requireContext().applicationContext) }
     private val viewModel: ScheduleViewModel by lazy {
         ViewModelProvider(this, object : ViewModelProvider.Factory {
@@ -42,6 +55,7 @@ class TodayFragment : Fragment() {
         inflater.inflate(R.layout.fragment_today, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        view.findViewById<TextView>(R.id.todayTitle).setText(R.string.home_review)
         val header = TodayHeader(view) { viewModel.loadSchedule() }
         val adapter = TodayCards(viewModel::setDone) { id, confirmInferred ->
             editItemLauncher.launch(ItemEditActivity.createIntent(requireContext(), id, confirmInferred))
@@ -75,7 +89,9 @@ class TodayFragment : Fragment() {
                     todayAgenda(state.events, history.orEmpty(), now, zone) to (history != null)
                 }
                 header.showAgenda(agenda, available)
-                adapter.submitList(agenda.cards(resources, available))
+                // Keep the review counts, but only tomorrow's entries belong in this panel.
+                adapter.submitList(agenda.copy(today = emptyList(), earlier = emptyList()).cards(resources, available))
+                view.findViewById<TextView>(R.id.todaySummary).isVisible = !available
                 // Refresh at the next schedule end or local midnight. Overdue tasks stay visible.
                 val nextEnd = agenda.today.asSequence().filter { it.type == ItemType.SCHEDULE }
                     .mapNotNull { it.nextOccurrence ?: it.dueAt }

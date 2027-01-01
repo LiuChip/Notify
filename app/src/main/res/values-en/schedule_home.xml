@@ -1,0 +1,29 @@
+<resources>
+    <string name="home_all">All</string>
+    <string name="home_date">Choose date range</string>
+    <string name="home_today">Today</string>
+    <string name="home_tomorrow">Tomorrow</string>
+    <string name="home_yesterday">Yesterday</string>
+    <string name="home_overdue">Overdue</string>
+    <string name="home_deadline">Due %1$s</string>
+    <string name="home_reminder">Reminder today %1$s</string>
+    <string name="home_undated">No deadline</string>
+    <string name="home_list">Show priority list</string>
+    <string name="home_grid">Show cards</string>
+    <string name="home_search">Search schedules, tasks and notes</string>
+    <string name="home_more">More options</string>
+    <string name="home_review">Tomorrow and reviews</string>
+    <string name="home_history">View past items</string>
+    <string name="home_group">New event group</string>
+    <string name="home_edit_group">Manage %1$s</string>
+    <string name="home_full_edit">New item with details</string>
+    <string name="home_today_empty">Nothing planned for today</string>
+    <string name="home_group_empty">No items in this group yet</string>
+    <string name="home_active_dates">Clear date filter</string>
+    <string name="home_tools">Schedule actions</string>
+    <string name="home_clock">%1$s  %2$s</string>
+    <string name="home_add">Quick add</string>
+    <string name="home_archives">Archived groups</string>
+    <string name="home_no_archives">No archived groups yet</string>
+    <string name="home_multiple_reminders">Reminders %1$s</string>
+</resources>

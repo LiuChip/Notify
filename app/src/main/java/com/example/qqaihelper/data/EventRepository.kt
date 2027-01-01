@@ -104,6 +104,14 @@ class EventRepository(private val helper: SQLiteOpenHelper) {
     internal fun moveSelectedItems(sources: Map<Long, Long?>, destinationEventId: Long?, now: Long): MoveResult =
         moveItems(sources.keys, destinationEventId, now, "event_move_item", sources)
 
+    /** Restore only membership. A subsequent move or removal invalidates the entire undo. */
+    internal fun undoMove(sources: Map<Long, Long?>, destinationEventId: Long?, now: Long): MoveResult =
+        moveItems(
+            sources.keys, null, now, "event_undo_move",
+            expectedSources = sources.mapValues { destinationEventId },
+            restoreDestinations = sources,
+        )
+
     /** 手动归档（用户覆盖自动判定）。 */
     fun archive(id: Long, now: Long) {
         setArchived(id, true, now)
@@ -120,6 +128,12 @@ class EventRepository(private val helper: SQLiteOpenHelper) {
         ContentValues().apply { put("status", if (archived) "archived" else "active") },
         updateReminders = true
     )
+
+    /** Empty manual groups belong on the filter strip even before their first item. */
+    internal fun listActive(): List<Event> =
+        helper.readableDatabase.rawQuery("SELECT * FROM event WHERE status = 'active' ORDER BY id", null).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(mapEvent(cursor)) }
+        }
 
     /** 全部事件的汇总行（日程页分组数据源），按 id 排序。 */
     fun listWithSummary(): List<EventSummary> =
@@ -188,17 +202,22 @@ class EventRepository(private val helper: SQLiteOpenHelper) {
     }
 
     private fun moveItems(
-        itemIds: Collection<Long>, destinationEventId: Long?, now: Long, action: String,
-        expectedSources: Map<Long, Long?>?
+        itemIds: Collection<Long>, commonDestination: Long?, now: Long, action: String,
+        expectedSources: Map<Long, Long?>?,
+        restoreDestinations: Map<Long, Long?>? = null,
     ): MoveResult {
         if (itemIds.isEmpty()) return MoveResult(emptySet(), emptySet())
         val db = helper.writableDatabase
         val timestamp = ScheduleTime.iso(now)
         return db.inTransaction {
+            // A fresh selection may only enter an active group. Undo restores each previous
+            // membership, including groups automatically archived by the original move.
+            if (expectedSources != null && commonDestination != null) {
+                check(get(commonDestination)?.status == "active") { "The destination event is no longer active" }
+            }
             val affectedEvents = mutableSetOf<Long>()
             val movedItems = mutableSetOf<Long>()
             val values = ContentValues().apply {
-                put("event_id", destinationEventId)
                 put("ai_created", 0)
                 put("updated_at", timestamp)
             }
@@ -208,7 +227,11 @@ class EventRepository(private val helper: SQLiteOpenHelper) {
                 if (expectedSources != null) {
                     check(sourceEventId == expectedSources.getValue(itemId)) { "Item $itemId changed event while editing" }
                 }
+                val destinationEventId = if (restoreDestinations == null) {
+                    commonDestination
+                } else restoreDestinations.getValue(itemId)
                 if (sourceEventId == destinationEventId) continue
+                values.put("event_id", destinationEventId)
                 val updated = db.update("item", values, "id = ? AND $MOVABLE_ITEM", arrayOf(itemId.toString()))
                 check(updated == 1) { "Item $itemId no longer available to move" }
                 val tx = transactionId ?: beginAudit(db, timestamp).also { transactionId = it }

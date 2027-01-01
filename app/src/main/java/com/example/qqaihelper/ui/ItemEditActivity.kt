@@ -58,6 +58,8 @@ class ItemEditActivity : AppCompatActivity() {
                     HomeActivity.graphFor(this@ItemEditActivity), itemId, createSavedStateHandle(), zone,
                     intent.getLongExtra(EXTRA_DRAFT_ID, 0L).takeIf { it > 0 },
                     intent.getLongExtra(EXTRA_CHANGE_TARGET, 0L).takeIf { it > 0 },
+                    initialEventId = intent.getLongExtra(EXTRA_EVENT_ID, 0L).takeIf { it > 0 },
+                    initialDraft = intent.getBundleExtra(EXTRA_INITIAL_DRAFT)?.toItemEditDraft(),
                 )
             }
         }
@@ -156,7 +158,13 @@ class ItemEditActivity : AppCompatActivity() {
                         if (state.reminderFailed) {
                             Toast.makeText(this@ItemEditActivity, R.string.item_edit_reminder_failed, Toast.LENGTH_LONG).show()
                         }
-                        setResult(RESULT_OK, Intent().putExtra(EXTRA_ITEM_ID, requireNotNull(state.savedItemId)))
+                        setResult(RESULT_OK, Intent().apply {
+                            putExtra(EXTRA_ITEM_ID, requireNotNull(state.savedItemId))
+                            state.savedMove?.let {
+                                putExtra(EXTRA_MOVED_FROM, it.from ?: 0L)
+                                putExtra(EXTRA_MOVED_TO, it.to ?: 0L)
+                            }
+                        })
                         finish()
                     } else {
                         render(state)
@@ -322,7 +330,17 @@ class ItemEditActivity : AppCompatActivity() {
             findViewById<Spinner>(R.id.itemEditEvent).apply {
                 isEnabled = enabled && state.changeTarget == null
                 val defaultEvent = if (state.createsEventByDefault) R.string.draft_new_event else R.string.item_edit_uncategorized
-                val choices = listOf(null to getString(defaultEvent)) + state.events.map { it.id to it.title }
+                val choices = buildList<Pair<Long?, String>> {
+                    add(null to getString(defaultEvent))
+                    for (event in state.events) {
+                        val label = if (event.status == "active") event.title else
+                            getString(R.string.event_edit_candidate, event.title, getString(R.string.event_edit_archived))
+                        add(event.id to label)
+                    }
+                    if (draft.eventId != null && none { it.first == draft.eventId }) {
+                        add(draft.eventId to getString(R.string.group_unavailable))
+                    }
+                }
                 if (eventChoices != choices) {
                     eventChoices = choices
                     adapter = ArrayAdapter(this@ItemEditActivity, android.R.layout.simple_spinner_item, choices.map { it.second })
@@ -456,6 +474,10 @@ class ItemEditActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_ITEM_ID = "item_id"
         const val EXTRA_DELETED_ITEM_ID = "deleted_item_id"
+        internal const val EXTRA_MOVED_FROM = "moved_from_event"
+        internal const val EXTRA_MOVED_TO = "moved_to_event"
+        private const val EXTRA_EVENT_ID = "initial_event_id"
+        private const val EXTRA_INITIAL_DRAFT = "initial_draft"
         private const val EXTRA_DRAFT_ID = "draft_id"
         private const val EXTRA_CHANGE_TARGET = "change_target"
         private const val EXTRA_CONFIRM_INFERRED = "confirm_inferred"
@@ -466,10 +488,20 @@ class ItemEditActivity : AppCompatActivity() {
             Intent(context, ItemEditActivity::class.java).putExtra(EXTRA_DRAFT_ID, draftId)
                 .putExtra(EXTRA_CHANGE_TARGET, targetId ?: 0L)
 
-        fun createIntent(context: Context, itemId: Long, confirmInferred: Boolean = false): Intent =
-            Intent(context, ItemEditActivity::class.java)
-                .putExtra(EXTRA_ITEM_ID, itemId)
-                .putExtra(EXTRA_CONFIRM_INFERRED, confirmInferred)
+        fun createIntent(
+            context: Context,
+            itemId: Long,
+            confirmInferred: Boolean = false,
+            eventId: Long? = null,
+            initialDraft: ItemEditViewModel.Draft? = null,
+        ): Intent = Intent(context, ItemEditActivity::class.java).apply {
+            putExtra(EXTRA_ITEM_ID, itemId)
+            putExtra(EXTRA_CONFIRM_INFERRED, confirmInferred)
+            if (itemId == 0L) {
+                eventId?.let { putExtra(EXTRA_EVENT_ID, it) }
+                initialDraft?.let { putExtra(EXTRA_INITIAL_DRAFT, it.toItemDraftBundle()) }
+            }
+        }
     }
 }
 
