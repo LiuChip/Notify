@@ -1,5 +1,7 @@
 package com.example.qqaihelper.ui
 
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -13,6 +15,7 @@ import com.example.qqaihelper.R
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.allDayLabel
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
 import java.text.DateFormat
 import java.time.Instant
@@ -122,9 +125,33 @@ internal class ScheduleItemAdapter(
         private val note: TextView = view.findViewById(R.id.scheduleItemNote)
         private val due: TextView = view.findViewById(R.id.scheduleItemDue)
         private val dueRaw: TextView = view.findViewById(R.id.scheduleItemDueRaw)
-        private val type: Chip = view.findViewById(R.id.scheduleItemType)
+        private val type: TextView = view.findViewById(R.id.scheduleItemType)
         private val done: CheckBox = view.findViewById(R.id.scheduleItemDone)
         private val inferred: Chip = view.findViewById(R.id.scheduleItemInferred)
+
+        private val rowSurface = if (view is MaterialCardView) null else GradientDrawable().apply {
+            cornerRadius = view.resources.getDimension(R.dimen.notify_card_corner_radius)
+            view.background = this
+            val inset = view.resources.getDimensionPixelSize(R.dimen.notify_space_md)
+            val vertical = view.resources.getDimensionPixelSize(R.dimen.notify_space_sm)
+            view.setPaddingRelative(inset, vertical, inset, vertical)
+        }
+
+        private fun applyStyle(style: DeadlineStyle) {
+            val context = itemView.context
+            val background = context.getColor(style.background)
+            val card = itemView as? MaterialCardView
+            if (card != null) card.setCardBackgroundColor(background)
+            else rowSurface?.setColor(background)
+            val ink = context.getColor(style.foreground)
+            val supporting = context.getColor(style.supporting)
+            title.setTextColor(ink)
+            due.setTextColor(supporting)
+            dueRaw.setTextColor(supporting)
+            note.setTextColor(supporting)
+            type.setTextColor(supporting)
+            done.buttonTintList = ColorStateList.valueOf(supporting)
+        }
 
         fun bind(item: Item, onDoneChanged: (id: Long, done: Boolean) -> Unit, onItemSelected: ((Long, Boolean) -> Unit)?) {
             itemView.setOnClickListener(onItemSelected?.let { openItem ->
@@ -135,6 +162,9 @@ internal class ScheduleItemAdapter(
                 View.OnClickListener { openItem(item.id, true) }
             })
             inferred.isClickable = onItemSelected != null
+            inferred.isFocusable = onItemSelected != null
+            val style = DeadlineStyle.forItem(item)
+            applyStyle(style)
             title.text = item.title
             note.text = item.content?.trim()?.takeIf { it.isNotBlank() && it != item.title }
             note.visibility = if (note.text.isEmpty()) View.GONE else View.VISIBLE
@@ -149,7 +179,12 @@ internal class ScheduleItemAdapter(
             type.setText(
                 when (item.type) {
                     ItemType.SCHEDULE -> R.string.schedule_type_schedule
-                    ItemType.TASK -> R.string.schedule_type_task
+                    ItemType.TASK -> when (style) {
+                        DeadlineStyle.OVERDUE -> R.string.task_deadline_overdue
+                        DeadlineStyle.TODAY -> R.string.task_deadline_today
+                        DeadlineStyle.TOMORROW -> R.string.task_deadline_tomorrow
+                        else -> R.string.schedule_type_task
+                    }
                     ItemType.MEMO -> R.string.schedule_type_memo
                 }
             )

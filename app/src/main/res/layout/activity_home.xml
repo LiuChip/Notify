@@ -16,6 +16,15 @@
         android:id="@+id/bottomNav"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="?attr/colorSurface"
+        android:layout_marginHorizontal="@dimen/notify_space_lg"
+        android:layout_marginBottom="@dimen/notify_space_md"
+        android:layout_marginTop="@dimen/notify_space_xs"
+        android:background="@drawable/notify_floating_bar"
+        android:minHeight="64dp"
+        app:elevation="3dp"
+        app:itemIconTint="@color/notify_nav_item"
+        app:itemTextColor="@color/notify_nav_item"
+        app:itemHorizontalTranslationEnabled="false"
+        app:labelVisibilityMode="labeled"
         app:menu="@menu/home_bottom_nav" />
 </LinearLayout>

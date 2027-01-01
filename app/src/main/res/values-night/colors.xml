@@ -1,0 +1,22 @@
+<resources>
+    <color name="notify_canvas">#101113</color>
+    <color name="notify_card">#202125</color>
+    <color name="notify_ink">#F5F5F7</color>
+    <color name="notify_muted">#B9BCC5</color>
+    <color name="notify_action">#9BBEFF</color>
+    <color name="notify_action_ink">#122851</color>
+    <color name="notify_control">#303137</color>
+    <color name="notify_divider">#414249</color>
+    <color name="notify_accent">#FFCB46</color>
+    <color name="notify_nav">#FFCB46</color>
+    <color name="notify_chip">#223962</color>
+    <color name="notify_warm_ink">#FFF2D9</color>
+    <color name="notify_overdue">#651C2C</color>
+    <color name="notify_day0">#992328</color>
+    <color name="notify_day1">#793821</color>
+    <color name="notify_day2">#64401F</color>
+    <color name="notify_day3">#594910</color>
+    <color name="notify_day4">#493F1B</color>
+    <color name="notify_day5">#393524</color>
+    <color name="notify_day6">#2C2B24</color>
+</resources>

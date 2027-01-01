@@ -24,21 +24,31 @@
                 android:textAppearance="?attr/textAppearanceHeadlineSmall"
                 android:textStyle="bold" />
 
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/chatCreateSchedule"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:saveEnabled="false"
-                android:text="@string/chat_create_schedule"
-                android:textAppearance="?attr/textAppearanceTitleMedium" />
+                android:layout_marginBottom="@dimen/notify_card_gap"
+                android:background="@drawable/notify_card_surface"
+                android:orientation="vertical"
+                android:paddingHorizontal="@dimen/notify_card_padding">
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                android:text="@string/chat_create_schedule_hint"
-                android:textAppearance="?attr/textAppearanceBodySmall" />
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/chatCreateSchedule"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    style="@style/Widget.Notify.SwitchRow"
+                    android:saveEnabled="false"
+                    android:text="@string/chat_create_schedule"
+                    android:textAppearance="?attr/textAppearanceTitleMedium" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="@dimen/notify_space_md"
+                    android:textColor="@color/notify_muted"
+                    android:text="@string/chat_create_schedule_hint"
+                    android:textAppearance="?attr/textAppearanceBodyMedium" />
+            </LinearLayout>
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/chatPermissions"

@@ -94,6 +94,9 @@ class HomeActivity : BaseActivity() {
         val bottomNav = findViewById<BottomNavigationView>(R.id.bottomNav)
         val shared = savedInstanceState == null && handleShareIntent(intent)
         val selectedTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, R.id.today) ?: if (shared) R.id.chat else R.id.today
+        // The root already reserves the system navigation area.
+        ViewCompat.setOnApplyWindowInsetsListener(bottomNav) { _, insets -> insets }
+        bottomNav.isItemActiveIndicatorEnabled = false
         bottomNav.selectedItemId = selectedTab
         val initialFragment = fragmentFor(selectedTab)
         // Only install the initial fragment when there is no state to restore. Replacing a
@@ -157,7 +160,10 @@ class HomeActivity : BaseActivity() {
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard))
+            view.findViewById<View>(R.id.bottomNav)?.visibility =
+                if (keyboard > bars.bottom) View.GONE else View.VISIBLE
         }
 
         private const val KEY_SELECTED_TAB = "home_selected_tab"

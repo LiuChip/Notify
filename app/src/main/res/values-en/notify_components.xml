@@ -1,0 +1,33 @@
+<resources>
+    <string name="task_deadline_today">Due today</string>
+    <string name="task_deadline_tomorrow">Due tomorrow</string>
+    <string name="task_deadline_overdue">Overdue</string>
+    <string name="attach_title">Add content</string>
+    <string name="attach_files">Attach images or files</string>
+    <string name="attach_input">Capture voice, images or documents</string>
+    <string name="attach_workspace">Import or export workspace files</string>
+    <string name="attach_button">Add attachments or tools</string>
+    <string name="receipt_reminder_scheduled">Reminder set</string>
+    <string name="receipt_reminder_canceled">Reminder canceled</string>
+    <string name="receipt_declined">Declined</string>
+    <string name="receipt_created">Added to schedule</string>
+    <string name="receipt_draft">Awaiting confirmation</string>
+    <string name="receipt_pending">Awaiting review</string>
+    <string name="receipt_updated">Schedule updated</string>
+    <string name="receipt_deleted">Schedule entry deleted</string>
+    <string name="receipt_check">Check tool results</string>
+    <string name="receipt_executed">Tools used</string>
+    <string name="receipt_unused">No tools used</string>
+    <string name="receipt_unchanged">No changes</string>
+    <string name="chat_process_title">Model activity · %1$d steps</string>
+    <string name="chat_process_expand">Expand steps</string>
+    <string name="chat_process_collapse">Collapse steps</string>
+    <string name="chat_start_title">How can I help?</string>
+    <string name="chat_start_hint">Send a message or attach images and files.</string>
+    <string name="chat_history_button">Chat history</string>
+    <string name="chat_new_button">New chat</string>
+    <string name="chat_latest_button">Jump to latest message</string>
+    <string name="notify_chat_hint">Message…</string>
+    <string name="notify_chat_send">Send</string>
+    <string name="notify_chat_notice">Messages and attachments are sent to the selected model.</string>
+</resources>

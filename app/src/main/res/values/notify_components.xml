@@ -1,0 +1,33 @@
+<resources>
+    <string name="task_deadline_today">今天截止</string>
+    <string name="task_deadline_tomorrow">明天截止</string>
+    <string name="task_deadline_overdue">已逾期</string>
+    <string name="attach_title">添加内容</string>
+    <string name="attach_files">添加图片或文件</string>
+    <string name="attach_input">语音、图片或文档录入</string>
+    <string name="attach_workspace">对话工作区 · 导入或导出文件</string>
+    <string name="attach_button">添加附件或工具</string>
+    <string name="receipt_reminder_scheduled">已设置提醒</string>
+    <string name="receipt_reminder_canceled">已取消提醒</string>
+    <string name="receipt_declined">已拒绝</string>
+    <string name="receipt_created">已写入日程</string>
+    <string name="receipt_draft">待确认</string>
+    <string name="receipt_pending">待审核</string>
+    <string name="receipt_updated">已修改日程</string>
+    <string name="receipt_deleted">已删除日程</string>
+    <string name="receipt_check">请查看执行结果</string>
+    <string name="receipt_executed">已执行工具</string>
+    <string name="receipt_unused">未调用工具</string>
+    <string name="receipt_unchanged">未变更</string>
+    <string name="chat_process_title">模型过程 · %1$d 步</string>
+    <string name="chat_process_expand">展开步骤</string>
+    <string name="chat_process_collapse">收起步骤</string>
+    <string name="chat_start_title">有什么可以帮你？</string>
+    <string name="chat_start_hint">发送消息，或添加图片和文件。</string>
+    <string name="chat_history_button">对话历史</string>
+    <string name="chat_new_button">新建对话</string>
+    <string name="chat_latest_button">跳至最新消息</string>
+    <string name="notify_chat_hint">发送消息…</string>
+    <string name="notify_chat_send">发送</string>
+    <string name="notify_chat_notice">发送时会将消息与附件内容发送到当前模型端点。</string>
+</resources>

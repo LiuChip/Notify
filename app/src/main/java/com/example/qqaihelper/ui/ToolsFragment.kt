@@ -609,11 +609,11 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         fun dp(value: Int) = (value * density).toInt()
 
         val card = MaterialCardView(context).apply {
-            radius = dp(20).toFloat()
+            radius = resources.getDimension(R.dimen.notify_card_corner_radius)
             cardElevation = 0f
-            strokeWidth = dp(1)
+            strokeWidth = 0
             setCardBackgroundColor(com.google.android.material.color.MaterialColors.getColor(
-                this, com.google.android.material.R.attr.colorSurface
+                this, com.google.android.material.R.attr.colorSurfaceContainerLow
             ))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
             delete?.let { deleteAction -> setOnLongClickListener { deleteAction(); true } }
@@ -666,6 +666,10 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         val toggleAllowed = tool.status == ToolRepository.STATUS_NORMAL ||
             (tool.status == ToolRepository.STATUS_STALE && repository.canEnable(tool.id))
         val toggle = SwitchMaterial(context).apply {
+            minimumHeight = resources.getDimensionPixelSize(R.dimen.notify_touch_target_min)
+            minimumWidth = minimumHeight
+            thumbTintList = context.getColorStateList(R.color.notify_switch_thumb)
+            trackTintList = context.getColorStateList(R.color.notify_switch_track)
             isChecked = tool.status == ToolRepository.STATUS_NORMAL
             isEnabled = toggleAllowed
             contentDescription = if (isChecked) "停用 ${tool.name}" else "启用 ${tool.name}"
@@ -673,7 +677,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
             tag = "tool-toggle-${tool.id}"
         }
         header.addView(labels)
-        header.addView(info, LinearLayout.LayoutParams(dp(44), dp(48)))
+        header.addView(info, LinearLayout.LayoutParams(dp(48), dp(48)))
         header.addView(toggle, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         content.addView(header)
         content.addView(TextView(context).apply {

@@ -155,6 +155,8 @@ class ToolsFragmentTest {
         val dialog = scenario.openReview()
         scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
         scenario.awaitToolStatus(repository, candidate.id, ToolRepository.STATUS_NORMAL)
+        // The DB transaction completes before the refreshed catalog is drawn.
+        scenario.awaitToolToggle(candidate.id, checked = true, enabled = true)
         val approval = checkNotNull(repository.approvalFor(candidate.id))
         scenario.onActivity { activity ->
             val root = activity.toolsView()

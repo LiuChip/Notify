@@ -151,7 +151,19 @@ class ConversationFragment : Fragment() {
         view.findViewById<View>(R.id.chatJumpLatest).setOnClickListener {
             if (rows.itemCount > 0) recycler.smoothScrollToPosition(rows.itemCount - 1)
         }
-        attachmentButton?.setOnClickListener { showAttachmentActions() }
+        childFragmentManager.setFragmentResultListener(AttachmentSheet.REQUEST, viewLifecycleOwner) { _, data ->
+            if (attachmentButton?.isEnabled != true) return@setFragmentResultListener
+            when (data.getInt(AttachmentSheet.ACTION)) {
+                R.id.attachFiles -> attachmentPicker.launch(arrayOf("*/*"))
+                R.id.attachInput -> startActivity(Intent(requireContext(), ManualInputActivity::class.java))
+                R.id.attachWorkspace -> showWorkspace()
+            }
+        }
+        attachmentButton?.setOnClickListener {
+            if (childFragmentManager.findFragmentByTag(AttachmentSheet.REQUEST) == null) {
+                AttachmentSheet().showNow(childFragmentManager, AttachmentSheet.REQUEST)
+            }
+        }
         view.findViewById<TextView>(R.id.chatAttachmentPreview).setOnClickListener {
             showPendingAttachmentActions()
         }
@@ -291,17 +303,6 @@ class ConversationFragment : Fragment() {
                 .show()
             true
         }
-    }
-
-    private fun showAttachmentActions() {
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("添加内容")
-            .setItems(arrayOf("添加图片或文件", "语音、图片或文档录入", "对话工作区 · 导入或导出文件")) { _, which ->
-                if (which == 0) attachmentPicker.launch(arrayOf("*/*"))
-                else if (which == 1) startActivity(Intent(requireContext(), ManualInputActivity::class.java))
-                else showWorkspace()
-            }
-            .show()
     }
 
     private fun showWorkspace() {

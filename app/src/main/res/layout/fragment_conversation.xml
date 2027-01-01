@@ -8,7 +8,8 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="wrap_content"
+        android:minHeight="72dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="@dimen/notify_space_md">
@@ -18,7 +19,7 @@
             style="@style/Widget.Material3.Button.TextButton.Icon"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:contentDescription="对话历史"
+            android:contentDescription="@string/chat_history_button"
             android:minWidth="48dp"
             android:text=""
             app:icon="@drawable/ic_history"
@@ -46,8 +47,8 @@
                 android:id="@+id/chatModelSelector"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:minHeight="32dp"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
                 android:minWidth="0dp"
                 android:maxLines="1"
                 android:ellipsize="end"
@@ -65,7 +66,7 @@
             style="@style/Widget.Material3.Button.TextButton.Icon"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:contentDescription="新建对话"
+            android:contentDescription="@string/chat_new_button"
             android:minWidth="48dp"
             android:text=""
             app:icon="@drawable/ic_edit"
@@ -107,7 +108,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:text="有什么可以帮你？"
+                android:text="@string/chat_start_title"
                 android:textAppearance="?attr/textAppearanceTitleLarge"
                 android:textStyle="bold" />
 
@@ -116,7 +117,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="开始一段对话，或添加文字文件让模型阅读。"
+                android:text="@string/chat_start_hint"
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 android:textColor="?attr/colorOnSurfaceVariant" />
         </LinearLayout>
@@ -127,7 +128,7 @@
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|end"
             android:layout_margin="16dp"
-            android:contentDescription="跳至最新消息"
+            android:contentDescription="@string/chat_latest_button"
             android:visibility="gone"
             app:srcCompat="@drawable/ic_arrow_down" />
     </FrameLayout>
@@ -149,7 +150,7 @@
             android:background="?attr/colorSurfaceContainerHigh"
             android:drawablePadding="8dp"
             android:gravity="center_vertical"
-            android:minHeight="40dp"
+            android:minHeight="48dp"
             android:paddingHorizontal="12dp"
             android:textColor="?attr/colorOnSurface"
             android:visibility="gone" />
@@ -161,7 +162,7 @@
             app:cardCornerRadius="24dp"
             app:cardElevation="0dp"
             app:strokeColor="?attr/colorOutlineVariant"
-            app:strokeWidth="1dp">
+            app:strokeWidth="0dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -173,10 +174,10 @@
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/chatAttachmentButton"
                     style="@style/Widget.Material3.Button.TextButton.Icon"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:contentDescription="添加附件或工具"
-                    android:minWidth="44dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="@string/attach_button"
+                    android:minWidth="48dp"
                     android:text=""
                     app:icon="@drawable/ic_add"
                     app:iconSize="23dp" />
@@ -187,11 +188,11 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:background="@android:color/transparent"
-                    android:hint="发送消息…"
+                    android:hint="@string/notify_chat_hint"
                     android:imeOptions="actionSend"
                     android:inputType="textCapSentences|textMultiLine"
                     android:maxLines="5"
-                    android:minHeight="44dp"
+                    android:minHeight="48dp"
                     android:paddingHorizontal="8dp"
                     android:paddingVertical="10dp"
                     android:textSize="15sp" />
@@ -199,10 +200,10 @@
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/chatSendButton"
                     style="@style/Widget.Material3.Button.IconButton.Filled"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:contentDescription="发送"
-                    android:minWidth="44dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="@string/notify_chat_send"
+                    android:minWidth="48dp"
                     android:text=""
                     app:icon="@drawable/ic_send"
                     app:iconSize="20dp" />
@@ -214,7 +215,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:gravity="center"
-            android:text="发送时会将消息与附件内容发送到当前模型端点。"
+            android:text="@string/notify_chat_notice"
             android:textAppearance="?attr/textAppearanceLabelSmall"
             android:textColor="?attr/colorOnSurfaceVariant" />
     </LinearLayout>
