@@ -2,9 +2,11 @@ package com.example.qqaihelper.ui
 
 import android.app.Dialog
 import android.os.Bundle
+import android.view.View
 import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.isVisible
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.HomeActivity
@@ -26,20 +28,15 @@ class PipPackagesDialog : DialogFragment() {
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val packages = HomeActivity.graphFor(requireContext()).pipPackages
-        val content = layoutInflater.inflate(R.layout.dialog_python_packages, null)
+        val dialog = ToolsPage(requireContext(), getString(R.string.pip_title))
+        val content = layoutInflater.inflate(R.layout.dialog_python_packages, dialog.body, false)
+        dialog.body.addView(content)
         val input = content.findViewById<EditText>(R.id.pipRequirement)
         val status = content.findViewById<TextView>(R.id.pipStatus)
         val versions = content.findViewById<TextView>(R.id.pipVersions)
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.pip_title)
-            .setView(content)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setNeutralButton(R.string.pip_clear, null)
-            .setPositiveButton(R.string.pip_install, null)
-            .create()
         dialog.setOnShowListener {
-            val install = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            val clear = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+            val install = content.findViewById<View>(R.id.toolsInstall)
+            val clear = content.findViewById<View>(R.id.toolsClear)
             fun refresh(action: suspend () -> String = { "" }) {
                 clear.isEnabled = false
                 install.isEnabled = false
@@ -47,13 +44,16 @@ class PipPackagesDialog : DialogFragment() {
                 lifecycleScope.launch {
                     try {
                         status.text = action()
+                        status.isVisible = status.text.isNotEmpty()
                         val items = packages.installed()
                         versions.text = items.map { (name, version) -> "$name==$version" }
                             .joinToString("\n").ifBlank { getString(R.string.pip_empty) }
-                        clear.isEnabled = items.isNotEmpty()
+                        clear.isVisible = items.isNotEmpty()
+                        clear.isEnabled = true
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
+                        status.isVisible = true
                         status.setText(R.string.pip_error)
                         clear.isEnabled = true
                     } finally {
@@ -77,6 +77,7 @@ class PipPackagesDialog : DialogFragment() {
                     return@setOnClickListener
                 }
                 confirm(getString(R.string.pip_warning, request.command), R.string.pip_install) {
+                    status.isVisible = true
                     status.setText(R.string.pip_busy)
                     val result = packages.install(request)
                     if (result.getString("status") == "ok") {

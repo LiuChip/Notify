@@ -10,6 +10,7 @@ import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.Clock
 import com.example.qqaihelper.data.InputSource
+import com.example.qqaihelper.data.NotificationProcessingStore
 import com.example.qqaihelper.data.ScheduleDbHelper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -65,9 +66,10 @@ class NotificationSerializationTest {
                     }
                     "B" -> {
                         bPrompt.complete(user)
-                        val event = section(user, AnalysisPrompt.EFFECTIVE_SECTION)
-                            .getJSONObject(0).getLong("event_id")
-                        """{"action":"update","target_event_id":$event,"confidence":0.9,"reason":"same interview","title":"Interview room"}"""
+                        val target = section(user, AnalysisPrompt.EFFECTIVE_SECTION).getJSONObject(0)
+                        val event = target.getLong("event_id")
+                        val item = target.getLong("id")
+                        """{"action":"update","change_kind":"supplement","target_item_id":$item,"target_event_id":$event,"confidence":0.9,"reason":"same interview","content":"Interview room"}"""
                     }
                     else -> error("unexpected input")
                 }
@@ -80,18 +82,31 @@ class NotificationSerializationTest {
             }
             assertNull("B must not call the model while A is suspended", withTimeoutOrNull(400) { bPrompt.await() })
             releaseA.complete(Unit)
-            val first = checkNotNull(graph.items.get(a.await()))
+            val first = a.await()
             val second = checkNotNull(graph.items.get(b.await().getOrThrow()))
-            val eventId = checkNotNull(first.eventId)
+            val eventId = section(bPrompt.await(), AnalysisPrompt.EFFECTIVE_SECTION)
+                .getJSONObject(0).getLong("event_id")
+            assertEquals(first, second.id)
             assertEquals(eventId, second.eventId)
+            assertEquals("Original interview details\n\nInterview room", second.content)
+            assertEquals("Interview invitation", second.title)
             assertEquals("Interview invitation", graph.events.get(eventId)?.title)
             assertEquals("Original interview details", section(bPrompt.await(), AnalysisPrompt.EFFECTIVE_SECTION)
                 .getJSONObject(0).getString("content"))
             assertEquals(1L, count("event"))
+            assertEquals(1L, count("item"))
+            assertEquals(1L, count("audit_log", "action='ai_notification_change'"))
+            assertEquals(0L, count("draft"))
+            // Supplements edit an existing item. Only creations own undo batches.
+            val third = graph.analyzeNotification(request("C"), coordinator {
+                create("Independent invitation", "Separate details")
+            }).single()
+            assertTrue(third != first)
             assertEquals(2L, count("item"))
             val undo = AiUndoRepository(context, graph.helper, clock)
             assertEquals(1, undo.undoLatestBatch())
-            assertEquals(listOf(first.id), graph.items.queryEffective(now).map { it.id })
+            assertEquals(listOf(first), graph.items.queryEffective(now).map { it.id })
+            assertEquals(second.content, graph.items.get(first)?.content)
             assertEquals("active", graph.events.get(eventId)?.status)
             assertEquals(1, undo.undoLatestBatch())
             assertEquals(emptyList<Long>(), graph.items.queryEffective(now).map { it.id })
@@ -114,12 +129,12 @@ class NotificationSerializationTest {
                     if (++attempts == 1) {
                         firstPrompt.complete(prompt)
                         release.await()
-                        update(eventId, "Stale room")
+                        update(eventId, first.id, "Stale room")
                     } else {
                         assertTrue(prompt.contains("Edited interview"))
                         assertEquals(1L, count("item"))
                         assertEquals(1L, count("audit_log", "action IN ('ai_create', 'ai_update')"))
-                        update(eventId, "Fresh room")
+                        update(eventId, first.id, "Fresh room")
                     }
                 })
             }
@@ -130,8 +145,10 @@ class NotificationSerializationTest {
         }
         assertEquals(2, attempts)
         assertEquals(eventId, added.eventId)
+        assertEquals(first.id, added.id)
         assertEquals("Fresh room", added.title)
-        assertEquals(2L, count("item"))
+        assertEquals(1L, count("item"))
+        assertEquals(1L, count("audit_log", "action='ai_notification_change'"))
         assertEquals(0L, count("draft"))
     }
 
@@ -153,7 +170,7 @@ class NotificationSerializationTest {
                     }
                     else -> error("Only one refresh is allowed")
                 }
-                update(eventId, "Stale room $attempts")
+                update(eventId, first.id, "Stale room $attempts")
             }, maxAttempts = 3).await()
         assertEquals(2, attempts)
         assertEquals(emptyList<Long>(), result)
@@ -163,13 +180,14 @@ class NotificationSerializationTest {
         assertEquals("follow-up", draft.rawContent)
         assertTrue(draft.reason.contains("重新确认"))
         assertTrue(org.json.JSONObject(draft.proposedJson).isNull("target_event_id"))
+        assertTrue(org.json.JSONObject(draft.proposedJson).isNull("target_item_id"))
         assertEquals(1L, count("audit_log", "action='ai_stale_context'"))
     }
 
     @Test fun profileEditInvalidatesWithoutAnItemChange() = runBlocking {
         val profile = graph.profiles.insert("Original preference", 0.8, null, null, now)
         var attempts = 0
-        val id = graph.analyzeNotification(request("notice"), coordinator { prompt ->
+        val id = graph.analyzeNotification(request("preference notice"), coordinator { prompt ->
             if (++attempts == 1) {
                 assertTrue(prompt.contains("Original preference"))
                 graph.profiles.upsertUserFact(profile, "Edited preference", 0.8, null, null, now)
@@ -209,7 +227,7 @@ class NotificationSerializationTest {
     @Test fun unchangedPromptDoesNotRetryForExposureCounterChanges() = runBlocking {
         val profile = graph.profiles.insert("Stable preference", 0.8, null, null, now)
         var calls = 0
-        val id = graph.analyzeNotification(request("notice"), coordinator {
+        val id = graph.analyzeNotification(request("preference notice"), coordinator {
             ++calls
             graph.profiles.markUsed(profile, ++now)
             create("Stable result", "Details")
@@ -253,6 +271,47 @@ class NotificationSerializationTest {
         assertEquals("Interview", graph.items.get(id)?.title)
     }
 
+    @Test fun cancellingSubmissionDuringDatabaseClaimDoesNotLeaveRecoverableWork() = runBlocking {
+        withTimeout(15_000) {
+            val journal = graph.notificationProcessing
+            val retryId = journal.enqueue(request("retry-claim"), now)
+            journal.transition(retryId, NotificationProcessingStore.Status.FAILED, now)
+            val owner = checkNotNull(coroutineContext[kotlinx.coroutines.Job])
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            val model = coordinator { calls.incrementAndGet(); create("Unexpected", "cancelled") }
+            for (retry in listOf(false, true)) {
+                val entered = CompletableDeferred<Unit>()
+                val release = java.util.concurrent.CountDownLatch(1)
+                // Pause the IO block before its synchronous SQLite write. The cancelled caller
+                // cannot receive its return value even though the write will still commit.
+                beforeClockRead = {
+                    beforeClockRead = null
+                    entered.complete(Unit)
+                    check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                val submission = async(start = CoroutineStart.UNDISPATCHED) {
+                    if (retry) graph.retryNotification(retryId, owner, model)
+                    else graph.enqueueNotification(request("new-claim"), owner, model)
+                }
+                try {
+                    entered.await()
+                    submission.cancel()
+                } finally {
+                    release.countDown()
+                    beforeClockRead = null
+                }
+                submission.join()
+                val row = if (retry) requireNotNull(journal.get(retryId)) else
+                    journal.listRecent().single { it.request.rawContent == "new-claim" }
+                assertEquals(NotificationProcessingStore.Status.CANCELLED, row.status)
+                assertEquals(0, row.attempt)
+                assertTrue(journal.listRecoverable().isEmpty())
+            }
+            assertEquals(0, calls.get())
+            assertEquals(0L, count("item"))
+        }
+    }
+
     @Test fun cancelDuringCommitSnapshotDoesNotWriteAndQueueContinues() = runBlocking {
         assertCancellationDuringSnapshot(initialRead = false)
     }
@@ -273,16 +332,23 @@ class NotificationSerializationTest {
             entered.complete(Unit)
             check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
         }
-        if (initialRead) beforeClockRead = blockClockInTransaction
         try {
-            val a = graph.enqueueNotification(request("Cancel A"), ownerA, coordinator {
+            val a = graph.enqueueNotification(request("Cancel A preference"), ownerA, coordinator {
                 modelCallsA.incrementAndGet()
                 if (!initialRead) beforeClockRead = blockClockInTransaction
                 create("Canceled A", "A details")
+            }, beforeAttempt = {
+                // Enqueue and markRunning also read the clock, before the planning transaction.
+                if (initialRead) beforeClockRead = blockClockInTransaction
+                true
             })
             entered.await()
-            val b = graph.enqueueNotification(request("Continue B"), checkNotNull(currentCoroutineContext()[Job]),
-                coordinator { create("Surviving B", "B details") })
+            // Enqueuing B now persists it and must wait for A to release the SQLite lock.
+            val b = async(start = CoroutineStart.UNDISPATCHED) {
+                graph.analyzeNotification(request("Continue B preference"), coordinator {
+                    create("Surviving B", "B details")
+                })
+            }
             ownerA.cancel()
             release.countDown()
             assertTrue(runCatching { a.await() }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
@@ -301,8 +367,8 @@ class NotificationSerializationTest {
         }
     }
 
-    private fun update(eventId: Long, title: String) =
-        """{"action":"update","target_event_id":$eventId,"confidence":0.9,"reason":"same interview","title":"$title"}"""
+    private fun update(eventId: Long, itemId: Long, title: String) =
+        """{"action":"update","change_kind":"replace","target_event_id":$eventId,"target_item_id":$itemId,"confidence":0.9,"reason":"same interview","title":"$title"}"""
 
     private fun count(table: String, where: String = "1"): Long = graph.helper.readableDatabase
         .rawQuery("SELECT COUNT(*) FROM $table WHERE $where", null).use { it.moveToFirst(); it.getLong(0) }
@@ -310,7 +376,12 @@ class NotificationSerializationTest {
     private fun section(prompt: String, label: String) = JSONArray(prompt.substringAfter(label).substringAfter('\n').substringBefore('\n'))
 
     private fun coordinator(reply: suspend (String) -> String) = AnalysisCoordinator(graph.items, graph.profiles, object : LlmClient {
-        override suspend fun complete(system: String, user: String, timeoutMs: Long) = reply(user)
+        override suspend fun complete(system: String, user: String, timeoutMs: Long) = try {
+            reply(user)
+        } catch (failure: AssertionError) {
+            // The queue forwards Exceptions to the waiting test. An Error would crash the runner.
+            throw IllegalStateException("Notification model assertion failed", failure)
+        }
     }, clock)
 
     private fun request(text: String) = AnalysisRequest(InputSource.NOTIFICATION, text, "test.app", "Sender", null)

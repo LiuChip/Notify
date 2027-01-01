@@ -44,8 +44,11 @@ class CaptureRulesSettingsIntegrationTest {
         val original = CaptureRule(packageName, false, listOf("stale"), KeywordMode.OR, false, null)
         rules.save(original)
         try {
-            ActivityScenario.launch(RulesActivity::class.java).use {
-                val toggle = onView(withContentDescription("${context.getString(R.string.capture_rule_status_enabled)} $packageName"))
+            ActivityScenario.launch(RulesActivity::class.java).use { scenario ->
+                // The activity locale can differ from the application locale on API 26–32.
+                lateinit var status: String
+                scenario.onActivity { status = it.getString(R.string.capture_rule_status_enabled) }
+                val toggle = onView(withContentDescription("$status $packageName"))
                 // Write immediately before the click on the main thread, after the row is rendered.
                 val click = click()
                 toggle.perform(scrollTo(), object : ViewAction {
@@ -80,10 +83,12 @@ class CaptureRulesSettingsIntegrationTest {
             CaptureRule(packageName, false, listOf("preserved-keyword"), KeywordMode.AND, false, null)
         )
         try {
-            ActivityScenario.launch(HomeActivity::class.java).use {
+            ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+                lateinit var editLabel: String
+                scenario.onActivity { editLabel = it.getString(R.string.capture_rule_edit) }
                 onView(withId(R.id.settings)).perform(click())
                 onView(withId(R.id.captureRulesSettingsButton)).perform(scrollTo(), click())
-                val editButton = onView(withContentDescription("${context.getString(R.string.capture_rule_edit)} $packageName"))
+                val editButton = onView(withContentDescription("$editLabel $packageName"))
                 onView(withText("preserved-keyword")).check(doesNotExist())
                 editButton.perform(scrollTo(), click())
                 onView(withText("preserved-keyword"))

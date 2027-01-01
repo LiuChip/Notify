@@ -9,15 +9,14 @@ import com.example.qqaihelper.localllm.LocalLlmManager
 class ModelSettingsViewModel(application: Application) : AndroidViewModel(application) {
     fun summary(): Summary {
         val context = getApplication<Application>()
-        val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, android.content.Context.MODE_PRIVATE)
-        val values = prefs.all
+        val values = ModelServices(context).defaultValues()
         val local = values[AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED] == true
         return if (local) {
             Summary(local = true, configured = LocalLlmManager.currentPlugin(context) != null)
         } else {
             Summary(
                 local = false,
-                configured = ModelCredentials.hasKey(values) &&
+                configured = (ModelCredentials.hasKey(values) || ModelCredentials.permitsKeyless(values, ModelCredentials.Slot.TEXT)) &&
                     OpenAiEndpoints.parse((values[AiOptionsActivity.KEY_API_URL] as? String).orEmpty()) != null &&
                     !(values[AiOptionsActivity.KEY_MODEL_NAME] as? String).isNullOrBlank(),
             )

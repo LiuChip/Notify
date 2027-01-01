@@ -2,9 +2,20 @@
 
 This log groups notable changes by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) categories. The following rules govern version numbers.
 
-- For a build that checks one small fix or task, increment only the final component of `x.x.x`. These builds usually stay local.
-- For a batch of related fixes or a new feature, increment the second component for a minor release.
-- For a substantial rewrite, UI overhaul, or major feature update, increment the first component for a major release.
+- The first two components identify the release series, currently `1.1`. The third counts development batches from 1 in each series.
+- Rebuilding the same batch keeps its version. Batch 10 is `1.1.10`, and the next batch is `1.1.11`.
+
+## [1.1.10]
+
+- When the schedule is empty, Today offers a dismissible Quick start shortcut. Quick start is always available in Settings.
+- Under About in Settings, check for stable GitHub releases or open the project repository in your browser with Source code.
+- Improved the contrast of the add button next to the group filters in both light and dark modes.
+- The artwork inside the launcher icon is about 10% smaller. The system icon mask and notification icons are unchanged.
+
+## [1.1.9]
+
+- The redesigned bottom navigation has four tabs for Schedule, Chat, Tools, and Settings. Today is now a filter in Schedule.
+- In Chat, the clock at the top left opens history. At the top right, + starts a new chat and the pencil edits the title. Custom titles persist across messages.
 
 ## [1.0]
 

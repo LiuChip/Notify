@@ -1,0 +1,21 @@
+<resources>
+    <item name="workspaceGrant" type="id" />
+    <item name="workspaceImport" type="id" />
+    <string name="ws_title">对话工作区</string>
+    <string name="ws_info">仅本对话可用。每个文件最多 8 MiB，共享 16 MiB 空间。</string>
+    <string name="ws_limited">工作区已关闭。开启「本对话文件工作区」后，AI 可以读取和写入你放在这里的文件。</string>
+    <string name="ws_grant">管理对话权限</string>
+    <string name="ws_empty">还没有文件</string>
+    <string name="ws_load">正在读取文件…</string>
+    <string name="ws_running">正在传输文件…</string>
+    <string name="ws_pick">导入文件副本</string>
+    <string name="ws_export">导出 %1$s</string>
+    <string name="ws_list">选择要导出的文件</string>
+    <string name="ws_retry">重试</string>
+    <string name="ws_unreadable">无法读取工作区，请重试。</string>
+    <string name="ws_error">操作失败，请检查文件名、空间和读写权限。已有同名文件时，请先重命名。</string>
+    <string name="ws_imported">已导入 %1$s</string>
+    <string name="ws_exported">已导出 %1$s</string>
+    <string name="ws_busy">请等当前回答生成完毕后再操作。</string>
+    <string name="ws_picker">无法打开系统文件选择器。</string>
+</resources>

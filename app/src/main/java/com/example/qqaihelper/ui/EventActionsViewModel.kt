@@ -37,7 +37,8 @@ class EventActionsViewModel(
     data class Draft(val title: String = "", val start: Long? = null, val end: Long? = null)
     data class Candidate(val id: Long, val title: String, val sourceTitle: String?, val sourceEventId: Long?)
     enum class MoveDirection { IN, OUT }
-    enum class Error { UNAVAILABLE, LOAD, TITLE, DATE_RANGE, SAVE, MOVE, STATUS, REMINDER }
+    enum class Error { UNAVAILABLE, LOAD, TITLE, DATE_RANGE, SAVE, MOVE, UNDO, STATUS, REMINDER }
+    data class MoveUndo(val sources: Map<Long, Long?>, val destination: Long?)
 
     data class State(
         val draft: Draft? = null,
@@ -46,6 +47,7 @@ class EventActionsViewModel(
         val moveDirection: MoveDirection? = null,
         val candidates: List<Candidate> = emptyList(),
         val selected: Set<Long> = emptySet(),
+        val undo: MoveUndo? = null,
         val loading: Boolean = true,
         val working: Boolean = false,
         val error: Error? = null,
@@ -144,7 +146,7 @@ class EventActionsViewModel(
             }
             if (reminderFailed) AppLogger.e("事件状态已提交，部分提醒同步失败: $id")
             current.copy(
-                archived = !current.archived, changed = true,
+                archived = !current.archived, changed = true, undo = null,
                 error = if (reminderFailed) Error.REMINDER else null, reminderFailed = reminderFailed
             )
         }
@@ -154,6 +156,7 @@ class EventActionsViewModel(
         val current = mutableState.value
         val id = eventId ?: return
         if (current.working || current.draft == null || current.moveDirection != null) return
+        if (direction == MoveDirection.IN && current.archived) return
         runAction(current, Error.LOAD) {
             current.copy(moveDirection = direction, candidates = candidates(direction, id), error = null)
         }
@@ -178,12 +181,15 @@ class EventActionsViewModel(
         if (current.working || current.selected.isEmpty()) return
         runAction(current, Error.MOVE) {
             val destination = if (direction == MoveDirection.IN) id else null
+            val sources = current.candidates.filter { it.id in current.selected }.associate { it.id to it.sourceEventId }
             val moved = try {
-                val sources = current.candidates.filter { it.id in current.selected }.associate { it.id to it.sourceEventId }
                 graph.events.moveSelectedItems(sources, destination, graph.clock.now())
             } catch (_: IllegalStateException) {
                 // A selected row may have been removed elsewhere; reload the choices and
                 // leave it to the user to confirm a new batch instead of silently skipping it.
+                if (destination != null && graph.events.get(destination)?.status != "active") {
+                    return@runAction current.closeMove().copy(archived = true, error = Error.MOVE)
+                }
                 val available = candidates(direction, id)
                 return@runAction current.copy(
                     candidates = available,
@@ -191,23 +197,33 @@ class EventActionsViewModel(
                     error = Error.MOVE
                 )
             }
-            val scheduler = ReminderScheduler(graph.appContextValue)
-            var reminderFailed = false
-            for (itemId in moved.reminderItemIds) {
-                try {
-                    scheduler.reconcile(itemId)
-                } catch (error: Exception) {
-                    reminderFailed = true
-                    AppLogger.e("事件移动已提交，提醒 $itemId 同步失败: ${error.javaClass.simpleName}")
-                }
-            }
-            val summary = graph.events.getSummary(id)
-            current.closeMove().copy(
-                archived = summary?.status == "archived", itemCount = summary?.itemCount ?: 0,
-                changed = true, error = if (reminderFailed) Error.REMINDER else null,
-                reminderFailed = reminderFailed
-            )
+            movedState(current, id, moved.reminderItemIds, MoveUndo(sources, destination))
         }
+    }
+
+    fun undoMove() {
+        val current = mutableState.value
+        val id = eventId ?: return
+        val undo = current.undo ?: return
+        if (current.working || current.moveDirection != null || current.savedEventId != null) return
+        runAction(current, Error.UNDO) {
+            val moved = try {
+                graph.events.undoMove(undo.sources, undo.destination, graph.clock.now())
+            } catch (_: IllegalStateException) {
+                return@runAction current.copy(undo = null, error = Error.UNDO)
+            }
+            movedState(current, id, moved.reminderItemIds, null)
+        }
+    }
+
+    private fun movedState(current: State, id: Long, reminderIds: Set<Long>, undo: MoveUndo?): State {
+        val reminderFailed = !graph.reconcileMovedItems(reminderIds)
+        val summary = graph.events.getSummary(id)
+        return current.closeMove().copy(
+            archived = summary?.status == "archived", itemCount = summary?.itemCount ?: 0,
+            changed = true, error = if (reminderFailed) Error.REMINDER else null,
+            reminderFailed = reminderFailed, undo = undo,
+        )
     }
 
     private fun edit(update: Draft.() -> Draft) {
@@ -258,4 +274,19 @@ class EventActionsViewModel(
         private const val SELECTION = "event_move_selection"
         private const val CHANGED = "event_changed"
     }
+}
+
+/** Synchronize all affected alarms even if one IPC fails after a committed move. */
+internal fun AppGraph.reconcileMovedItems(ids: Set<Long>): Boolean {
+    val scheduler = ReminderScheduler(appContextValue)
+    var success = true
+    for (itemId in ids) {
+        try {
+            scheduler.reconcile(itemId)
+        } catch (error: Exception) {
+            success = false
+            AppLogger.e("事件移动已提交，提醒 $itemId 同步失败 ${error.javaClass.simpleName}")
+        }
+    }
+    return success
 }

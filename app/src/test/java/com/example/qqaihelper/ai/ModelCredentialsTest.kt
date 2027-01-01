@@ -25,6 +25,23 @@ class ModelCredentialsTest {
     private val credentials = testCredentials()
     private val endpoint = "https://one.example/v1"
 
+    @Test fun keylessRequiresExplicitConsentAndIsNotPortableToAnotherPort() {
+        val local = "http://localhost:8123/v1"
+        val settings = CloudModelSettings(prefs, credentials)
+        assertTrue(settings.save(local, "", "demo", clear = false))
+        assertNull(credentials.requestKey(prefs.all, TEXT))
+        assertTrue(settings.save(local, "", "demo", clear = false, keyless = true))
+        assertEquals("", credentials.requestKey(prefs.all, TEXT))
+        assertFalse(settings.save(endpoint, "", "demo", clear = false, keyless = true))
+        assertFalse(settings.save(local, "fixture", "demo", clear = false, keyless = true))
+        prefs.edit().putString(TEXT.endpoint, "http://localhost:8124/v1").commit()
+        assertNull(credentials.requestKey(prefs.all, TEXT))
+        assertTrue(settings.save(local, "fixture", "demo", clear = false))
+        assertFalse(settings.keyless)
+        assertNull(settings.resolve("http://localhost:8124/v1", ""))
+        assertEquals("fixture", settings.resolve(local, ""))
+    }
+
     @After fun cleanup() { prefs.edit().clear().commit() }
 
     @Test fun migrateOnceAndRejectMismatchedOrUnavailableKey() {

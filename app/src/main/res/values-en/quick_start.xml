@@ -1,0 +1,21 @@
+<resources>
+    <string name="guide_title">Quick start</string>
+    <string name="guide_hint">Try tasks, reminders and AI chat</string>
+    <string name="guide_keywords">guide help onboarding tutorial getting started basics</string>
+    <string name="guide_hide">Hide Quick start on the schedule</string>
+    <string name="guide_hidden">You can still open %2$s in %1$s.</string>
+    <string name="guide_expanded">Expanded</string>
+    <string name="guide_collapsed">Collapsed</string>
+    <string name="guide_create_title">Create your first task</string>
+    <string name="guide_create_body">Tap + at the bottom right of %4$s. Enter “Submit my report”, set a due date and tap %1$s.\n\n%2$s shows tasks due today or with a reminder today. Switch to %3$s to see other dates.</string>
+    <string name="guide_saved">Saved. Find your task in %1$s.</string>
+    <string name="guide_reminders_title">Get reminders on time</string>
+    <string name="guide_reminders_body">A reminder can come before the deadline. For a report due Friday, set a reminder for Thursday evening.\n\nIn %1$s, check %2$s. For time-sensitive reminders, also check %3$s.</string>
+    <string name="guide_chat_title">Plan with AI</string>
+    <string name="guide_chat_body">Add a service and select a model in %1$s. In %2$s, try “Team meeting tomorrow at 3 pm. Remind me 10 minutes before.”\n\nCheck the model at the top before sending. Messages and attachments go to the selected service.</string>
+    <string name="guide_capture_title">Turn notifications into tasks</string>
+    <string name="guide_capture_body">Choose apps in %1$s, then open %2$s and enable %3$s.\n\nThis lets Notify read notifications. Select only apps whose content you want the model to process.</string>
+    <string name="guide_tools_title">Choose tools for AI</string>
+    <string name="guide_tools_body">In %1$s, tap a tool to check its purpose and permissions. Use the switch to enable it.\n\nReview imported tools before use. Keep tools from unfamiliar sources off.</string>
+    <string name="guide_open_tab">Open %1$s</string>
+</resources>

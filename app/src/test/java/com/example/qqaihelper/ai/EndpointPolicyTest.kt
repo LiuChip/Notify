@@ -12,20 +12,37 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class EndpointPolicyTest {
-    @Test fun cleartextOnlyForBundledServerOrDebugLoopback() {
-        for (host in listOf("example.test", "127.0.0.1.example.test", "localhost.example.test", "192.168.1.2")) {
-            for (debug in listOf(true, false)) {
-                assertNull(OpenAiEndpoints.parse("http://$host/v1", debug = debug))
-                assertNull(OpenAiEndpoints.parse("http://$host/v1", localModel = true, debug = debug))
-            }
+    @Test fun cleartextIsLimitedToExactLoopbackAuthoritiesInEveryBuild() {
+        for (host in listOf(
+            "example.test", "127.0.0.1.example.test", "localhost.example.test", "192.168.1.2",
+            "127.0.0.2", "127.1", "localhost.", "@localhost", "%6cocalhost", "127.0.0.1@localhost",
+            "example.test@127.0.0.1", "localhost:0", "localhost:65536", "[::1]",
+        )) {
+            assertNull(host, OpenAiEndpoints.parse("http://$host/v1"))
+            assertNull(host, OpenAiEndpoints.parse("http://$host/v1", localModel = true))
         }
-        val loopback = "http://127.0.0.1:8111/v1"
-        assertNotNull(OpenAiEndpoints.parse(loopback, localModel = true, debug = false))
-        assertNull(OpenAiEndpoints.parse(loopback, debug = false))
-        assertNull(OpenAiEndpoints.parse("http://localhost/v1", debug = false))
-        assertNotNull(OpenAiEndpoints.parse(loopback, debug = true))
-        assertNotNull(OpenAiEndpoints.parse("https://example.test/v1", debug = false))
-        assertNull(OpenAiEndpoints.parse("https://user:pass@example.test/v1", debug = false))
+        for (host in listOf("localhost", "127.0.0.1", "LOCALHOST")) {
+            val endpoint = "http://$host:8111/v1"
+            assertNotNull(OpenAiEndpoints.parse(endpoint))
+            assertEquals(8111, OpenAiEndpoints.chat(endpoint)?.port)
+            assertEquals("/v1/models", OpenAiEndpoints.models(endpoint)?.encodedPath)
+        }
+        assertNotNull(OpenAiEndpoints.parse("https://example.test/v1"))
+        assertNull(OpenAiEndpoints.parse("https://user:pass@example.test/v1"))
+    }
+
+    @Test fun explicitKeylessModelCatalogAndChatNeverSendAnAuthorizationHeader() = runBlocking {
+        MockWebServer().use { server ->
+            val endpoint = server.url("/v1").toString()
+            server.enqueue(MockResponse().setBody("""{"data":[{"id":"phone"}]}"""))
+            OpenAiModelCatalogClient().fetchModels(endpoint, "")
+            assertNull(server.takeRequest().getHeader("Authorization"))
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"choices":[{"message":{"content":"local"},"finish_reason":"stop"}]}"""))
+            val reply = OpenAiCompatibleClient(endpoint, "", "phone").complete("s", "u", 5000)
+            assertEquals("local", reply)
+            assertNull(server.takeRequest().getHeader("Authorization"))
+        }
     }
 
     @Test fun cloudRequestsNeverFollowRedirectsOrPropagateResponseBodies() {

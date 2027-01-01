@@ -61,7 +61,12 @@ class OpenAiCompatibleClient(
         onContent: (String) -> Unit,
         onThinking: () -> Unit,
     ): LlmMessage {
-        if (endpoint.isBlank() || apiKey.isBlank() || model.isBlank()) {
+        val target = OpenAiEndpoints.chat(endpoint, localModel)
+        if (target == null && endpoint.isNotBlank()) {
+            throw LlmException("LLM 端点 URL 无效", kind = LlmException.Kind.CONFIGURATION)
+        }
+        if (target == null || model.isBlank() ||
+            (apiKey.isBlank() && !(apiKey.isEmpty() && target.isLocalHttp))) {
             throw LlmException("LLM 配置不完整：端点/密钥/模型名任一为空", kind = LlmException.Kind.CONFIGURATION)
         }
         if (timeoutMs <= 0) throw LlmException("首个模型输出等待时间必须为正数毫秒")
@@ -115,11 +120,11 @@ class OpenAiCompatibleClient(
             }
             payload.put("tools", functions).put("tool_choice", "auto")
         }
-        val encoded = limits.encode(payload, messages, capabilities)
+        val encoded = limits.encode(payload, messages, capabilities, requireFullHistory = callPurpose == "agent_chat")
         val request = try {
             Request.Builder()
-                .url(requireNotNull(OpenAiEndpoints.chat(endpoint, localModel)))
-                .header("Authorization", "Bearer $apiKey")
+                .url(target)
+                .apply { if (apiKey.isNotEmpty()) header("Authorization", "Bearer $apiKey") }
                 .header("Accept", if (streaming) "text/event-stream, application/json" else "application/json")
                 .post(encoded.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
@@ -127,6 +132,7 @@ class OpenAiCompatibleClient(
             throw LlmException("LLM 端点 URL 无效", kind = LlmException.Kind.CONFIGURATION)
         }
         val client = baseClient.newBuilder()
+            .directIfLocal(target)
             .followRedirects(false)
             .followSslRedirects(false)
             .protocols(listOf(Protocol.HTTP_1_1))

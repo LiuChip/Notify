@@ -7,10 +7,10 @@ import com.example.qqaihelper.AppLogger
 import com.example.qqaihelper.data.AnalysisRequest
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.InputSource
+import com.example.qqaihelper.data.NotificationProcessingStore
+import com.example.qqaihelper.data.NotificationProcessingStore.Status
 import com.example.qqaihelper.data.ScheduleDbHelper
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
@@ -42,11 +42,12 @@ class NotificationQueueTest {
     }
 
     @Test
-    fun fullQueueSuspendsAndCancellingAWaiterAllowsRetry() = runBlocking {
-        withTimeout(20_000) {
+    fun fullQueueRejectsWorkAndCancelledWaiterIsNotReplayedOnRetry() = runBlocking {
+        withTimeout(30_000) {
             val firstStarted = CompletableDeferred<Unit>()
             val releaseFirst = CompletableDeferred<Unit>()
             val retryCalls = AtomicInteger()
+            val cancelledCalls = AtomicInteger()
             val model = object : LlmClient {
                 override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
                     when (user.substringAfter("正文：\n")) {
@@ -55,6 +56,7 @@ class NotificationQueueTest {
                             releaseFirst.await()
                         }
                         "retry" -> retryCalls.incrementAndGet()
+                        "cancel" -> cancelledCalls.incrementAndGet()
                     }
                     return """{"action":"ignore","confidence":0.9,"reason":"test"}"""
                 }
@@ -63,25 +65,51 @@ class NotificationQueueTest {
             val first = graph.enqueueNotification(request("hold"), owner, coordinator(model))
             firstStarted.await()
 
-            val buffered = (0 until 64).map { index ->
+            val journal = graph.notificationProcessing
+            fun entry(text: String) = journal.listRecent().single { it.request.rawContent == text }
+
+            // The durable limit counts the running request and the queued waiter.
+            val waiting = graph.enqueueNotification(request("cancel"), owner, coordinator(model))
+            val buffered = (0 until NotificationProcessingStore.MAX_PENDING - 2).map { index ->
                 graph.enqueueNotification(request("buffer-$index"), owner, coordinator(model))
             }
-            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
-                graph.enqueueNotification(request("retry"), owner, coordinator(model))
+            val refused = try {
+                assertEquals(Status.RUNNING, entry("hold").status)
+                assertEquals(Status.QUEUED, entry("cancel").status)
+                assertEquals(NotificationProcessingStore.MAX_PENDING, journal.listRecoverable().size)
+                val overflow = graph.enqueueNotification(request("retry"), owner, coordinator(model))
+                val failure = runCatching { overflow.await() }.exceptionOrNull()
+                assertTrue(failure is IllegalStateException)
+                val rejected = entry("retry")
+                assertEquals(Status.FAILED, rejected.status)
+                assertEquals("QueueFull", rejected.errorKind)
+                assertEquals(0, rejected.attempt)
+                val premature = runCatching { graph.retryNotification(rejected.id, owner, coordinator(model)) }
+                assertTrue(premature.exceptionOrNull() is IllegalStateException)
+                assertEquals(rejected, journal.get(rejected.id))
+                assertEquals(NotificationProcessingStore.MAX_PENDING, journal.listRecoverable().size)
+                assertFalse(waiting.isCompleted)
+                waiting.cancelAndJoin()
+                assertTrue(waiting.isCancelled)
+                assertEquals(0, retryCalls.get())
+                rejected.id
+            } finally {
+                releaseFirst.complete(Unit)
             }
-            assertFalse(waiting.isCompleted)
-            waiting.cancelAndJoin()
-            assertEquals(0, retryCalls.get())
-
-            val retry = async(start = CoroutineStart.UNDISPATCHED) {
-                graph.enqueueNotification(request("retry"), owner, coordinator(model))
-            }
-            assertFalse(retry.isCompleted)
-            releaseFirst.complete(Unit)
             first.await()
             buffered.forEach { it.await() }
-            retry.await().await()
+            assertEquals(0, cancelledCalls.get())
+            assertEquals(Status.CANCELLED, entry("cancel").status)
+            assertEquals(0, entry("cancel").attempt)
+            assertTrue(journal.listRecoverable().isEmpty())
+
+            val retry = graph.retryNotification(refused, owner, coordinator(model))
+            val duplicate = runCatching { graph.retryNotification(refused, owner, coordinator(model)) }
+            assertTrue(duplicate.exceptionOrNull() is IllegalStateException)
+            retry.await()
             assertEquals(1, retryCalls.get())
+            assertEquals(Status.IGNORED, entry("retry").status)
+            assertEquals(1, entry("retry").attempt)
         }
     }
 

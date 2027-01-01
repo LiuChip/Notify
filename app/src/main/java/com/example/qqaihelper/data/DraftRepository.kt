@@ -27,6 +27,10 @@ data class DraftEntry(
  * 时间约定同其它仓库：显式 now 参数 → [ScheduleTime.iso] 落库，DB 内不存 epoch。
  */
 class DraftRepository(private val helper: SQLiteOpenHelper) {
+    fun pendingCount(): Int = android.database.DatabaseUtils.queryNumEntries(
+        helper.readableDatabase, "draft", "status = 'pending'"
+    ).toInt()
+
 
     /** 新建待确认草稿（status 默认 pending），返回 rowId；created_at 取 [now]。 */
     fun insertDraft(

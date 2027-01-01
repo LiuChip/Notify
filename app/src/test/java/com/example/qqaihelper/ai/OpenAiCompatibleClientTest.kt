@@ -243,6 +243,22 @@ class OpenAiCompatibleClientTest {
         assertEquals(2, server.requestCount)
     }
 
+    @Test fun interactiveChatNeverSilentlyDropsOldMessagesToFitWireOrContextLimit() = runBlocking {
+        val messages = listOf(LlmMessage("user", "old".repeat(1200)),
+            LlmMessage("assistant", "first reply"), LlmMessage("user", USER))
+        for (client in listOf(
+            OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, callPurpose = "agent_chat",
+                limits = ChatTransportLimits(requestBytes = 1024)),
+            OpenAiCompatibleClient(endpoint(), API_KEY, MODEL, callPurpose = "agent_chat",
+                capabilities = ProviderCapabilities(contextTokens = 1024)),
+        )) {
+            val failure = runCatching { client.completeConversation(SYSTEM, messages, 1000) }.exceptionOrNull()
+            assertEquals(LlmException.Kind.LIMIT, (failure as LlmException).kind)
+            assertTrue(failure.contextOverflow)
+        }
+        assertEquals(0, server.requestCount)
+    }
+
     @Test fun unsupportedProtocolTextOrToolHistoryIsRejectedBeforeSending() = runBlocking {
         val user = LlmMessage("user", USER)
         val tools = listOf(com.example.qqaihelper.agent.ToolDescription("query", "{}", "查询"))

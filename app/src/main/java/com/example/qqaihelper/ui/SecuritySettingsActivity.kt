@@ -1,9 +1,11 @@
 package com.example.qqaihelper.ui
 
 import android.os.Bundle
+import android.view.View
 import com.example.qqaihelper.BaseActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.tools.ThirdPartyToolPolicy
+import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /** Settings surface for the explicit, app-wide third-party tool import opt-in. */
@@ -16,9 +18,10 @@ class SecuritySettingsActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_security_settings)
         title = getString(R.string.security_settings_title)
+        findViewById<MaterialToolbar>(R.id.securityToolbar).setNavigationOnClickListener { finish() }
         policy = ThirdPartyToolPolicy(applicationContext)
         enabledSwitch = findViewById(R.id.thirdPartyToolsEnabled)
-        setSwitchChecked(policy.isEnabled())
+        findViewById<View>(R.id.thirdPartyToolsRow).setOnClickListener { enabledSwitch.performClick() }
         enabledSwitch.setOnCheckedChangeListener { _, checked ->
             if (changingSwitchProgrammatically) return@setOnCheckedChangeListener
             if (!checked) {
@@ -33,6 +36,11 @@ class SecuritySettingsActivity : BaseActivity() {
                 policy.enableAfterAcknowledgement()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        setSwitchChecked(policy.isEnabled())
     }
 
     private fun showEnableWarning() {

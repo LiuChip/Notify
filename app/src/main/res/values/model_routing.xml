@@ -1,0 +1,4 @@
+<resources>
+    <string name="service_original_name">默认服务</string>
+    <string name="service_invalid_selection">所选模型已失效，请重新选择</string>
+</resources>

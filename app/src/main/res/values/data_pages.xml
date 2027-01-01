@@ -1,0 +1,36 @@
+<resources>
+    <item type="id" name="dataPageToolbar" />
+    <item type="id" name="dataPageBody" />
+    <item type="id" name="profileAdd" />
+    <item type="id" name="icalImport" />
+    <item type="id" name="icalExport" />
+    <item type="id" name="icalConfirm" />
+    <item type="id" name="icalRetry" />
+    <item type="id" name="icalExportRetry" />
+    <item type="id" name="icalPreview" />
+
+    <string name="data_read_error">暂时无法加载，请重试</string>
+    <string name="data_save_error">保存失败，请重试</string>
+    <string name="data_delete_profile">这条事实将从用户画像中永久删除。\n\n%1$s</string>
+    <string name="data_draft_review">查看并编辑</string>
+    <string name="data_draft_confirm">忽略这份草稿？</string>
+    <string name="data_draft_confirm_body">忽略后将从草稿箱移除，现有日程不受影响。</string>
+    <string name="data_draft_details">原文\n%1$s\n\n建议内容\n%2$s\n\n原因\n%3$s\n\n只有编辑并保存后，日程才会更改。</string>
+    <string name="data_draft_new">新增</string>
+    <string name="data_draft_update">修改</string>
+    <string name="data_draft_reason">需要确认</string>
+    <string name="data_calendar_selected">导入所选（%1$d）</string>
+    <string name="data_calendar_commit">将导入 %1$d 项日程，其中 %2$d 项存在时间冲突。</string>
+    <string name="data_calendar_all_day">全天 · %1$s</string>
+    <string name="data_calendar_refresh">日程已更新，请重新检查这个文件中的冲突。</string>
+    <string name="data_calendar_busy">正在处理日历文件…</string>
+    <string name="data_calendar_reopen">重新读取文件</string>
+    <string name="data_calendar_retry_export">重新选择保存位置</string>
+    <string name="data_calendar_unavailable">无法打开文件选择器，请重试。</string>
+    <string name="data_calendar_import_failed">未能导入，已保留所选项目。请重试。</string>
+    <string name="data_calendar_export_failed">未能保存日历文件，请重新选择保存位置。</string>
+    <string name="data_calendar_export_expired">请重新点击导出，选择日历文件的保存位置。</string>
+    <string name="data_calendar_conflict">时间冲突，默认不选</string>
+    <string name="data_calendar_choose_another">另选日历文件</string>
+    <string name="data_calendar_kept">无法读取所选文件。下方保留的是上次成功读取的预览。</string>
+</resources>

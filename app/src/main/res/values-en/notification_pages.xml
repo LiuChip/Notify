@@ -1,0 +1,34 @@
+<resources>
+    <string name="notification_pages_back">Back</string>
+    <string name="permission_group_alerts">Notifications and reminders</string>
+    <string name="permission_group_input">Input and other features</string>
+    <string name="permission_use_post">Show reminders for events and tasks.</string>
+    <string name="permission_use_listener">Find events in notifications from the apps you select.</string>
+    <string name="permission_use_alarm">Deliver reminders at the time you set.</string>
+    <string name="permission_use_microphone">Turn voice input into text.</string>
+    <string name="permission_use_calendar">Read your calendar and add events you choose to sync.</string>
+    <string name="permission_use_overlay">Only needed for the keep-alive overlay.</string>
+    <string name="permission_manage">Manage</string>
+    <string name="permission_enable">Allow</string>
+    <string name="permission_auto">Automatic</string>
+    <string name="notification_history_queue">Recent activity</string>
+    <string name="notification_history_help">Retention</string>
+    <string name="notification_history_pending">%1$d pending</string>
+    <string name="notification_history_no_pending">No pending drafts</string>
+    <string name="notification_history_item_ids">Items %1$s</string>
+    <string name="notification_history_draft_id">Draft #%1$d</string>
+    <string name="notification_history_retrying">Analyzing again…</string>
+    <string name="capture_rules_permit">Allow notification access</string>
+    <string name="capture_rules_filter_on">On</string>
+    <string name="capture_rules_filter_off">Off</string>
+    <string name="capture_rules_sources">Notification sources</string>
+    <string name="capture_rules_intro">New sources are off by default. When enabled, matching notifications are sent to the model.</string>
+    <string name="security_tools_group">Third-party tools</string>
+    <string name="security_import_hint">Review each script after import. Turning off imports keeps existing source files.</string>
+    <string name="capture_rules_listening">Listen for notifications</string>
+    <string name="capture_rules_off">Listening is paused. Your sources and filters are saved.</string>
+    <string name="capture_rules_need_access">Allow access in Android settings to read notifications from selected apps.</string>
+    <string name="capture_rules_active">Only enabled sources below are processed.</string>
+    <string name="capture_rules_restore">Resume listening?</string>
+    <string name="capture_rules_resume">Matching notifications will be sent to the selected model again.</string>
+</resources>

@@ -1,0 +1,100 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingHorizontal="@dimen/notify_page_inset"
+    android:paddingVertical="@dimen/notify_space_md">
+
+    <View
+        android:layout_width="36dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="@dimen/notify_space_sm"
+        android:background="@drawable/notify_sheet_handle"
+        android:importantForAccessibility="no" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/serviceModelTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingVertical="@dimen/notify_space_sm"
+            android:text="@string/chat_service_pick"
+            android:textAppearance="?attr/textAppearanceTitleLarge"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/serviceModelManage"
+            style="@style/Widget.Material3.Button.TextButton.Icon"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/chat_service_manage"
+            android:padding="0dp"
+            app:icon="@drawable/ic_settings"
+            app:iconSize="22dp" />
+    </LinearLayout>
+
+    <EditText
+        android:id="@+id/serviceModelSearch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginVertical="@dimen/notify_space_sm"
+        android:background="@drawable/home_search"
+        android:drawableStart="@drawable/ic_search"
+        android:drawablePadding="@dimen/notify_space_sm"
+        android:drawableTint="@color/notify_muted"
+        android:hint="@string/chat_service_search"
+        android:imeOptions="actionSearch"
+        android:importantForAutofill="no"
+        android:inputType="textNoSuggestions"
+        android:minHeight="@dimen/notify_touch_target_min"
+        android:paddingHorizontal="@dimen/notify_space_lg"
+        android:paddingVertical="@dimen/notify_space_sm"
+        android:singleLine="true"
+        android:textColorHint="@color/notify_muted"
+        android:textSize="15sp" />
+
+    <com.google.android.material.radiobutton.MaterialRadioButton
+        android:id="@+id/serviceModelFollow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/selectableItemBackground"
+        android:minHeight="@dimen/notify_touch_target_min"
+        android:paddingStart="@dimen/notify_space_sm"
+        android:paddingEnd="@dimen/notify_space_xs"
+        android:text="@string/chat_service_follow"
+        android:textAppearance="?attr/textAppearanceBodyLarge" />
+
+    <TextView
+        android:id="@+id/serviceModelEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingVertical="@dimen/notify_space_lg"
+        android:textColor="@color/notify_muted"
+        android:visibility="gone" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/serviceModelAdd"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="@dimen/notify_touch_target_min"
+        android:text="@string/chat_service_add"
+        android:visibility="gone"
+        app:icon="@drawable/ic_add" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/serviceModelList"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:scrollbars="vertical" />
+</LinearLayout>

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="ToolsGroupBase">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:background">@drawable/notify_card_surface</item>
+    </style>
+    <style name="ToolsGroup" parent="ToolsGroupBase" />
+    <style name="ToolsLabel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/notify_ink</item>
+    </style>
+    <style name="ToolsNote" parent="ToolsLabel">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/notify_muted</item>
+    </style>
+    <style name="ToolsHeadingBase" parent="ToolsNote">
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:paddingTop">20dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="ToolsHeading" parent="ToolsHeadingBase" />
+    <style name="ToolsLink" parent="ToolsLabel">
+        <item name="android:minHeight">56dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="android:paddingVertical">12dp</item>
+        <item name="android:drawableEnd">@drawable/tools_chevron</item>
+        <item name="android:drawablePadding">12dp</item>
+        <item name="android:background">?attr/selectableItemBackground</item>
+    </style>
+    <style name="ToolsInput" parent="ToolsLabel">
+        <item name="android:padding">14dp</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:background">@drawable/tools_input</item>
+        <item name="android:importantForAutofill">no</item>
+        <item name="android:textColorHint">@color/notify_muted</item>
+    </style>
+    <style name="ToolsDivider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_marginHorizontal">16dp</item>
+        <item name="android:background">@color/notify_control</item>
+    </style>
+    <style name="ToolsButton" parent="Widget.Material3.Button">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:elevation">0dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+</resources>

@@ -41,6 +41,9 @@ import kotlinx.coroutines.withContext
  * 修改定时开关后直接返回，会弹窗询问是否保存。
  */
 class SettingsActivity : BaseActivity() {
+    companion object {
+        const val EXTRA_BACKGROUND = "backgroundOptions"
+    }
 
     private lateinit var prefs: android.content.SharedPreferences
 
@@ -62,6 +65,8 @@ class SettingsActivity : BaseActivity() {
     ) {
         if (prefs.getBoolean("pixel_window_enabled", false) && Settings.canDrawOverlays(this)) {
             PixelWindowManager.show(this)
+        } else {
+            resetOverlay()
         }
     }
 
@@ -136,9 +141,17 @@ class SettingsActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_settings)
-
         prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+        if (intent.getBooleanExtra(EXTRA_BACKGROUND, false)) {
+            setContentView(R.layout.activity_background)
+            findViewById<android.view.View>(R.id.hubPageBack).setOnClickListener { onBackPressedDispatcher.onBackPressed() }
+            findViewById<android.widget.TextView>(R.id.hubPageTitle).setText(R.string.hub_background)
+            findViewById<android.view.View>(R.id.optimizationHeading).visibility = android.view.View.GONE
+            findViewById<android.widget.TextView>(R.id.optimizationInfo).setText(R.string.hub_background_note)
+            bindOptimization(findViewById(R.id.backgroundOptions))
+            return
+        }
+        setContentView(R.layout.activity_settings)
 
         // ---------- 1. 绑定控件 ----------
         val btnBatteryOptimization = findViewById<Button>(R.id.btnBatteryOptimization)
@@ -266,12 +279,31 @@ class SettingsActivity : BaseActivity() {
 
     private fun showOptimizationDialog() {
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_optimization, null)
+        bindOptimization(view)
+        val dialog = AlertDialog.Builder(this).setView(view).create()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.setOnDismissListener {
+            dialogKeepAliveSwitch = null
+            overlaySwitch = null
+        }
+        dialog.show()
+    }
+
+    private var overlaySwitch: Switch? = null
+
+    private fun resetOverlay() {
+        prefs.edit().putBoolean("pixel_window_enabled", false).apply()
+        overlaySwitch?.isChecked = false
+    }
+
+    private fun bindOptimization(view: android.view.View) {
         val btnBatteryInDialog = view.findViewById<Button>(R.id.btnBatteryOptInDialog)
         val switchKeepAlive = view.findViewById<Switch>(R.id.switchKeepAlive)
         val switchPixelWindow = view.findViewById<Switch>(R.id.switchPixelWindow)
 
         // 记录引用，供通知权限被拒时回滚开关状态
         dialogKeepAliveSwitch = switchKeepAlive
+        overlaySwitch = switchPixelWindow
 
         switchKeepAlive.isChecked = prefs.getBoolean("keep_alive_enabled", false)
         switchPixelWindow.isChecked = prefs.getBoolean("pixel_window_enabled", false)
@@ -290,12 +322,6 @@ class SettingsActivity : BaseActivity() {
             applyPixelWindow(checked)
         }
 
-        val dialog = AlertDialog.Builder(this)
-            .setView(view)
-            .create()
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        dialog.setOnDismissListener { dialogKeepAliveSwitch = null }
-        dialog.show()
     }
 
     private fun jumpToBatteryOptimizationSettings() {
@@ -305,7 +331,11 @@ class SettingsActivity : BaseActivity() {
                 action = Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
                 data = Uri.parse("package:$packageName")
             }
-            startActivity(intent)
+            try {
+                startActivity(intent)
+            } catch (_: android.content.ActivityNotFoundException) {
+                Toast.makeText(this, R.string.hub_unavailable, Toast.LENGTH_LONG).show()
+            }
         } else {
             Toast.makeText(this, getString(R.string.opt_battery_already), Toast.LENGTH_SHORT).show()
         }
@@ -347,7 +377,12 @@ class SettingsActivity : BaseActivity() {
                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:$packageName")
                 )
-                overlayPermissionLauncher.launch(intent)
+                try {
+                    overlayPermissionLauncher.launch(intent)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    resetOverlay()
+                    Toast.makeText(this, R.string.hub_unavailable, Toast.LENGTH_LONG).show()
+                }
             }
         } else {
             PixelWindowManager.hide()

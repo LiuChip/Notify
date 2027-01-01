@@ -12,6 +12,7 @@ object ReminderStore {
     private const val ELIGIBLE = "i.type IN ('task','schedule') AND i.done = 0 AND i.deleted_at IS NULL " +
         "AND i.merged_into IS NULL AND (e.status IS NULL OR e.status != 'archived')"
     private const val AUTO_TRIGGER = "COALESCE(i.next_occurrence, i.due_at, CASE WHEN i.type = 'schedule' AND i.due_inferred = 0 THEN i.due END)"
+    private const val RECURRING_DELIVERY = "recurring_reminder_delivered"
     private const val JOINED_ITEMS = "FROM item i LEFT JOIN event e ON e.id = i.event_id"
 
     data class Spec(
@@ -95,6 +96,31 @@ object ReminderStore {
     fun list(db: SQLiteDatabase, itemId: Long? = null): List<Reminder> {
         return if (itemId == null) query(db, "", emptyArray())
         else query(db, " WHERE item_id = ?", arrayOf(itemId.toString()))
+    }
+
+    /** One query for all cards. UNION removes equal automatic and explicit trigger times. */
+    internal fun timesInWindow(db: SQLiteDatabase, start: String, end: String): Map<Long, List<String>> {
+        val sql = """
+            SELECT r.item_id, r.trigger_at
+            $JOINED_ITEMS JOIN reminder r ON r.item_id=i.id
+            WHERE $ELIGIBLE AND (r.explicit=1 OR r.trigger_at=$AUTO_TRIGGER)
+              AND r.status IN ('scheduled','delivered') AND r.trigger_at >= ? AND r.trigger_at < ?
+            UNION
+            SELECT a.item_id, a.reason
+            $JOINED_ITEMS JOIN audit_log a ON a.item_id=i.id
+            WHERE $ELIGIBLE AND a.action='$RECURRING_DELIVERY' AND a.reason >= ? AND a.reason < ?
+            ORDER BY 1, 2
+        """.trimIndent()
+        val times = mutableMapOf<Long, MutableList<String>>()
+        db.rawQuery(sql, arrayOf(start, end, start, end)).use { cursor ->
+            while (cursor.moveToNext()) {
+                val trigger = cursor.getString(1)
+                if (ScheduleTime.PATTERN.matches(trigger)) {
+                    times.getOrPut(cursor.getLong(0)) { mutableListOf() }.add(trigger)
+                }
+            }
+        }
+        return times
     }
 
     internal fun get(db: SQLiteDatabase, reminderId: Long): Reminder? =
@@ -202,6 +228,14 @@ object ReminderStore {
             val changed = db.update("reminder", android.content.ContentValues().apply { put("trigger_at", next) },
                 "id=? AND status='scheduled' AND trigger_at=?", arrayOf(reminderId.toString(), ScheduleTime.iso(expectedTrigger)))
             if (changed != 1) return@inTransaction null
+            // Advancing in place must not erase the occurrence from Today. Persist its scheduled
+            // time in the same transaction without creating another alarm or reminder identity.
+            db.insertOrThrow("audit_log", null, ContentValues().apply {
+                put("action", RECURRING_DELIVERY)
+                put("item_id", itemId)
+                put("reason", ScheduleTime.iso(expectedTrigger))
+                put("created_at", ScheduleTime.iso(now))
+            })
             Delivery(itemId, recurring = true)
         }
     }

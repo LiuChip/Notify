@@ -17,19 +17,19 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.reminder.ReminderNotifier
+import com.example.qqaihelper.ui.ChatGenerationService
 import com.example.qqaihelper.ui.ConversationFragment
 import com.example.qqaihelper.ui.ScheduleFragment
 import com.example.qqaihelper.ui.SettingsFragment
 import com.example.qqaihelper.ui.ToolsFragment
-import com.example.qqaihelper.ui.TodayFragment
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import kotlinx.coroutines.launch
 
 /**
- * 应用主入口：纯导航壳，使用 Issue #12 定义的五栏结构。
+ * 应用主入口，四栏导航由独立页面承载。
  *
  * 职责边界：
- * - 只负责五栏导航（今日/日程/AI 对话/工具/设置）与 fragment 容器切换，
+ * - 只负责底栏导航（日程、对话、工具、设置）与 fragment 容器切换，
  *   不承载业务 UI；各栏内容由对应 Fragment 自行实现；
  * - 生命周期注意（继承自批 0 任务 7）：
  *   - AppLogger 在此初始化（用户打开 App 后最先到达的页面）；
@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
  *     [AppGraph.ensureColdStart] 在 IO 线程幂等执行，绝不阻塞主线程。
  *
  * 导航行为：
- * - 默认选中今日，接收系统分享时选中对话；
+ * - 日程默认筛选今日，收到分享或当前任务的通知时选中对话；
  * - 点击以 tag 替换容器 fragment，重复点击不叠加、不回栈；
  * - 重建（旋转等）后按 savedInstanceState 恢复选中栏。
  */
@@ -92,8 +92,17 @@ class HomeActivity : BaseActivity() {
         ReminderNotifier.createChannel(this)
 
         val bottomNav = findViewById<BottomNavigationView>(R.id.bottomNav)
-        val shared = savedInstanceState == null && handleShareIntent(intent)
-        val selectedTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, R.id.today) ?: if (shared) R.id.chat else R.id.today
+        val shared = savedInstanceState == null &&
+            (ChatGenerationService.matches(intent) || handleShareIntent(intent))
+        val previousTab = savedInstanceState?.getInt(KEY_SELECTED_TAB, R.id.schedule)
+        val selectedTab = when {
+            shared -> R.id.chat
+            previousTab != null && bottomNav.menu.findItem(previousTab) != null -> previousTab
+            else -> R.id.schedule
+        }
+        // The root already reserves the system navigation area.
+        ViewCompat.setOnApplyWindowInsetsListener(bottomNav) { _, insets -> insets }
+        bottomNav.isItemActiveIndicatorEnabled = false
         bottomNav.selectedItemId = selectedTab
         val initialFragment = fragmentFor(selectedTab)
         // Only install the initial fragment when there is no state to restore. Replacing a
@@ -116,8 +125,16 @@ class HomeActivity : BaseActivity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         intent ?: return
+        // Notification actions are one-shot navigation commands. Keep the launch intent
+        // stable across stop/resume and rotation, including the original sharing identity.
+        if (ChatGenerationService.matches(intent)) {
+            findViewById<BottomNavigationView>(R.id.bottomNav).selectedItemId = R.id.chat
+            return
+        }
         setIntent(intent)
-        if (handleShareIntent(intent)) findViewById<BottomNavigationView>(R.id.bottomNav).selectedItemId = R.id.chat
+        if (handleShareIntent(intent)) {
+            findViewById<BottomNavigationView>(R.id.bottomNav).selectedItemId = R.id.chat
+        }
     }
 
     private fun handleShareIntent(intent: Intent): Boolean {
@@ -133,7 +150,7 @@ class HomeActivity : BaseActivity() {
 
     /**
      * 以 tag 替换容器内 fragment：同一栏重复选择不叠加、不重建视图；
-     * 不加入回栈——底部五栏是平级导航，返回键应直接退出应用。
+     * 不加入回栈——底部四栏是平级导航，返回键应直接退出应用。
      */
     private fun showFragment(fragment: Fragment) {
         if (supportFragmentManager.findFragmentById(R.id.fragmentContainer)?.javaClass == fragment.javaClass) return
@@ -144,7 +161,6 @@ class HomeActivity : BaseActivity() {
     }
 
     private fun fragmentFor(itemId: Int): Fragment = when (itemId) {
-        R.id.today -> TodayFragment()
         R.id.schedule -> ScheduleFragment()
         R.id.chat -> ConversationFragment()
         R.id.tools -> ToolsFragment()
@@ -157,7 +173,10 @@ class HomeActivity : BaseActivity() {
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard))
+            view.findViewById<View>(R.id.bottomNav)?.visibility =
+                if (keyboard > bars.bottom) View.GONE else View.VISIBLE
         }
 
         private const val KEY_SELECTED_TAB = "home_selected_tab"

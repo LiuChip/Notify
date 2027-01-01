@@ -23,6 +23,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -113,6 +114,69 @@ class ApplicationBackupTest {
         assertEquals(1, store.sessions().count { it.id == session.id })
         assertEquals(1, store.messages(session.id).size)
         store.close()
+    }
+
+    @Test fun restoredManualTitleSurvivesTheNextUserMessage() {
+        val backup = ApplicationBackup(context, helper)
+        val store = ConversationStore(context)
+        try {
+            val id = store.createSession().id
+            store.addMessage(id, ConversationStore.ROLE_USER, "first question")
+            assertTrue(store.renameSession(id, "Weekend plans"))
+            val bytes = ByteArrayOutputStream().also { backup.export(it, setOf(BackupPart.CHATS)) }.toByteArray()
+            store.clearAllAndCreateSession()
+            backup.restore(bytes.inputStream(), RestoreMode.REPLACE)
+            store.addMessage(id, ConversationStore.ROLE_USER, "second question")
+            assertEquals("Weekend plans", store.sessions().single().title)
+        } finally {
+            store.close()
+        }
+    }
+
+    @Test fun chatBackupBeforeManualTitlesRestoresWithAutomaticNaming() {
+        val backup = ApplicationBackup(context, helper)
+        val bytes = chatBackupBeforeManualTitles()
+        val preview = backup.preview(bytes.inputStream(), RestoreMode.MERGE)
+        backup.restore(bytes.inputStream(), RestoreMode.MERGE, expected = preview)
+        val store = ConversationStore(context)
+        try {
+            val session = store.sessions().single()
+            assertEquals("old title", session.title)
+            store.addMessage(session.id, ConversationStore.ROLE_USER, "next question")
+            assertEquals("next question", store.sessions().single().title)
+        } finally {
+            store.close()
+        }
+    }
+
+    @Test fun chatBackupWithUnexpectedSessionColumnIsNotTreatedAsLegacy() {
+        val bytes = chatBackupBeforeManualTitles(unexpectedColumn = true)
+        assertThrows(IOException::class.java) {
+            ApplicationBackup(context, helper).preview(bytes.inputStream(), RestoreMode.REPLACE)
+        }
+    }
+
+    private fun chatBackupBeforeManualTitles(unexpectedColumn: Boolean = false): ByteArray {
+        val file = File.createTempFile("legacy-chats-", ".db", context.cacheDir)
+        return try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                helper.createSchema(db, ScheduleDbHelper.DATABASE_VERSION)
+                db.version = ScheduleDbHelper.DATABASE_VERSION
+                ConversationDatabase(context).use { it.onCreate(db) }
+                db.execSQL("DROP TABLE chat_session")
+                db.execSQL("""CREATE TABLE chat_session(
+                    id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL,
+                    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+                )""")
+                db.execSQL("INSERT INTO chat_session VALUES(?, 'old title', 1, 1)", arrayOf(UUID.randomUUID().toString()))
+                if (unexpectedColumn) db.execSQL("ALTER TABLE chat_session ADD COLUMN unexpected TEXT")
+            }
+            ByteArrayOutputStream().also {
+                BackupArchive(context).write(it, file, "{}", setOf(BackupPart.CHATS), false, null, emptyList())
+            }.toByteArray()
+        } finally {
+            SQLiteDatabase.deleteDatabase(file)
+        }
     }
 
     @Test fun failedAttachmentInstallRollsBackConversationReplacement() {

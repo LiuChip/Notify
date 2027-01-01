@@ -5,6 +5,10 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.ScheduleRevision
+import com.example.qqaihelper.reminder.ReminderStore
+import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -35,6 +39,185 @@ class ChangeTransactionStoreTest {
     private fun confirmed(tid: String): ChangeTransactionStore.ApplyAuthorization {
         val preview = store.preview(tid)
         return store.confirmPreview(tid, preview.snapshot)
+    }
+
+    private fun group(title: String): Long = helper.writableDatabase.insertOrThrow("event", null, ContentValues().apply {
+        put("title", title)
+        put("created_at", createdAt)
+    })
+
+    private fun staged(tid: String): List<JSONObject> = helper.readableDatabase.rawQuery(
+        "SELECT seq,forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid),
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) {
+                assertEquals(size + 1, cursor.getInt(0))
+                add(JSONObject(cursor.getString(1)))
+            }
+        }
+    }
+
+    @Test fun publishChecksCurrentRevisionAndCancellationInTheSameTransaction() {
+        val db = helper.writableDatabase
+        val originalVersion = ScheduleRevision.read(db)
+        val tid = store.begin()
+        val item = insertTask("Homework")
+        store.record(tid, ChangeOperation.SoftDelete(item, createdAt))
+        assertNull(store.previewIfCurrent(tid, originalVersion) { error("Published stale calendar") })
+        val latest = ScheduleRevision.read(db)
+        assertThrows(CancellationException::class.java) {
+            store.previewIfCurrent(tid, latest) { false }
+        }
+        val preview = requireNotNull(store.previewIfCurrent(tid, latest) {
+            assertTrue(db.inTransaction())
+            true
+        })
+        assertEquals(setOf(1), store.selectableIndices(preview))
+        assertEquals(latest, ScheduleRevision.read(db))
+        assertEquals(ChangeTransactionStore.Status.PROPOSED, store.status(tid))
+    }
+
+    @Test fun selectionCommitsOnlyNeededGroupAndMovesAndCanUndoAfterReopening() {
+        val db = helper.writableDatabase
+        val skipped = insertTask("Skipped")
+        val first = insertTask("First")
+        val second = insertTask("Second")
+        val tid = store.begin()
+        val unused = store.record(tid, ChangeOperation.CreateEvent("Unused", createdAt))
+        store.record(tid, ChangeOperation.Attach(skipped, unused))
+        val shared = store.record(tid, ChangeOperation.CreateEvent("Course", createdAt))
+        store.record(tid, ChangeOperation.Attach(first, shared))
+        store.record(tid, ChangeOperation.Attach(second, shared))
+        val preview = store.preview(tid)
+        assertEquals(setOf(2, 4, 5), store.selectableIndices(preview))
+        db.execSQL("UPDATE item SET title='Edited' WHERE id=?", arrayOf(skipped))
+        assertEquals(setOf(2), store.conflictingIndices(preview))
+        assertEquals(setOf(2), assertThrows(SelectionConflict::class.java) {
+            store.confirmPreview(tid, preview.snapshot, setOf(2, 4, 5))
+        }.indices)
+        val approval = store.confirmPreview(tid, preview.snapshot, setOf(5, 4))
+        db.execSQL("UPDATE item SET updated_at=? WHERE id=?", arrayOf(createdAt, first))
+        val token = applyAndCapture(tid, approval)
+        assertEquals(setOf(first, second), recoveryItemIds())
+        val applied = staged(tid)
+        assertEquals(listOf("CreateEvent", "Attach", "Attach"), applied.map { it.getString("kind") })
+        assertEquals(listOf(first, second), applied.drop(1).map { it.getLong("itemId") })
+        assertTrue(applied.drop(1).all { it.getString("eventRef") == "$tid:1" })
+        assertEquals("Course", db.compileStatement("SELECT group_concat(title) FROM event").simpleQueryForString())
+        assertEquals(2L, db.compileStatement("SELECT count(*) FROM item WHERE event_id IS NOT NULL").simpleQueryForLong())
+        assertThrows(IllegalArgumentException::class.java) { store.apply(tid, approval) }
+        val reopened = ChangeTransactionStore(helper)
+        val resumed = requireNotNull(reopened.resumeUndoAuthorization(tid, token.token))
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, reopened.rollbackApplied(resumed).status)
+        assertEquals(0L, db.compileStatement("SELECT count(*) FROM event").simpleQueryForLong())
+        assertEquals(0L, db.compileStatement("SELECT count(*) FROM item WHERE event_id IS NOT NULL").simpleQueryForLong())
+        assertEquals("Edited", db.compileStatement("SELECT title FROM item WHERE id=$skipped").simpleQueryForString())
+        assertEquals(createdAt, db.compileStatement("SELECT updated_at FROM item WHERE id=$first").simpleQueryForString())
+    }
+
+    @Test fun selectedDestinationChangedAfterConfirmationLeavesPreviewAvailableForRetry() {
+        val db = helper.writableDatabase
+        val destination = group("Destination")
+        val original = insertTask("Original")
+        val other = insertTask("Other")
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.Attach(original, EventRef(destination.toString())))
+        store.record(tid, ChangeOperation.SoftDelete(other, createdAt))
+        val preview = store.preview(tid)
+        val approval = store.confirmPreview(tid, preview.snapshot, setOf(1, 2))
+        db.execSQL("UPDATE event SET title='Renamed' WHERE id=?", arrayOf(destination))
+        assertEquals(setOf(1), assertThrows(SelectionConflict::class.java) {
+            store.apply(tid, approval)
+        }.indices)
+        assertEquals(ChangeTransactionStore.Status.PROPOSED, store.status(tid))
+        assertEquals(2, staged(tid).size)
+        val retry = store.confirmPreview(tid, preview.snapshot, setOf(2))
+        assertEquals(setOf(other), store.apply(tid, retry).affectedItemIds)
+        assertEquals("SoftDelete", staged(tid).single().getString("kind"))
+        assertEquals(0L, db.compileStatement("SELECT count(*) FROM item WHERE event_id IS NOT NULL").simpleQueryForLong())
+        db.execSQL("UPDATE item SET title='Later' WHERE id=?", arrayOf(other))
+        assertEquals(ChangeTransactionStore.Status.STALE, store.rollbackApplied(store.consumeUndoAuthorization()!!).status)
+    }
+
+    @Test fun selectedPythonRequestBindsOriginalOperationsAndOnlySelectedRowSnapshots() {
+        val source = group("Original")
+        val target = group("Target")
+        val kept = insertTask("Kept", source)
+        val skipped = insertTask("Skipped")
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.Attach(kept, EventRef(target.toString())))
+        store.record(tid, ChangeOperation.SoftDelete(skipped, createdAt))
+        val stagedGroup = store.record(tid, ChangeOperation.CreateEvent("New", createdAt))
+        store.record(tid, ChangeOperation.CreateItem("Draft", stagedGroup, futureDue, createdAt))
+        val preview = store.preview(tid)
+        val approval = store.confirmPreview(tid, preview.snapshot, setOf(4, 1))
+        helper.writableDatabase.execSQL("DELETE FROM item WHERE id=?", arrayOf(skipped))
+        val payload = store.preparePythonCommit(tid, approval, createdAt).payload
+        assertEquals("[1,3,4]", payload.getJSONArray("selected_indices").toString())
+        assertEquals(4, payload.getJSONArray("operations").length())
+        val rows = payload.getJSONObject("rows")
+        assertTrue(rows.has("event:$source") && rows.has("event:$target") && rows.has("item:$kept"))
+        assertFalse(rows.has("item:$skipped"))
+        assertEquals(4, staged(tid).size)
+        assertThrows(IllegalArgumentException::class.java) { store.preparePythonCommit(tid, approval, createdAt) }
+    }
+
+    @Test fun failedPartialCommitRestoresAllOriginalStagingAndRejectsConsumedApproval() {
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.CreateEvent("Standalone", createdAt))
+        val group = store.record(tid, ChangeOperation.CreateEvent("Proposed", createdAt))
+        store.record(tid, ChangeOperation.CreateItem("Draft", group, futureDue, createdAt))
+        val preview = store.preview(tid)
+        assertEquals(setOf(1, 3), store.selectableIndices(preview))
+        for (invalid in listOf(emptySet(), setOf(2), setOf(0, 3), setOf(4))) {
+            assertThrows(IllegalArgumentException::class.java) { store.confirmPreview(tid, preview.snapshot, invalid) }
+        }
+        val approval = store.confirmPreview(tid, preview.snapshot, setOf(3))
+        assertThrows(IllegalStateException::class.java) { store.apply(tid, approval) { error("Vault unavailable") } }
+        assertThrows(IllegalArgumentException::class.java) { store.apply(tid, approval) }
+        assertEquals("$tid:2", staged(tid)[2].getString("eventRef"))
+        assertEquals(0L, helper.readableDatabase.compileStatement("SELECT count(*) FROM event").simpleQueryForLong())
+        // The queue table itself is created lazily and rolls back with the first failed write.
+        assertFalse(com.example.qqaihelper.reminder.ReminderRecoveryStore.hasPending(helper.readableDatabase))
+        val token = applyAndCapture(tid, store.confirmPreview(tid, preview.snapshot, setOf(3)))
+        assertEquals("$tid:1", staged(tid)[1].getString("eventRef"))
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, store.rollbackApplied(token).status)
+    }
+
+    @Test fun sameGroupMovesAndSameTitleRenamesAreNotSelectable() {
+        val existing = group("Existing")
+        val grouped = insertTask("Grouped", existing)
+        val ungrouped = insertTask("Ungrouped")
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.Attach(grouped, EventRef(existing.toString())))
+        store.record(tid, ChangeOperation.Attach(ungrouped, null))
+        store.record(tid, ChangeOperation.RenameEvent(existing, "Existing"))
+        val preview = store.preview(tid)
+        assertEquals(3, preview.changes.size)
+        assertTrue(store.selectableIndices(preview).isEmpty())
+        assertThrows(IllegalArgumentException::class.java) { store.confirmPreview(tid, preview.snapshot, setOf(1)) }
+        assertEquals(ChangeTransactionStore.Status.ROLLED_BACK, store.rollback(tid))
+    }
+
+    @Test fun changedExplicitRemindersBlockOnlyOperationsThatWouldSuspendThem() {
+        val db = helper.writableDatabase
+        val item = insertTask("Homework")
+        val other = insertTask("Other")
+        val destination = group("Course")
+        val tid = store.begin()
+        store.record(tid, ChangeOperation.Attach(item, EventRef(destination.toString())))
+        store.record(tid, ChangeOperation.SoftDelete(item, createdAt))
+        store.record(tid, ChangeOperation.MergeItem(listOf(item, other), "Merged", futureDue, createdAt))
+        val preview = store.preview(tid)
+        val approval = store.confirmPreview(tid, preview.snapshot, setOf(2))
+        val alarm = ReminderStore.create(db, item, ReminderStore.Spec(futureDue, "Bring notes"))
+        assertEquals(setOf(2), assertThrows(SelectionConflict::class.java) {
+            store.preparePythonCommit(tid, approval, createdAt)
+        }.indices)
+        assertEquals(setOf(2, 3), store.conflictingIndices(preview))
+        assertEquals(setOf(item), store.apply(tid, store.confirmPreview(tid, preview.snapshot, setOf(1))).affectedItemIds)
+        assertEquals("Bring notes", ReminderStore.get(db, alarm)?.label)
+        assertEquals("scheduled", ReminderStore.get(db, alarm)?.status)
     }
 
     @Test fun pythonCommitRequestUsesAuthorizedRawOperationsAndOneTimeToken() {
@@ -197,6 +380,7 @@ class ChangeTransactionStoreTest {
             put("title", title)
             put("type", "task")
             put("due", futureDue)
+            put("due_at", futureDue)
             put("created_at", createdAt)
             put("event_id", eventId)
         })

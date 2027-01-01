@@ -28,11 +28,11 @@ class OrganizerUndoTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.executescript(';'.join(re.findall(
-            r'CREATE TABLE (?:event|item|reminder|audit_log|change_transaction|change_operation) \(.*?\n\s*\)',
+            r'CREATE TABLE (?:event|item|reminder|audit_log|change_transaction|change_operation) \(\n.*?\n\s*\)',
             re.sub(r'\$\{if \(version >= 3\) .*?\}', ', kind TEXT NOT NULL, undo_token_hash TEXT, lifecycle_id TEXT',
                    helper.read_text()), re.S)))
         self.db.execute("INSERT INTO event(id,title,created_at) VALUES(1,'old event',?)", (APPLIED,))
-        self.db.execute("INSERT INTO item(id,event_id,title,type,due,created_at) VALUES(2,1,'task','task',?,?)", (UNDONE, APPLIED))
+        self.db.execute("INSERT INTO item(id,event_id,title,type,due,due_at,created_at) VALUES(2,1,'task','task',?1,?1,?)", (UNDONE, APPLIED))
         self.db.execute("INSERT INTO change_transaction(id,kind,lifecycle_id,status,created_at) VALUES('tx','organizer','owner','proposed',?)", (APPLIED,))
 
     def row(self, table, row_id):
@@ -60,6 +60,53 @@ class OrganizerUndoTest(unittest.TestCase):
 
     def undo(self, token=TOKEN):
         return undo_applied(self.db, 'tx', token, UNDONE)
+
+    def test_selected_move_compacts_refs_and_only_undoes_the_confirmed_rows(self):
+        self.db.execute("INSERT INTO item(id,title,type,due,created_at) VALUES(3,'other','task',?1,?1)", (UNDONE,))
+        operations = self.stage(
+            {'kind': 'CreateEvent', 'title': 'unused', 'createdAt': APPLIED},
+            {'kind': 'Attach', 'itemId': 3, 'eventRef': 'tx:1'},
+            {'kind': 'CreateEvent', 'title': '课程设计', 'createdAt': APPLIED},
+            {'kind': 'Attach', 'itemId': 2, 'eventRef': 'tx:3'},
+            {'kind': 'CreateItem', 'title': '答辩', 'eventRef': 'tx:3', 'createdAt': APPLIED, 'due': UNDONE},
+        )
+        rows = {'item:2': self.row('item', 2), 'event:1': self.row('event', 1)}
+        self.db.execute('UPDATE item SET updated_at=? WHERE id=2', (APPLIED,))
+        self.db.execute('UPDATE event SET updated_at=? WHERE id=1', (APPLIED,))
+        before = self.row('item', 2)
+        affected = commit_proposal(self.db, 'tx', 'owner', operations, rows, APPLIED, TOKEN_HASH,
+                                   selected_indices=[3, 4, 5])
+        self.assertEqual({2, 4}, affected)
+        self.assertIsNone(rows['item:2']['updated_at'])
+        self.assertEqual([(1, 'old event'), (2, '课程设计')],
+                         self.db.execute('SELECT id,title FROM event ORDER BY id').fetchall())
+        self.assertEqual([(2, 2), (3, None), (4, 2)],
+                         self.db.execute('SELECT id,event_id FROM item ORDER BY id').fetchall())
+        log = [(seq, json.loads(raw).get('eventRef'), json.loads(inverse))
+               for seq, raw, inverse in self.db.execute(
+                   'SELECT seq,forward_args,inverse_args FROM change_operation ORDER BY seq')]
+        self.assertEqual([(1, None), (2, 'tx:1'), (3, 'tx:1')], [(seq, ref) for seq, ref, _ in log])
+        self.assertEqual(APPLIED, log[0][2]['eventUndo']['1']['before']['updated_at'])
+        self.assertEqual(before, log[1][2]['beforeItem'])
+        self.db.execute("UPDATE item SET title='another conversation' WHERE id=3")
+        self.assertEqual({2, 4}, self.undo())
+        self.assertEqual(before, self.row('item', 2))
+        self.assertEqual('another conversation', self.row('item', 3)['title'])
+        self.assertIsNone(self.row('item', 4))
+        self.assertIsNone(self.row('event', 2))
+        self.assertIsNone(self.undo())
+
+    def test_selected_undo_cannot_overwrite_a_later_edit(self):
+        operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'skipped'},
+                                {'kind': 'Attach', 'itemId': 2, 'eventRef': None})
+        rows = {'item:2': self.row('item', 2), 'event:1': self.row('event', 1)}
+        commit_proposal(self.db, 'tx', 'owner', operations, rows, APPLIED, TOKEN_HASH, selected_indices=[2])
+        self.db.execute("UPDATE item SET title='edited after approval' WHERE id=2")
+        self.assertIsNone(self.undo())
+        self.assertEqual('applied', self.transaction()[0])
+        self.assertEqual('edited after approval', self.row('item', 2)['title'])
+        self.assertIsNone(self.row('item', 2)['event_id'])
+        self.assertEqual('old event', self.row('event', 1)['title'])
 
     def test_cli_uses_private_request_and_reports_applied_and_stale(self):
         self.commit({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new title'})
@@ -90,7 +137,7 @@ class OrganizerUndoTest(unittest.TestCase):
     def test_undo_attach_keeps_reopened_task_visible(self):
         self.db.execute("UPDATE event SET status='archived' WHERE id=1")
         self.db.execute("UPDATE item SET done=1 WHERE id=2")
-        self.db.execute("INSERT INTO item(id,title,type,due,created_at) VALUES(3,'incoming','task',?,?)", (UNDONE, APPLIED))
+        self.db.execute("INSERT INTO item(id,title,type,due,due_at,created_at) VALUES(3,'incoming','task',?1,?1,?)", (UNDONE, APPLIED))
         self.commit({'kind': 'Attach', 'itemId': 3, 'eventRef': '1'})
         self.assertEqual('active', self.row('event', 1)['status'])
         # Reopening an untouched child leaves the already-active event row unchanged.
@@ -107,26 +154,29 @@ class OrganizerUndoTest(unittest.TestCase):
 
     def test_undo_recreates_restored_reminders_using_undo_timestamp(self):
         self.db.execute('UPDATE item SET event_id=NULL WHERE id=2')
-        self.db.execute("INSERT INTO item(id,title,type,due,created_at) VALUES(3,'overdue','task',?,?)", (APPLIED, APPLIED))
+        self.db.execute("INSERT INTO item(id,title,type,due,due_at,created_at) VALUES(3,'overdue','task',?1,?1,?)", (APPLIED, APPLIED))
         self.commit({'kind': 'SoftDelete', 'itemId': 2, 'deletedAt': APPLIED},
                     {'kind': 'SoftDelete', 'itemId': 3, 'deletedAt': APPLIED})
 
         self.assertEqual({2, 3}, self.undo())
-        self.assertEqual([(2, UNDONE, 2, 'scheduled')], self.db.execute('SELECT * FROM reminder').fetchall())
+        self.assertEqual([(2, UNDONE, 2, 'scheduled')], self.db.execute(
+            'SELECT item_id, trigger_at, request_code, status FROM reminder').fetchall())
         self.assertEqual([(2,), (3,)], self.db.execute('SELECT item_id FROM reminder_recovery ORDER BY item_id').fetchall())
 
     def test_undo_keeps_event_with_overdue_task_active(self):
-        self.db.execute('UPDATE item SET due=? WHERE id=2', (APPLIED,))
+        self.db.execute('UPDATE item SET due=?1, due_at=?1 WHERE id=2', (APPLIED,))
         self.commit({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new title'})
         self.assertEqual({2}, self.undo())
         self.assertEqual('active', self.row('event', 1)['status'])
 
     def test_undo_recomputes_archive_for_finished_schedule_at_undo_time(self):
-        self.db.execute("UPDATE item SET type='schedule', due=? WHERE id=2", (APPLIED,))
+        self.db.execute("UPDATE item SET type='schedule', due=?1, due_at=?1 WHERE id=2", (APPLIED,))
         self.commit({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new title'})
         self.assertEqual('active', self.row('event', 1)['status'])
 
-        self.assertEqual(set(), self.undo())  # No task reminders to reconcile.
+        # The schedule became ineligible. Cancel its old alarm as part of recovery.
+        self.assertEqual({2}, self.undo())
+        self.assertEqual([], self.db.execute("SELECT id FROM reminder WHERE item_id=2").fetchall())
         self.assertEqual('old event', self.row('event', 1)['title'])
         self.assertEqual('archived', self.row('event', 1)['status'])
 
@@ -166,7 +216,7 @@ class OrganizerUndoTest(unittest.TestCase):
 
     def test_undo_merge_event_restores_source_membership(self):
         self.db.execute("INSERT INTO event(id,title,created_at) VALUES(3,'second event',?)", (APPLIED,))
-        self.db.execute("INSERT INTO item(id,event_id,title,type,due,created_at) VALUES(5,3,'second task','task',?,?)", (UNDONE, APPLIED))
+        self.db.execute("INSERT INTO item(id,event_id,title,type,due,due_at,created_at) VALUES(5,3,'second task','task',?1,?1,?)", (UNDONE, APPLIED))
         before_events = {event_id: self.row('event', event_id) for event_id in (1, 3)}
         before_items = {item_id: self.row('item', item_id) for item_id in (2, 5)}
         self.commit({'kind': 'MergeEvent', 'sourceIds': [1, 3], 'title': 'merged event', 'createdAt': APPLIED})
@@ -178,7 +228,7 @@ class OrganizerUndoTest(unittest.TestCase):
 
     def test_undo_split_restores_merged_event_membership(self):
         self.db.execute("INSERT INTO event(id,title,created_at) VALUES(3,'second event',?)", (APPLIED,))
-        self.db.execute("INSERT INTO item(id,event_id,title,type,due,created_at) VALUES(5,3,'second task','task',?,?)", (APPLIED, APPLIED))
+        self.db.execute("INSERT INTO item(id,event_id,title,type,due,due_at,created_at) VALUES(5,3,'second task','task',?1,?1,?)", (APPLIED, APPLIED))
         self.commit({'kind': 'MergeEvent', 'sourceIds': [1, 3], 'title': 'merged event', 'createdAt': APPLIED})
         self.db.execute("DELETE FROM change_operation WHERE transaction_id='tx'")
         self.db.execute("UPDATE change_transaction SET status='proposed' WHERE id='tx'")
@@ -268,7 +318,7 @@ class OrganizerUndoTest(unittest.TestCase):
     def test_live_membership_change_blocks_entire_undo(self):
         self.commit({'kind': 'CreateEvent', 'title': 'new event', 'createdAt': APPLIED},
                     {'kind': 'Attach', 'itemId': 2, 'eventRef': 'tx:1'})
-        self.db.execute("INSERT INTO item(id,event_id,title,type,due,created_at) VALUES(5,2,'later','task',?,?)", (APPLIED, APPLIED))
+        self.db.execute("INSERT INTO item(id,event_id,title,type,due,due_at,created_at) VALUES(5,2,'later','task',?1,?1,?)", (APPLIED, APPLIED))
         applied = self.row('item', 2)
         outbox = self.db.execute('SELECT * FROM reminder_recovery').fetchall()
         self.assertIsNone(self.undo())

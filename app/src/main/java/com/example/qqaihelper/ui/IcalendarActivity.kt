@@ -1,186 +1,177 @@
 package com.example.qqaihelper.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.lifecycleScope
+import androidx.activity.viewModels
+import androidx.core.view.isVisible
 import com.example.qqaihelper.BaseActivity
-import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.data.IcalendarExchange
 import com.example.qqaihelper.data.IcalendarRepository
-import com.google.android.material.appbar.MaterialToolbar
+import com.example.qqaihelper.data.IcalendarRepository.State
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-/** SAF-only .ics exchange with explicit confirmation before database writes. */
+/** SAF-only .ics exchange. Inspecting and changing selections never writes a schedule. */
 class IcalendarActivity : BaseActivity() {
-    private val graph by lazy { HomeActivity.graphFor(this) }
-    private lateinit var content: LinearLayout
+    private val model: IcalendarViewModel by viewModels()
+    private lateinit var page: DataPage
+    private lateinit var status: LinearLayout
+    private lateinit var rows: LinearLayout
     private lateinit var importButton: MaterialButton
-    private var pendingExport: IcalendarRepository.Export? = null
+    private lateinit var exportButton: MaterialButton
+    private lateinit var confirm: MaterialButton
+    private var shown: IcalendarRepository.Preview? = null
 
     private val openCalendar = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) inspect(uri)
+        if (uri != null) model.inspect(uri)
     }
-    private val createCalendar = registerForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
-        if (uri != null) write(uri)
+    private val createCalendar = registerForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) {
+        model.write(it)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(20))
-        }
-        root.addView(MaterialToolbar(this).apply {
-            title = getString(R.string.ical_title)
-            navigationIcon = androidx.appcompat.content.res.AppCompatResources.getDrawable(this@IcalendarActivity, R.drawable.ic_arrow_back)
-            setNavigationOnClickListener { finish() }
+        page = DataPage(this, R.string.ical_title)
+        importButton = page.button(R.string.ical_import, primary = true) {
+            launchPicker { openCalendar.launch(arrayOf("text/calendar", "text/plain", "application/octet-stream")) }
+        }.apply { id = R.id.icalImport }
+        exportButton = page.button(R.string.ical_export) {
+            model.prepareExport()
+        }.apply { id = R.id.icalExport }
+        page.body.addView(page.card().apply {
+            addView(importButton)
+            addView(exportButton)
         })
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(12))
-        }
-        root.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        importButton = MaterialButton(this).apply {
-            setText(R.string.ical_import)
-            setOnClickListener { openCalendar.launch(arrayOf("text/calendar", "text/plain", "application/octet-stream")) }
-        }
-        root.addView(importButton, LinearLayout.LayoutParams(-1, -2).apply {
-            setMargins(dp(20), dp(8), dp(20), dp(6))
-        })
-        root.addView(MaterialButton(this).apply {
-            setText(R.string.ical_export)
-            setOnClickListener { prepareExport() }
-        }, LinearLayout.LayoutParams(-1, -2).apply {
-            setMargins(dp(20), dp(0), dp(20), dp(12))
-        })
-        setContentView(root)
-        content.addView(info(R.string.ical_limits))
+        status = page.column()
+        rows = page.column().apply { id = R.id.icalPreview }
+        page.body.addView(status)
+        page.body.addView(rows)
+        page.body.addView(page.label(getString(R.string.ical_limits)))
+        confirm = page.button(R.string.ical_confirm_import, primary = true) {
+            confirmImport()
+        }.apply { id = R.id.icalConfirm }
+        page.footer(confirm)
+        model.screens.observe(this, ::render)
     }
 
-    private fun inspect(uri: Uri) {
-        busy(true)
-        lifecycleScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    requireNotNull(contentResolver.openInputStream(uri)).use {
-                        IcalendarRepository(graph.helper, graph.clock).preview(it)
+    private fun launchPicker(launch: () -> Unit) {
+        try {
+            launch()
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.data_calendar_unavailable, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun render(state: IcalendarViewModel.Screen) {
+        importButton.isEnabled = !state.busy
+        importButton.setText(if (state.preview == null) R.string.ical_import else R.string.data_calendar_choose_another)
+        exportButton.isEnabled = !state.busy
+        status.removeAllViews()
+        val message = if (state.busy) R.string.data_calendar_busy else state.message
+        if (message != null || state.retrySource != null || state.exportFailed) {
+            status.addView(page.card().apply {
+                if (message != null) addView(page.label(getString(message, *state.counts.toTypedArray())).apply {
+                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                })
+                if (!state.busy) {
+                    state.retrySource?.let { uri ->
+                        addView(page.button(R.string.data_calendar_reopen) {
+                            model.inspect(uri)
+                        }.apply { id = R.id.icalRetry })
                     }
-                }
-            }
-            busy(false)
-            result.onSuccess(::showPreview).onFailure {
-                Toast.makeText(this@IcalendarActivity, R.string.ical_invalid, Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    private fun showPreview(preview: IcalendarRepository.Preview) {
-        content.removeAllViews()
-        content.addView(info(R.string.ical_limits))
-        if (preview.skipped > 0) content.addView(info(getString(R.string.ical_skipped, preview.skipped)))
-        if (preview.rows.isEmpty()) {
-            content.addView(info(R.string.ical_empty))
-            return
-        }
-        val selected = mutableSetOf<Int>()
-        preview.rows.forEachIndexed { index, row ->
-            content.addView(MaterialCheckBox(this).apply {
-                text = "${row.event.title}\n${row.event.startAt} · ${row.event.endAt ?: getString(R.string.ical_no_end)}"
-                isChecked = row.state == IcalendarRepository.State.NEW
-                isEnabled = row.state != IcalendarRepository.State.DUPLICATE
-                when (row.state) {
-                    IcalendarRepository.State.NEW -> selected += index
-                    IcalendarRepository.State.DUPLICATE -> text = "$text\n${getString(R.string.ical_duplicate)}"
-                    IcalendarRepository.State.CONFLICT -> text = "$text\n${getString(R.string.ical_conflict)}"
-                }
-                setOnCheckedChangeListener { _, checked ->
-                    if (checked) selected += index else selected -= index
+                    if (state.exportFailed) addView(page.button(R.string.data_calendar_retry_export) {
+                        chooseDestination()
+                    }.apply { id = R.id.icalExportRetry })
                 }
             })
         }
-        val newCount = preview.rows.count { it.state == IcalendarRepository.State.NEW }
-        val duplicateCount = preview.rows.count { it.state == IcalendarRepository.State.DUPLICATE }
-        val conflictCount = preview.rows.count { it.state == IcalendarRepository.State.CONFLICT }
-        MaterialAlertDialogBuilder(this).setTitle(R.string.ical_preview)
-            .setMessage(getString(R.string.ical_preview_counts, preview.rows.size, newCount, conflictCount, duplicateCount))
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.ical_confirm_import) { _, _ ->
-                val accepted = selected.toSet()
-                if (accepted.isEmpty()) return@setPositiveButton
-                busy(true)
-                lifecycleScope.launch {
-                    val imported = runCatching { withContext(Dispatchers.IO) {
-                        IcalendarRepository(graph.helper, graph.clock).commit(preview, accepted)
-                    } }
-                    busy(false)
-                    imported.onSuccess {
-                        Toast.makeText(this@IcalendarActivity, getString(R.string.ical_imported, it.size), Toast.LENGTH_LONG).show()
-                        content.removeAllViews()
-                        content.addView(info(R.string.ical_limits))
-                    }.onFailure {
-                        val message = if (it is IcalendarRepository.Changed) R.string.ical_changed else R.string.ical_invalid
-                        Toast.makeText(this@IcalendarActivity, message, Toast.LENGTH_LONG).show()
-                    }
-                }
-            }.show()
-    }
-
-    private fun prepareExport() {
-        busy(true)
-        lifecycleScope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) { IcalendarRepository(graph.helper, graph.clock).export() } }
-            busy(false)
-            result.onSuccess { export ->
-                if (export.count == 0 && export.skipped == 0) {
-                    Toast.makeText(this@IcalendarActivity, R.string.ical_empty, Toast.LENGTH_LONG).show()
-                } else {
-                    pendingExport = export
-                    createCalendar.launch("Notify.ics")
-                }
-            }.onFailure { Toast.makeText(this@IcalendarActivity, R.string.ical_invalid, Toast.LENGTH_LONG).show() }
+        if (shown !== state.preview) {
+            shown = state.preview
+            rows.removeAllViews()
+            state.preview?.let { showPreview(it, state.fileName) }
         }
+        rows.isVisible = !state.busy
+        updateConfirm()
+        if (state.message != null || state.busy) page.scroll.scrollTo(0, 0)
+        state.exportedUri?.let { setResult(RESULT_OK, Intent().setData(it)) }
+        if (model.consumeDestinationRequest()) chooseDestination()
     }
 
-    private fun write(uri: Uri) {
-        val export = pendingExport ?: return
-        pendingExport = null
-        lifecycleScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    requireNotNull(contentResolver.openOutputStream(uri, "wt")).bufferedWriter(Charsets.UTF_8).use {
-                        it.write(export.body)
-                    }
+    private fun chooseDestination() = launchPicker { createCalendar.launch("Notify.ics") }
+
+    private fun showPreview(preview: IcalendarRepository.Preview, fileName: String?) {
+        val entries = preview.rows
+        rows.addView(page.card().apply {
+            addView(page.label(getString(R.string.ical_preview), heading = true))
+            if (!fileName.isNullOrBlank()) addView(page.label(fileName))
+            if (entries.isNotEmpty()) {
+                addView(page.label(getString(R.string.ical_preview_counts, entries.size,
+                    entries.count { it.state == State.NEW }, entries.count { it.state == State.CONFLICT },
+                    entries.count { it.state == State.DUPLICATE })))
+            } else addView(page.label(getString(R.string.ical_empty)))
+            if (preview.skipped > 0) addView(page.label(getString(R.string.ical_skipped, preview.skipped)))
+        })
+        entries.forEachIndexed { index, row ->
+            val checkbox = MaterialCheckBox(this).apply {
+                tag = "ical-choice-$index"
+                text = row.event.title
+                textSize = 16f
+                minHeight = page.dp(48)
+                setTextColor(getColor(if (row.state == State.DUPLICATE) R.color.notify_muted else R.color.notify_ink))
+                isEnabled = row.state != State.DUPLICATE
+                isChecked = index in model.selected
+                setOnCheckedChangeListener { _, checked ->
+                    model.select(index, checked)
+                    updateConfirm()
                 }
             }
-            result.onSuccess {
-                Toast.makeText(this@IcalendarActivity,
-                    getString(R.string.ical_export_summary, export.count, export.skipped), Toast.LENGTH_LONG).show()
-                setResult(RESULT_OK, Intent().setData(uri))
-            }.onFailure { Toast.makeText(this@IcalendarActivity, R.string.ical_invalid, Toast.LENGTH_LONG).show() }
+            rows.addView(page.card().apply {
+                addView(checkbox)
+                addView(page.label(eventTime(row.event)))
+                if (row.state != State.NEW) {
+                    val label = if (row.state == State.DUPLICATE) R.string.ical_duplicate else R.string.data_calendar_conflict
+                    addView(page.label(getString(label)).apply {
+                        if (row.state == State.CONFLICT) setTextColor(page.errorColor)
+                    })
+                }
+                if (checkbox.isEnabled) setOnClickListener { checkbox.performClick() }
+            })
         }
     }
 
-    private fun busy(value: Boolean) { importButton.isEnabled = !value }
-    private fun info(text: String) = TextView(this).apply {
-        setText(text)
-        setPadding(dp(4), dp(8), dp(4), dp(12))
-        setTextColor(resolveColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+    private fun eventTime(event: IcalendarExchange.Candidate): String {
+        val locale = resources.configuration.locales[0]
+        val start = formatDataTime(event.startAt, locale, event.allDay)
+        val end = event.endAt?.let { formatDataTime(it, locale, event.allDay) } ?: getString(R.string.ical_no_end)
+        return when {
+            !event.allDay -> "$start – $end"
+            start == end -> getString(R.string.data_calendar_all_day, start)
+            else -> getString(R.string.data_calendar_all_day, "$start – $end")
+        }
     }
-    private fun info(resource: Int) = info(getString(resource))
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-    private fun resolveColor(attribute: Int): Int {
-        val typed = obtainStyledAttributes(intArrayOf(attribute))
-        return try { typed.getColor(0, 0) } finally { typed.recycle() }
+
+    private fun updateConfirm() {
+        val state = model.screens.value ?: return
+        confirm.isVisible = !state.busy && !state.preview?.rows.isNullOrEmpty()
+        confirm.text = getString(R.string.data_calendar_selected, model.selected.size)
+        confirm.isEnabled = model.selected.isNotEmpty() && !state.busy && !state.stale
+    }
+
+    private fun confirmImport() {
+        val preview = shown ?: return
+        val conflicts = model.selected.count { preview.rows[it].state == State.CONFLICT }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.ical_confirm_import)
+            .setMessage(getString(R.string.data_calendar_commit, model.selected.size, conflicts))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.ical_confirm_import) { _, _ -> model.commit() }
+            .show()
     }
 }

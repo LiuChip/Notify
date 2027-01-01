@@ -1,0 +1,38 @@
+<resources>
+    <string name="organize_suggestions">Suggested changes</string>
+    <string name="organize_collapse">Minimize</string>
+    <string name="organize_stop">Stop</string>
+    <string name="organize_discard">Discard</string>
+    <string name="organize_quit">Cancel</string>
+    <string name="organize_done">Done</string>
+    <string name="organize_wait">Organizing your schedule…</string>
+    <string name="organize_later">You can minimize this sheet and continue using the app.</string>
+    <string name="organize_resume">Suggestions ready · Review</string>
+    <string name="organize_busy">Your schedule keeps changing. Try again later.</string>
+    <string name="organize_result">View organizer result</string>
+    <string name="organize_resolve">Uncheck the marked items to continue.</string>
+    <string name="organize_changed">Changed</string>
+    <string name="organize_deleted">Deleted</string>
+    <string name="organize_moved">%1$s → %2$s</string>
+    <string name="organize_new_group">%1$s (new group)</string>
+    <string name="organize_ungrouped">Ungrouped</string>
+    <string name="organize_create_group">Create group</string>
+    <string name="organize_create_item">Create item · %1$s · %2$s</string>
+    <string name="organize_delete_item">Move to trash</string>
+    <string name="organize_rename">Rename group to “%1$s”</string>
+    <string name="organize_join_items">Merge items · %1$s</string>
+    <string name="organize_join_events">Merge groups · %1$s</string>
+    <string name="organize_split_group">Restore original groups · %1$s</string>
+    <string name="organize_model">Using %1$s</string>
+    <string name="organize_private">The model reads your active schedule. Review changes before saving.</string>
+    <string name="organize_start_desc">Which items should go together?</string>
+    <plurals name="organize_selected_count">
+        <item quantity="one">Apply %1$d change</item>
+        <item quantity="other">Apply %1$d changes</item>
+    </plurals>
+    <plurals name="organize_move_count">
+        <item quantity="one">Move %1$d item</item>
+        <item quantity="other">Move %1$d items</item>
+    </plurals>
+    <string name="organize_total">Selected %1$d / %2$d</string>
+</resources>

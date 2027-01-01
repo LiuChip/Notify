@@ -42,6 +42,8 @@ class ToolImportDeviceTest {
     @Test fun disabledImportButtonsRemainUnavailableAfterCatalogLoads() {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             scenario.onActivity { it.findViewById<BottomNavigationView>(R.id.bottomNav).selectedItemId = R.id.tools }
+            onView(withId(R.id.toolsImportButton)).perform(click())
+            onView(withId(R.id.toolsImportPanel)).check(matches(isDisplayed()))
             val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
             var loaded = false
             while (!loaded && android.os.SystemClock.elapsedRealtime() < deadline) {

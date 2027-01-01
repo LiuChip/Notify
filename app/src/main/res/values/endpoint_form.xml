@@ -1,0 +1,29 @@
+<resources>
+    <string name="endpoint_form_title">模型服务</string>
+    <string name="endpoint_form_name">配置名称</string>
+    <string name="endpoint_form_name_example">例如「个人」或「课题组」</string>
+    <string name="endpoint_form_name_error">请填写 1–40 个字符的名称，且不能与其他配置重名</string>
+    <string name="endpoint_form_url">API 地址</string>
+    <string name="endpoint_form_url_help">填写 OpenAI 兼容接口的根地址或完整的 /chat/completions 地址</string>
+    <string name="endpoint_form_url_required">请填写 API 地址</string>
+    <string name="endpoint_form_url_error">请输入 HTTPS 地址或本机 HTTP 地址</string>
+    <string name="endpoint_form_key_required">请填写 API Key。本机服务无需密钥时，请勾选免密选项。</string>
+    <string name="endpoint_form_model_required">请输入模型 ID 或检索并选择模型</string>
+    <string name="endpoint_form_model_error">请输入有效的模型 ID，最多 256 个字符</string>
+    <string name="endpoint_form_key">API Key</string>
+    <string name="endpoint_form_model">服务主模型</string>
+    <string name="endpoint_form_model_hint">输入模型 ID 或从列表选择</string>
+    <string name="endpoint_form_save_tasks">保存并设置任务模型</string>
+    <string name="endpoint_form_save">保存</string>
+    <string name="endpoint_form_test">测试连接</string>
+    <string name="endpoint_form_discover">检索模型</string>
+    <string name="endpoint_form_testing">正在测试连接…</string>
+    <string name="endpoint_form_loading">正在读取模型列表…</string>
+    <string name="endpoint_form_empty">已连接，服务没有列出模型。可以手动输入模型 ID。</string>
+    <string name="endpoint_form_found">找到 %1$d 个模型，保存后可在对话中选择。</string>
+    <string name="endpoint_form_connected">连接成功 · HTTP %1$d · %2$d 个模型</string>
+    <string name="endpoint_form_connection_failed">连接失败，请稍后重试</string>
+    <string name="endpoint_form_search">搜索模型或提供方 · %1$d 个模型</string>
+    <string name="endpoint_form_picker">选择模型</string>
+    <string name="endpoint_form_no_match">没有匹配的模型</string>
+</resources>

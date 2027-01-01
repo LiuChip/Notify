@@ -117,10 +117,14 @@ class NotificationProcessingStore(private val helper: SQLiteOpenHelper) {
         val statement = helper.writableDatabase.compileStatement(
             "UPDATE notification_processing SET status='QUEUED',item_ids_json='[]',draft_id=NULL,error_kind=NULL," +
                 "candidate_count=1,updated_at=? " +
-                "WHERE id=? AND status IN ('FAILED','RECOVERABLE','WAITING_MODEL')"
+                "WHERE id=? AND status IN ('FAILED','RECOVERABLE','WAITING_MODEL') " +
+                // WAITING_MODEL already occupies a slot. All other retries must atomically claim one.
+                "AND (status='WAITING_MODEL' OR (SELECT COUNT(*) FROM notification_processing " +
+                "WHERE status IN ('QUEUED','RUNNING','WAITING_MODEL')) < ?)"
         )
         statement.bindString(1, ScheduleTime.iso(now))
         statement.bindString(2, id)
+        statement.bindLong(3, MAX_PENDING.toLong())
         return if (statement.executeUpdateDelete() == 1) get(id) else null
     }
 

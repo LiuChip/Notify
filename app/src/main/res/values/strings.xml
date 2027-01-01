@@ -37,7 +37,7 @@
     <string name="audio_permission_denied">未授予麦克风权限，未开始录音</string>
     <string name="audio_pick">选择 WAV 或 M4A 音频</string>
     <string name="audio_service_config">云端转写服务</string>
-    <string name="audio_endpoint">完整 HTTPS 转写地址</string>
+    <string name="audio_endpoint">转写地址（HTTPS 或本机 HTTP）</string>
     <string name="audio_key">转写 API 密钥</string>
     <string name="audio_model">转写模型</string>
     <string name="audio_continue">继续</string>
@@ -47,7 +47,7 @@
 
     <!-- ================ 五栏导航（Issue #12） ================ -->
     <string name="tab_schedule">日程</string>
-    <string name="tab_chat">AI 对话</string>
+    <string name="tab_chat">对话</string>
     <string name="draft_inbox_empty">暂无待确认草稿</string>
     <string name="draft_accept">确认</string>
     <string name="draft_dismiss">忽略</string>
@@ -88,7 +88,6 @@
     <string name="schedule_search_dates">日期范围</string>
     <string name="schedule_search_clear_dates">清除日期</string>
     <string name="schedule_search_empty">没有匹配的条目</string>
-    <string name="schedule_organize_batch3">整理（批3可用）</string>
     <string name="schedule_empty">暂无日程</string>
     <string name="schedule_today_audit">今日新增 %1$d 条 · 忽略 %2$d 条 · 修改 %3$d 条</string>
     <string name="schedule_today_audit_zero">今日新增 0 条 · 忽略 0 条 · 修改 0 条</string>
@@ -176,7 +175,7 @@
     <string name="config_api_url_hint">https://api.siliconflow.cn/v1/chat/completions</string>
     <string name="config_api_key_hint">sk-xxxxxxxx</string>
     <string name="config_clear_api_key">保存时移除已有密钥</string>
-    <string name="config_key_error">无法安全保存。请检查 HTTPS 地址和密钥，更换站点时请重新输入密钥。</string>
+    <string name="config_key_error">请使用 HTTPS 或本机 HTTP 地址，并确认密钥。更换地址或端口后请重新输入密钥。</string>
     <string name="config_key_pending">旧密钥尚未加密，应用将在下次启动时重试。也可重新输入密钥并保存。</string>
     <string name="config_model_hint">deepseek-ai/DeepSeek-V3</string>
     <string name="config_toggle_key_visibility">显示或隐藏密码</string>
@@ -408,12 +407,12 @@
 
     <string name="ai_image_model_title">图片录入模型</string>
     <string name="ai_image_model_explicit">单独配置图片模型</string>
-    <string name="ai_image_model_inherit_hint">默认使用已保存的云端模型。若该模型不支持图片或正在使用本地文本模型，请单独配置支持图片的 HTTPS 模型。</string>
-    <string name="ai_image_model_endpoint">HTTPS 基础地址或完整接口地址</string>
+    <string name="ai_image_model_inherit_hint">默认继承主模型。若它不支持图片，可单独配置支持图片的服务。</string>
+    <string name="ai_image_model_endpoint">图片服务地址（HTTPS 或本机 HTTP）</string>
     <string name="ai_image_model_key">API 密钥</string>
     <string name="ai_image_model_key_saved">同一站点可留空以保留已存密钥</string>
     <string name="ai_image_model_name">模型名称</string>
-    <string name="ai_image_model_invalid">请检查 HTTPS 接口、密钥和模型名称；更换站点时请输入密钥。</string>
+    <string name="ai_image_model_invalid">请检查模型名称、地址和密钥。本机免密服务需勾选无需 API Key。</string>
     <string name="document_tool_ambiguous">有多个工具都支持 .%1$s，请先禁用重复工具。</string>
     <string name="learn_document_format_pick">学习其他文档格式</string>
     <string name="learn_document_format_description_title">描述此文件格式</string>
@@ -430,7 +429,7 @@
     <string name="model_provider_local_ready">当前提供方：本地模型（插件已就绪）</string>
     <string name="model_provider_local_unconfigured">当前提供方：本地模型（尚未选择可用插件）</string>
     <string name="model_provider_cloud_ready">当前提供方：云端模型（配置完整）</string>
-    <string name="model_provider_cloud_unconfigured">当前提供方：云端模型（尚未完成配置）</string>
+    <string name="model_provider_cloud_unconfigured">添加或完善默认模型服务</string>
     <string name="model_usage_title">模型调用统计</string>
     <string name="model_usage_description">每次模型请求计一次，含失败和取消。云端只统计服务商返回的 Token 数，本地引擎未提供用量时显示未知。最多保留 90 天内最近 2000 次调用，不保存密钥、提示词或回复。</string>
     <string name="model_usage_period">时间范围</string>
@@ -556,4 +555,5 @@
     <string name="schedule_subheading">安排每天要做的事</string>
     <string name="schedule_drafts">草稿箱</string>
     <string name="schedule_new_item">新建</string>
+    <string name="device_model_keyless">本机 HTTP 服务无需 API Key</string>
 </resources>

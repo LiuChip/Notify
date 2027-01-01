@@ -1,0 +1,14 @@
+<resources>
+    <string name="manual_input_title">Add content</string>
+    <string name="manual_input_hint">Type or paste an event, task or note…</string>
+    <string name="manual_input_analyze">Analyze text</string>
+    <string name="manual_input_media">Images and documents</string>
+    <string name="manual_input_audio">Audio</string>
+    <string name="manual_input_options">More tools</string>
+    <string name="manual_input_created">Items created · %1$d</string>
+    <string name="manual_input_draft">Saved to drafts for review</string>
+    <string name="manual_input_ignored">No items created. The action was logged.</string>
+    <string name="manual_input_failed">Analysis failed. Please try again.</string>
+    <string name="manual_input_settings">Manage third-party tools</string>
+    <string name="manual_input_tool_hint">To use image tools or learn document formats, allow third-party tools in security settings.</string>
+</resources>

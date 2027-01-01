@@ -20,6 +20,7 @@ class RunStateStore {
     @Synchronized fun progress(runId: Long, round: Int, message: String): Boolean = update(runId, setOf(RunStatus.PROPOSING), round, message)
     @Synchronized fun preview(runId: Long, message: String): Boolean = transition(runId, setOf(RunStatus.PROPOSING), RunStatus.PREVIEW, message)
     @Synchronized fun apply(runId: Long): Boolean = transition(runId, setOf(RunStatus.PREVIEW), RunStatus.APPLYING, "Applying")
+    @Synchronized fun resumeReview(runId: Long): Boolean = transition(runId, setOf(RunStatus.APPLYING), RunStatus.PREVIEW, "Review conflicts")
     @Synchronized fun applied(runId: Long): Boolean = transition(runId, setOf(RunStatus.APPLYING), RunStatus.APPLIED, "Applied")
     @Synchronized fun rollback(runId: Long): Boolean = transition(runId, setOf(RunStatus.PROPOSING, RunStatus.PREVIEW, RunStatus.APPLYING), RunStatus.ROLLED_BACK, "Rolled back")
     @Synchronized fun cancel(runId: Long): Boolean = rollback(runId)

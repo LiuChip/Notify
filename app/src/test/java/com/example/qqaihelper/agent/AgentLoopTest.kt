@@ -41,6 +41,102 @@ class AgentLoopTest {
         assertTrue(h.calls.isEmpty())
     }
 
+    @Test fun changesDuringReadAndBeforeDispatchCoalesceIntoOneFreshRequest() = runBlocking {
+        val h = Harness()
+        var version = 1L
+        val model = Model(listOf(FINAL))
+        val loop = h.loop(model, scheduleVersion = { version }, preflightContext = {
+            itemsAt(version).also { if (version == 1L) version = 2L }
+        })
+        loop.propose("group by course", onProgress = { if (version == 2L) version = 4L })
+        assertEquals(listOf(TID), h.discarded)
+        assertEquals(2, h.begins)
+        assertFreshSnapshot(model.requests.single(), 4L)
+    }
+
+    @Test fun changeDuringLastResponseRestartsWithoutOldObservationsOrStagedIds() = runBlocking {
+        val h = Harness()
+        var version = 1L
+        var calls = 0
+        val model = Model(listOf(CALL, FINAL, FINAL)) { if (++calls == 2) version = 3L }
+        val loop = h.loop(model, scheduleVersion = { version }, preflightContext = { itemsAt(version) })
+        assertEquals("$TID-2", loop.propose("group by course"))
+        assertFalse(JSONObject(model.requests.first()).has("schedule_update"))
+        assertTrue(model.requests[1].contains("calendar observation"))
+        assertFreshSnapshot(model.requests[2], 3L)
+        assertEquals(listOf(TID), h.discarded)
+        assertEquals(RunStatus.PREVIEW, h.state.state.value.status)
+    }
+
+    @Test fun staleResponseCannotDispatchToolAndStalePublishCannotEnterPreview() = runBlocking {
+        val h = Harness()
+        var version = 1L
+        val model = Model(listOf(CALL, FINAL, FINAL)) { if (version == 1L) version++ }
+        val loop = h.loop(model, scheduleVersion = { version }, preflightContext = { itemsAt(version) },
+            publishPreview = { _, observed, publish ->
+                assertEquals(RunStatus.PROPOSING, h.state.state.value.status)
+                if (observed == 2L) version++
+                observed == version && publish().also { version++ }
+            })
+        assertEquals("$TID-3", loop.propose("group by course"))
+        assertTrue(h.calls.isEmpty())
+        assertEquals(listOf(TID, "$TID-2"), h.discarded)
+        assertFreshSnapshot(model.requests.last(), 3L)
+        assertEquals(3, model.requests.size)
+        assertEquals(4L, version)
+        assertEquals(RunStatus.PREVIEW, h.state.state.value.status)
+    }
+
+    @Test fun targetDeletedWhileToolReadsRestartsAgainstNewContext() = runBlocking {
+        var version = 1L
+        val h = Harness(dispatch = { version++; error("missing old item") })
+        val model = Model(listOf(CALL, FINAL))
+        h.loop(model, scheduleVersion = { version }, preflightContext = { itemsAt(version) })
+            .propose("group by course")
+        assertEquals(listOf(TID), h.discarded)
+        assertFreshSnapshot(model.requests.last(), 2L)
+    }
+
+    @Test fun repeatedChangesExhaustBoundedRestartsAndDiscardAllAttempts() = runBlocking {
+        var version = 1L
+        val h = Harness()
+        val model = Model(List(5) { FINAL }) { version++ }
+        expectFailure<AgentLoopFailure> {
+            h.loop(model, scheduleVersion = { version }).propose("group by course")
+        }
+        assertEquals(4, model.requests.size)
+        assertEquals(4, h.discarded.distinct().size)
+        assertEquals(RunStatus.FAILED, h.state.state.value.status)
+    }
+
+    @Test fun cancellationInsidePublicationGuardCannotPublishOrRestart() = runBlocking {
+        val h = Harness()
+        val model = Model(listOf(FINAL))
+        val worker = launch {
+            val loop = h.loop(model, scheduleVersion = { 1L }, publishPreview = { _, _, publish ->
+                coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+                publish()
+            })
+            loop.propose("group by course")
+        }
+        worker.join()
+        assertTrue(worker.isCancelled)
+        assertEquals(listOf(TID), h.discarded)
+        assertEquals(1, model.requests.size)
+        assertEquals(RunStatus.ROLLED_BACK, h.state.state.value.status)
+    }
+
+    private fun itemsAt(version: Long) =
+        JSONObject().put("items", org.json.JSONArray().put(JSONObject().put("id", version)))
+
+    private fun assertFreshSnapshot(serialized: String, version: Long) {
+        val request = JSONObject(serialized)
+        assertEquals("group by course", request.getString("request"))
+        assertEquals("日程已经更新", request.getString("schedule_update"))
+        assertEquals(itemsAt(version).getJSONArray("items").toString(), request.getJSONArray("effective_items").toString())
+        assertEquals(0, request.getJSONArray("observations").length())
+    }
+
     @Test fun oversizedSerializedContextFailsBeforeModelOrToolWritesAndReportsOnlyMetrics() = runBlocking {
         val secret = "私密日程 \"标题\" \\ 不应出现在错误中"
         val rows = org.json.JSONArray().put(JSONObject().put("title", secret))
@@ -280,14 +376,21 @@ class AgentLoopTest {
             }
         }, DefaultAgentPermission())
 
-        fun loop(model: LlmClient, preflightContext: (suspend () -> JSONObject)? = null, maxRequestBytes: Int = 1_048_576): AgentLoop = AgentLoop(model, catalog, state, object : ProposalLifecycle {
-            override suspend fun begin(): String { begins++; return TID }
+        fun loop(
+            model: LlmClient,
+            preflightContext: (suspend () -> JSONObject)? = null,
+            maxRequestBytes: Int = 1_048_576,
+            scheduleVersion: (() -> Long)? = null,
+            publishPreview: ((String, Long, () -> Boolean) -> Boolean)? = null
+        ): AgentLoop = AgentLoop(model, catalog, state, object : ProposalLifecycle {
+            override suspend fun begin(): String = if (++begins == 1) TID else "$TID-$begins"
             override suspend fun discard(transactionId: String) { discarded += transactionId }
         }, ProposalToolDispatcher { tid, tool, args ->
             calls += tid to tool
             dispatch()
             catalog.dispatch(tool, args)
-        }, preflightContext = preflightContext, maxRequestBytes = maxRequestBytes)
+        }, preflightContext = preflightContext, maxRequestBytes = maxRequestBytes,
+            scheduleVersion = scheduleVersion, publishPreview = publishPreview)
     }
 
     private class Model(replies: List<String>, private val beforeReply: suspend () -> Unit = {}) : LlmClient {

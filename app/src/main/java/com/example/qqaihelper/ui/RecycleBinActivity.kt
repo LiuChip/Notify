@@ -1,10 +1,9 @@
 package com.example.qqaihelper.ui
 
+import android.database.sqlite.SQLiteException
 import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.BaseActivity
@@ -13,9 +12,6 @@ import com.example.qqaihelper.R
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.reminder.ReminderScheduler
-import com.google.android.material.appbar.MaterialToolbar
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.time.Instant
 import java.time.ZoneId
@@ -23,113 +19,65 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** User-facing list of soft-deleted schedule items. */
 class RecycleBinActivity : BaseActivity() {
     private val graph by lazy { HomeActivity.graphFor(this) }
+    private lateinit var page: DataPage
     private lateinit var rows: LinearLayout
+    private var refreshJob: Job? = null
+    private val changing = mutableSetOf<Long>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = getString(R.string.recycle_bin_title)
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(20))
-        }
-        root.addView(MaterialToolbar(this).apply {
-            title = getString(R.string.recycle_bin_title)
-            navigationIcon = androidx.appcompat.content.res.AppCompatResources.getDrawable(
-                this@RecycleBinActivity,
-                R.drawable.ic_arrow_back
-            )
-            setNavigationOnClickListener { finish() }
+        page = DataPage(this, R.string.recycle_bin_title)
+        page.body.addView(page.label(getString(R.string.recycle_bin_description)).apply {
+            setPadding(page.dp(4), 0, page.dp(4), page.dp(12))
         })
-        root.addView(TextView(this).apply {
-            setText(R.string.recycle_bin_description)
-            textSize = 14f
-            setTextColor(resolveColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
-            setPadding(dp(20), dp(4), dp(20), dp(16))
-        })
-        rows = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), 0, dp(20), 0)
-        }
-        root.addView(ScrollView(this).apply { addView(rows) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        rows = page.column()
+        page.body.addView(rows)
     }
 
     override fun onResume() {
         super.onResume()
-        if (::rows.isInitialized) refresh()
+        refresh()
     }
 
     private fun refresh() {
-        lifecycleScope.launch {
-            val deleted = withContext(Dispatchers.IO) { graph.recycleBin.list() }
-            rows.removeAllViews()
-            if (deleted.isEmpty()) {
-                rows.addView(TextView(this@RecycleBinActivity).apply {
-                    setText(R.string.recycle_bin_empty)
-                    setPadding(0, dp(28), 0, dp(16))
-                    textSize = 16f
-                    setTextColor(resolveColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+        refreshJob?.cancel()
+        refreshJob = lifecycleScope.launch {
+            val deleted = try {
+                withContext(Dispatchers.IO) { graph.recycleBin.list() }
+            } catch (_: SQLiteException) {
+                rows.removeAllViews()
+                rows.addView(page.empty(R.string.data_read_error).apply {
+                    addView(page.button(R.string.today_retry) { refresh() })
                 })
                 return@launch
             }
+            rows.removeAllViews()
+            if (deleted.isEmpty()) rows.addView(page.empty(R.string.recycle_bin_empty))
             deleted.forEach { item -> rows.addView(itemCard(item)) }
         }
     }
 
-    private fun itemCard(item: Item): View {
-        val card = MaterialCardView(this).apply {
-            radius = dp(16).toFloat()
-            cardElevation = 0f
-            setCardBackgroundColor(resolveColor(com.google.android.material.R.attr.colorSurfaceContainerLow))
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-        }
-        content.addView(TextView(this).apply {
-            text = item.title
-            textSize = 18f
-            setTextColor(resolveColor(com.google.android.material.R.attr.colorOnSurface))
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        })
-        content.addView(detailLine(getString(R.string.recycle_bin_type, typeLabel(item.type))))
-        content.addView(detailLine(getString(R.string.recycle_bin_deleted_at, formatDate(item.deletedAt))))
-        content.addView(detailLine(getString(R.string.recycle_bin_source, sourceLabel(item))))
-        content.addView(detailLine(getString(R.string.recycle_bin_summary, summary(item))))
-
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, 0)
-        }
-        actions.addView(MaterialButton(this).apply {
-            text = getString(R.string.recycle_bin_restore)
-            tag = "recycle-bin-restore-${item.id}"
-            setOnClickListener { restore(item.id) }
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
-        actions.addView(MaterialButton(this).apply {
-            text = getString(R.string.recycle_bin_delete_permanently)
-            tag = "recycle-bin-purge-${item.id}"
-            setOnClickListener { confirmPurge(item) }
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6) })
-        content.addView(actions)
-        card.addView(content)
-        return card.apply {
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
-        }
-    }
-
-    private fun detailLine(value: String) = TextView(this).apply {
-        text = value
-        textSize = 14f
-        setPadding(0, dp(4), 0, 0)
-        setTextColor(resolveColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+    private fun itemCard(item: Item): View = page.card().apply {
+        addView(page.label(item.title, heading = true))
+        addView(page.label(getString(R.string.recycle_bin_type, typeLabel(item.type))))
+        addView(page.label(getString(R.string.recycle_bin_deleted_at, formatDate(item.deletedAt))))
+        addView(page.label(getString(R.string.recycle_bin_source, sourceLabel(item))))
+        addView(page.label(getString(R.string.recycle_bin_summary, summary(item))))
+        addView(page.actions(
+            page.button(R.string.recycle_bin_delete_permanently, danger = true) {
+                if (item.id !in changing) confirmPurge(item)
+            }.apply { tag = "recycle-bin-purge-${item.id}" },
+            page.button(R.string.recycle_bin_restore) { restore(item.id) }.apply {
+                tag = "recycle-bin-restore-${item.id}"
+            }
+        ))
     }
 
     private fun typeLabel(type: ItemType): String = getString(when (type) {
@@ -169,6 +117,7 @@ class RecycleBinActivity : BaseActivity() {
     }
 
     private fun restore(id: Long) {
+        if (!changing.add(id)) return
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 val restored = runCatching { graph.recycleBin.restore(id, System.currentTimeMillis()) }.getOrDefault(false)
@@ -185,6 +134,7 @@ class RecycleBinActivity : BaseActivity() {
                 getString(message),
                 Toast.LENGTH_SHORT
             ).show()
+            changing.remove(id)
             refresh()
         }
     }
@@ -199,6 +149,7 @@ class RecycleBinActivity : BaseActivity() {
     }
 
     private fun purge(id: Long) {
+        if (!changing.add(id)) return
         lifecycleScope.launch {
             val purged = runCatching { withContext(Dispatchers.IO) { graph.recycleBin.purge(id) } }
                 .getOrElse { false }
@@ -207,15 +158,9 @@ class RecycleBinActivity : BaseActivity() {
                 getString(if (purged) R.string.recycle_bin_purge_success else R.string.recycle_bin_action_failed),
                 Toast.LENGTH_SHORT
             ).show()
+            changing.remove(id)
             refresh()
         }
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    private fun resolveColor(attribute: Int): Int {
-        val typed = obtainStyledAttributes(intArrayOf(attribute))
-        return try { typed.getColor(0, 0) } finally { typed.recycle() }
     }
 
     private companion object {

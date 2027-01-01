@@ -59,19 +59,18 @@ class ImageInputIntegrationTest {
     fun consentedImageEditedTextUsesSharedAnalysisAndPersistsItem() {
         val clock = FixedClock(NOW)
         db.execSQL("INSERT INTO item(type,title,due,created_at) VALUES('memo','Existing schedule context','2028-01-01T00:00:00.000Z','2027-01-01T00:00:00.000Z')")
-        profiles.insert("Existing profile context", 0.9, "test", null, NOW)
+        profiles.insert("Existing profile context", 0.9, "test", null, NOW, profileKey = "invitation")
+        profiles.insert("Unrelated private detail", 0.9, "test", null, NOW)
 
         var recognizerCalls = 0
         var analysisCalls = 0
+        var analysisPrompt = ""
         val payload = ImagePayload("image/png", byteArrayOf(1, 2, 3))
         val confirmedText = "Edited text from the photographed invitation"
         val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
             override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
                 analysisCalls++
-                assertTrue(user.contains("Existing schedule context"))
-                assertTrue(user.contains("Existing profile context"))
-                assertTrue(user.contains(confirmedText))
-                assertFalse(user.contains("Unreviewed OCR text"))
+                analysisPrompt = user
                 return """{"action":"create","confidence":0.9,"reason":"invitation","title":"Image-derived appointment","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
             }
         }, clock)
@@ -122,6 +121,11 @@ class ImageInputIntegrationTest {
         }
 
         assertTrue("Image-derived analysis did not finish", mainObserverReady.await(10, TimeUnit.SECONDS))
+        assertTrue(analysisPrompt.contains("Existing schedule context"))
+        assertTrue(analysisPrompt.contains("Existing profile context"))
+        assertTrue(analysisPrompt.contains(confirmedText))
+        assertFalse(analysisPrompt.contains("Unreviewed OCR text"))
+        assertFalse(analysisPrompt.contains("Unrelated private detail"))
         val terminal = terminalState.get()!!
         assertTrue("Unexpected analysis state: $terminal", terminal is AnalysisState.Success)
         val id = (terminal as AnalysisState.Success).itemIds.single()

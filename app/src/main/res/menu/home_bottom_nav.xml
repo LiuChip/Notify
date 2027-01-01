@@ -1,23 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
-        android:id="@+id/today"
-        android:icon="@drawable/ic_calendar"
-        android:title="@string/tab_today" />
-    <item
         android:id="@+id/schedule"
         android:icon="@drawable/ic_calendar"
         android:title="@string/tab_schedule" />
     <item
         android:id="@+id/chat"
-        android:icon="@drawable/ic_chat_sparkles"
+        android:icon="@drawable/ic_home_chat_outline"
         android:title="@string/tab_chat" />
     <item
         android:id="@+id/tools"
-        android:icon="@drawable/ic_toolbox"
+        android:icon="@drawable/ic_home_tool_outline"
         android:title="@string/tab_tools" />
     <item
         android:id="@+id/settings"
-        android:icon="@drawable/ic_settings"
+        android:icon="@drawable/ic_home_preferences"
         android:title="@string/tab_settings" />
 </menu>

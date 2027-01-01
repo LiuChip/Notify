@@ -9,6 +9,7 @@ import androidx.work.WorkerParameters
 import com.example.qqaihelper.AppLogger
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.inTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,10 +59,17 @@ class ReminderRecoveryWorker(context: Context, params: WorkerParameters) : Corou
             )
         }
 
-        internal fun drain(context: Context, helper: ScheduleDbHelper): Boolean {
+        internal fun drain(context: Context, helper: ScheduleDbHelper, onlyItemId: Long? = null): Boolean {
             val scheduler = ReminderScheduler(context)
             val db = helper.writableDatabase
-            return ReminderRecoveryStore.drain(db) { scheduler.reconcile(db, it, restoreReplay = true) }
+            return ReminderRecoveryStore.drain(db, onlyItemId) { itemId ->
+                // Python can pause reminders during organization. Resume them using the device's
+                // local recurrence rules when undo or a later move makes the item eligible again.
+                if (ReminderStore.list(db, itemId).any { it.explicit && it.status == "paused" }) {
+                    db.inTransaction { ReminderStore.record(db, itemId, System.currentTimeMillis()) }
+                }
+                scheduler.reconcile(db, itemId, restoreReplay = true)
+            }
         }
     }
 }

@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="?attr/colorSurface">
+    android:id="@+id/draftInboxRoot"
+    android:background="@color/notify_canvas">
 
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/draftInboxToolbar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        app:navigationIcon="@drawable/ic_arrow_back"
-        app:title="草稿箱" />
+        style="@style/NotifySecondaryToolbar">
+
+        <TextView
+            style="@style/NotifySecondaryTitle"
+            android:text="@string/schedule_drafts" />
+    </com.google.android.material.appbar.MaterialToolbar>
 
     <androidx.fragment.app.FragmentContainerView
         android:id="@+id/draftInboxContainer"

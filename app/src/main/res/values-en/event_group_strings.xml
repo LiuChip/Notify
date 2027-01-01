@@ -1,0 +1,14 @@
+<resources>
+    <string name="group_unavailable">Original group unavailable. Choose another.</string>
+    <string name="event_move_complete">Item moved</string>
+    <string name="event_undo_move">Undo move</string>
+    <string name="event_undo_confirmed">Original group restored</string>
+    <string name="event_undo_conflict">Cannot undo. The item or group has changed.</string>
+    <plurals name="event_undo_batch">
+        <item quantity="one">Undo move of %1$d item</item>
+        <item quantity="other">Undo move of %1$d items</item>
+    </plurals>
+    <string name="event_archive_effect">Archiving hides items and pauses their reminders. Unarchive to restore them.</string>
+    <string name="event_archived_effect">Archived. Unarchive to add items and resume their reminders.</string>
+    <string name="event_name_help">Only a name is required. You can add items later.</string>
+</resources>

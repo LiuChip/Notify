@@ -1,0 +1,11 @@
+<resources>
+    <string name="quick_item_heading">新建待办</string>
+    <string name="quick_item_title">准备做什么？</string>
+    <string name="quick_item_group">分组 · %1$s</string>
+    <string name="quick_item_due">设置截止时间</string>
+    <string name="quick_item_due_value">截止 · %1$s</string>
+    <string name="quick_item_reminder_value">提醒 · %1$s</string>
+    <string name="quick_item_clear_due">移除截止时间</string>
+    <string name="quick_item_clear_reminder">移除提醒</string>
+    <string name="quick_item_full">完整编辑</string>
+</resources>

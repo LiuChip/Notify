@@ -61,11 +61,11 @@ class AppGraph(
     val analysisCoordinator: AnalysisCoordinator get() = modelGraphOwner.analysisCoordinator
     val decisionApplier: DecisionApplier get() = modelGraphOwner.decisionApplier
     internal val organizer by lazy {
-        createOrganizer(trackedModelClient("organizer"))
+        createOrganizer()
     }
 
     internal fun createOrganizer(
-        model: LlmClient,
+        model: LlmClient? = null,
         vault: OrganizeUndoVault = OrganizeUndoVault(File(appContext.noBackupFilesDir, "organizer-undo"))
     ): OrganizeController = OrganizeController(
         this, model, vault,

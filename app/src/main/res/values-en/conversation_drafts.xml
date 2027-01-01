@@ -1,0 +1,4 @@
+<resources>
+    <string name="chat_background_limited">Background activity is restricted. Keep the app open.</string>
+    <string name="chat_picker_session_changed">The chat changed. Select the attachments again in the original chat.</string>
+</resources>

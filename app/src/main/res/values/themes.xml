@@ -5,7 +5,36 @@
         <item name="alertDialogTheme">@style/AppAlertDialogTheme</item>
     </style>
 
-    <style name="Theme.QQAIHelper" parent="Base.Theme.QQAIHelper" />
+    <style name="Theme.Notify.SystemBars" parent="Base.Theme.QQAIHelper" />
+
+    <style name="Theme.QQAIHelper" parent="Theme.Notify.SystemBars">
+        <item name="colorSurface">@color/notify_canvas</item>
+        <item name="colorSurfaceContainerLowest">@color/notify_card</item>
+        <item name="colorSurfaceContainerLow">@color/notify_card</item>
+        <item name="colorSurfaceContainer">@color/notify_card</item>
+        <item name="colorSurfaceContainerHigh">@color/notify_control</item>
+        <item name="colorSurfaceContainerHighest">@color/notify_control</item>
+        <item name="colorOnSurface">@color/notify_ink</item>
+        <item name="colorOnSurfaceVariant">@color/notify_muted</item>
+        <item name="colorOutline">@color/notify_muted</item>
+        <item name="colorOutlineVariant">@color/notify_divider</item>
+        <item name="colorPrimary">@color/notify_action</item>
+        <item name="colorOnPrimary">@color/notify_action_ink</item>
+        <item name="colorPrimaryContainer">@color/notify_chip</item>
+        <item name="colorOnPrimaryContainer">@color/notify_ink</item>
+        <item name="colorSecondary">@color/notify_action</item>
+        <item name="colorOnSecondary">@color/notify_action_ink</item>
+        <item name="colorSecondaryContainer">@color/notify_control</item>
+        <item name="colorOnSecondaryContainer">@color/notify_ink</item>
+        <item name="colorSurfaceVariant">@color/notify_control</item>
+        <item name="colorOnBackground">@color/notify_ink</item>
+        <item name="colorTertiary">@color/notify_nav</item>
+        <item name="android:windowBackground">@color/notify_canvas</item>
+        <item name="android:colorBackground">@color/notify_canvas</item>
+        <item name="android:statusBarColor">@color/notify_canvas</item>
+        <item name="android:navigationBarColor">@color/notify_canvas</item>
+        <item name="android:windowLightStatusBar">?attr/isLightTheme</item>
+    </style>
     <style name="PermissionStatus">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>

@@ -1,0 +1,11 @@
+<resources>
+    <string name="quick_item_heading">New task</string>
+    <string name="quick_item_title">What needs doing?</string>
+    <string name="quick_item_group">Group · %1$s</string>
+    <string name="quick_item_due">Set a deadline</string>
+    <string name="quick_item_due_value">Due · %1$s</string>
+    <string name="quick_item_reminder_value">Remind · %1$s</string>
+    <string name="quick_item_clear_due">Remove deadline</string>
+    <string name="quick_item_clear_reminder">Remove reminder</string>
+    <string name="quick_item_full">Full editor</string>
+</resources>

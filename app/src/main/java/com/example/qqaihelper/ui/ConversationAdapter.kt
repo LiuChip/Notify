@@ -104,11 +104,14 @@ class ConversationAdapter(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.LEFT,
             ))
-            processCard.radius = dp(16).toFloat()
+            processCard.radius = context.resources.getDimension(R.dimen.notify_card_corner_radius)
+            processCard.setCardBackgroundColor(context.getColor(R.color.notify_card))
             processCard.cardElevation = 0f
-            processCard.strokeWidth = dp(1)
+            processCard.strokeWidth = 0
+            processHeader.minimumHeight = context.resources.getDimensionPixelSize(R.dimen.notify_touch_target_min)
+            processHeader.gravity = Gravity.CENTER_VERTICAL
             processHeader.setPadding(dp(14), dp(10), dp(14), dp(10))
-            processHeader.textSize = 12f
+            processHeader.textSize = 14f
             processHeader.setTextColor(surfaceVariantColor())
             processDetails.orientation = LinearLayout.VERTICAL
             processDetails.setPadding(dp(14), 0, dp(14), dp(12))
@@ -205,27 +208,39 @@ class ConversationAdapter(
                 bubble.setOnLongClickListener(null)
                 val statuses = ToolHistory.statuses(item.toolHistory)
                 if (item.events.isNotEmpty() || statuses.isNotEmpty()) {
+                    fun outcomeLabel(id: Int) = " · " + context.getString(id)
                     val outcome = when {
                         statuses.any { it in TOOL_FAILURES } -> " · " + context.getString(R.string.chat_tool_failure)
                         !item.complete -> ""
-                        "declined" in statuses -> " · 已拒绝"
+                        "declined" in statuses -> outcomeLabel(R.string.receipt_declined)
+                        "sync_pending" in statuses -> outcomeLabel(R.string.receipt_sync_pending)
+                        "scheduled" in statuses -> outcomeLabel(R.string.receipt_reminder_scheduled)
+                        "canceled" in statuses -> outcomeLabel(R.string.receipt_reminder_canceled)
                         "already_processed" in statuses -> " · " + context.getString(R.string.chat_tool_review)
-                        "created" in statuses -> " · 已写入日程"
-                        "draft" in statuses -> " · 待确认"
-                        "pending" in statuses -> " · 待审核"
-                        "updated" in statuses -> " · 已修改日程"
-                        "deleted" in statuses -> " · 已删除日程"
-                        statuses.any { it !in setOf("ok", "written") } -> " · 请查看执行结果"
-                        statuses.isNotEmpty() -> " · 已执行工具"
-                        "本轮未调用工具，日程未变更" in item.events -> " · 未调用工具"
+                        "created" in statuses -> outcomeLabel(R.string.receipt_created)
+                        "draft" in statuses -> outcomeLabel(R.string.receipt_draft)
+                        "pending" in statuses -> outcomeLabel(R.string.receipt_pending)
+                        "updated" in statuses -> outcomeLabel(R.string.receipt_updated)
+                        "deleted" in statuses -> outcomeLabel(R.string.receipt_deleted)
+                        statuses.isNotEmpty() && statuses.all { it == "unchanged" } -> outcomeLabel(R.string.receipt_unchanged)
+                        statuses.any { it !in setOf("ok", "written") } -> outcomeLabel(R.string.receipt_check)
+                        statuses.isNotEmpty() -> outcomeLabel(R.string.receipt_executed)
+                        "本轮未调用工具，日程未变更" in item.events -> outcomeLabel(R.string.receipt_unused)
                         else -> ""
                     }
                     if (item.events.isEmpty()) {
                         processHeader.text = context.getString(R.string.chat_tool_result) + outcome
                         processHeader.setOnClickListener(null)
                         processHeader.isClickable = false
+                        processHeader.isFocusable = false
+                        processHeader.contentDescription = null
                     } else {
-                        processHeader.text = (if (expanded) "⌄ " else "› ") + "模型过程 · ${item.events.size} 步$outcome"
+                        processHeader.text = (if (expanded) "⌄ " else "› ") + context.getString(
+                            R.string.chat_process_title, item.events.size
+                        ) + outcome
+                        processHeader.isFocusable = true
+                        val action = if (expanded) R.string.chat_process_collapse else R.string.chat_process_expand
+                        processHeader.contentDescription = "${processHeader.text.drop(2)} · ${context.getString(action)}"
                         processHeader.setOnClickListener { onExpand(!expanded) }
                     }
                     processDetails.removeAllViews()
@@ -233,7 +248,7 @@ class ConversationAdapter(
                         item.events.forEachIndexed { index, event ->
                             processDetails.addView(TextView(context).apply {
                                 text = "${index + 1}. $event"
-                                textSize = 12f
+                                textSize = 14f
                                 setTextColor(surfaceVariantColor())
                                 setPadding(0, dp(4), 0, dp(4))
                             })

@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/notify_canvas"
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
+
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/captureRulesToolbar"
+        style="@style/NotifySecondaryToolbar">
+
+        <TextView
+            style="@style/NotifySecondaryTitle"
+            android:text="@string/capture_rules_title" />
+    </com.google.android.material.appbar.MaterialToolbar>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="24dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <LinearLayout style="@style/NotifySecondaryCard">
+                <LinearLayout
+                    android:id="@+id/captureListenRow"
+                    style="@style/NotifySecondaryRow"
+                    android:importantForAccessibility="no">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical"
+                        android:paddingVertical="4dp">
+
+                        <TextView
+                            style="@style/NotifySecondaryText"
+                            android:importantForAccessibility="no"
+                            android:text="@string/capture_rules_listening" />
+
+                        <TextView
+                            android:id="@+id/captureListenStatus"
+                            style="@style/NotifySecondaryHint"
+                            android:layout_marginTop="4dp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/captureListenEnabled"
+                        style="@style/Widget.Notify.SwitchRow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:contentDescription="@string/capture_rules_listening"
+                        android:saveEnabled="false" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/captureGrantAccess"
+                    style="@style/Widget.Notify.SettingsAction"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingHorizontal="16dp"
+                    android:text="@string/capture_rules_permit"
+                    android:textColor="@color/notify_action"
+                    android:textSize="16sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/NotifySecondarySection"
+                android:layout_marginTop="20dp"
+                android:text="@string/capture_rules_sources" />
+
+            <LinearLayout style="@style/NotifySecondaryCard">
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/captureRulesAdd"
+                    style="@style/Widget.Notify.SheetAction"
+                    android:text="@string/capture_rules_add"
+                    android:textColor="@color/notify_action"
+                    app:icon="@drawable/ic_add" />
+
+                <TextView
+                    style="@style/NotifySecondaryHint"
+                    android:paddingHorizontal="16dp"
+                    android:paddingBottom="16dp"
+                    android:text="@string/capture_rules_intro" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/captureRulesEmpty"
+                style="@style/NotifySecondaryHint"
+                android:gravity="center"
+                android:padding="20dp"
+                android:text="@string/capture_rules_empty"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/captureRulesRows"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

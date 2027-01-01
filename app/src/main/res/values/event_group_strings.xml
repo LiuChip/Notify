@@ -1,0 +1,13 @@
+<resources>
+    <string name="group_unavailable">原分组已不可用，请重新选择</string>
+    <string name="event_move_complete">已更改事项分组</string>
+    <string name="event_undo_move">撤销移动</string>
+    <string name="event_undo_confirmed">已恢复原分组</string>
+    <string name="event_undo_conflict">无法撤销，事项或分组已变更。</string>
+    <plurals name="event_undo_batch">
+        <item quantity="other">撤销刚才移动的 %1$d 项</item>
+    </plurals>
+    <string name="event_archive_effect">归档会隐藏组内事项并暂停提醒，取消归档后可恢复。</string>
+    <string name="event_archived_effect">已归档。取消归档后可以移入事项并恢复提醒。</string>
+    <string name="event_name_help">只需填写名称，稍后可以添加事项。</string>
+</resources>

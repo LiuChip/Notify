@@ -1,19 +1,15 @@
 package com.example.qqaihelper.agent
 
-import com.example.qqaihelper.data.AllDayWindow
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.SubtaskRepository
-import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.data.allDayLabel
 import com.example.qqaihelper.data.inTransaction
 import com.example.qqaihelper.reminder.ReminderScheduler
 import com.example.qqaihelper.reminder.ReminderNotifier
-import com.example.qqaihelper.reminder.ReminderRecurrence
 import com.example.qqaihelper.reminder.ReminderStore
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZoneId
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,7 +33,15 @@ internal fun ChatCapabilities.scheduleTools(): List<AgentTool> {
         },
         function("query_schedule", "查询日程与待办（含历史和已完成），按日期区间与关键词过滤，每次最多返回 20 条。",
             field("keyword", required = false), field("start_date", "YYYY-MM-DD", false),
-            field("end_date", "YYYY-MM-DD，含当天", false)) { args ->
+            field("end_date", "YYYY-MM-DD，含当天", false),
+            field("group_keyword", "按事件分组名查可移动到的分组和编号，与事项查询分开使用", false)) { args ->
+            args.optional("group_keyword")?.let { keyword ->
+                require(args.length() == 1 && keyword.isNotBlank())
+                val groups = graph.events.listActive().filter { it.title.contains(keyword.trim(), ignoreCase = true) }
+                return@function receipt("ok", "查到 ${groups.size} 个可用分组。").put("groups", JSONArray(groups.take(20).map {
+                    JSONObject().put("event_id", it.id).put("title", it.title)
+                }))
+            }
             val from = args.optional("start_date")?.let { date(it).atStartOfDay(zone).toInstant().toEpochMilli() }
             val until = args.optional("end_date")?.let { date(it).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() }
             require(from == null || until == null || until > from)
@@ -46,6 +50,8 @@ internal fun ChatCapabilities.scheduleTools(): List<AgentTool> {
                 .put("total", matches.size).put("items", JSONArray(matches.take(20).map {
                     JSONObject().put("item_id", it.id).put("title", it.title.take(100)).put("type", it.type.name)
                         .put("time", it.timeLabel(zone)).put("done", it.done)
+                        .put("event_id", it.eventId ?: JSONObject.NULL).put("all_day", it.allDayLabel(zone) != null)
+                        .put("recurrence", it.rrule ?: JSONObject.NULL)
                 }))
         },
         function("query_subtasks", "查询一条待办及其父子关系、所有子任务状态和完成进度。传入父任务或子任务编号；只读，不修改事项。", id("item_id")) { args ->
@@ -66,14 +72,9 @@ internal fun ChatCapabilities.scheduleTools(): List<AgentTool> {
                         .put("sort_order", child.sortOrder).put("deadline", child.dueAt ?: JSONObject.NULL)
                 }))
         },
-        function("update_schedule", "先查询 item_id。经用户确认后，仅修改指定字段。只改开始日期、钟点或全天活动结束日期时，其余时间字段保持不变。",
-            id("item_id"), field("title", required = false), field("content", required = false),
-            field("done", required = false, type = "boolean"), field("start_date", "YYYY-MM-DD", false),
-            field("start_time", "HH:mm", false), field("end_date", "YYYY-MM-DD，含当天", false)) {
-            edit(it, zone, delete = false)
-        },
+        updateScheduleTool(),
         function("delete_schedule", "先查询 item_id。经用户确认后软删除这一条日程或待办，不能批量删除。", id("item_id")) {
-            edit(it, zone, delete = true)
+            deleteSchedule(it.getLong("item_id"), zone)
         },
     )
 }
@@ -97,162 +98,41 @@ internal fun ChatCapabilities.reminderTools(): List<AgentTool> {
         },
         function("create_reminder", "经用户确认，为未完成事项新增一个独立提醒。时间必须明确且在未来。提前提醒须根据明确的截止时间计算。可重复调用设置多个提醒。",
             id("item_id"), trigger, label, repeat) { args ->
-            scheduleReminder(args, null)
+            updateFromReminderTool(args, "create")
         },
-        function("update_reminder", "先查询提醒编号，经用户确认，替换该提醒的时间或将本次提醒延后，保留事项截止时间。省略循环规则时沿用原规则，改为单次提醒传 NONE。",
+        function("update_reminder", "按编号替换待触发提醒。省略标签或循环时沿用原值，循环传 NONE 改为单次。批量或联合修改请用 update_schedule。",
             id("reminder_id"), trigger, label, repeat) { args ->
-            val old = ReminderStore.get(graph.helper.readableDatabase, args.getLong("reminder_id"))
-                ?.takeIf { it.status == "scheduled" } ?: return@function unavailable("没有找到尚未触发的提醒。")
-            scheduleReminder(args, old)
+            updateFromReminderTool(args, "update")
         },
-        function("cancel_reminder", "经用户确认后取消指定提醒，循环提醒的后续各次也会取消。", id("reminder_id")) { args ->
-            val db = graph.helper.writableDatabase
-            val reminderId = args.getLong("reminder_id")
-            val row = ReminderStore.get(db, reminderId)?.takeIf { it.status in setOf("scheduled", "paused") }
-                ?: return@function unavailable("没有找到可取消的提醒。")
-            val item = graph.items.get(row.itemId) ?: return@function unavailable("事项不存在。")
-            val warning = if (row.recurrenceRule == null) "无法直接撤销，需重新设置。" else "所有后续循环也会取消，需重新设置。"
-            if (!approve("cancel_reminder", "取消本地提醒？",
-                    "${item.title}\n提醒 #$reminderId\n${row.triggerAt}\n$warning")) return@function declined()
-            val canceled = db.inTransaction {
-                graph.items.get(row.itemId) == item && ReminderStore.get(db, reminderId) == row &&
-                    ReminderStore.cancel(db, reminderId)
-            }
-            if (canceled) ReminderScheduler(graph.appContextValue).reconcile(row.itemId)
-            receipt(if (canceled) "canceled" else "unchanged", if (canceled) "提醒已取消。" else "提醒状态已变化，未操作。")
-                .put("reminder_id", reminderId)
-        }
+        function("cancel_reminder", "取消指定提醒，循环提醒的后续各次也会取消。", id("reminder_id")) { args ->
+            updateFromReminderTool(args, "cancel")
+        },
     )
 }
 
-private suspend fun ChatCapabilities.scheduleReminder(args: JSONObject, old: ReminderStore.Reminder?): JSONObject {
-    val db = graph.helper.writableDatabase
-    val itemId = old?.itemId ?: args.getLong("item_id")
-    val item = graph.items.get(itemId)?.takeIf { ReminderStore.eligible(db, itemId) }
-        ?: return unavailable("仅可为未完成且未归档的待办或日程设置提醒。")
-    val instant = java.time.OffsetDateTime.parse(args.getString("trigger_at")).toInstant()
-    require(instant.toEpochMilli() > graph.clock.now())
-    val local = instant.atZone(ZoneId.systemDefault())
-    val recurrence = when (val rule = args.optional("recurrence")) {
-        null -> old?.recurrenceRule
-        "NONE" -> { require(old != null); null }
-        else -> ReminderRecurrence.normalize(rule)
-    }
-    val label = args.optional("label")?.also { require(it.length <= 256) } ?: old?.label
-    val spec = ReminderStore.Spec(ScheduleTime.iso(instant.toEpochMilli()), label, recurrence,
-        recurrence?.let { local.toLocalTime().toString() })
-    val summary = buildString {
-        append(item.title)
-        if (old != null) append("\n原提醒 #${old.id}：${old.triggerAt}，替换后无法直接撤销。")
-        append("\n新提醒：$local")
-        label?.let { append("\n标签：$it") }
-        recurrence?.let { append("\n循环：$it") }
-    }
-    val toolName = if (old == null) "create_reminder" else "update_reminder"
-    if (!approve(toolName, if (old == null) "设置本地提醒？" else "替换本地提醒？", summary)) return declined()
-    if (!ReminderNotifier.canNotify(graph.appContextValue)) {
-        return receipt("permission_denied", "设备已关闭通知或日程提醒渠道，未修改提醒。请先允许通知。")
-    }
-    val reminderId = db.inTransaction {
-        if (graph.items.get(itemId) != item || !ReminderStore.eligible(db, itemId) ||
-            instant.toEpochMilli() <= graph.clock.now() || old != null && ReminderStore.get(db, old.id) != old
-        ) return@inTransaction null
-        if (old != null && !ReminderStore.cancel(db, old.id)) return@inTransaction null
-        ReminderStore.create(db, itemId, spec)
-    } ?: return receipt("unchanged", "事项、提醒或时间已变化，未操作。")
-    val scheduler = ReminderScheduler(graph.appContextValue)
-    val result = try {
-        if (old != null) scheduler.cancelReminder(old)
-        scheduler.reconcileReminder(reminderId)
-    } catch (_: RuntimeException) {
-        ReminderStore.markFailed(db, reminderId)
-        return receipt("failed", if (old != null) "原提醒已取消，新提醒调度失败，请重新设置。" else "系统调度失败，请检查提醒权限。")
-            .put("reminder_id", reminderId)
-    }
-    if (result == ReminderScheduler.Result.NOT_SCHEDULED) return receipt("unchanged", "提醒状态已发生变化，未调度。")
-    val exact = result == ReminderScheduler.Result.EXACT
-    return receipt("scheduled", if (exact) "已设置提醒。" else "已设置近似提醒，系统未允许精确闹钟，可能延迟。")
-        .put("precision", if (exact) "exact" else "inexact")
-        .put("reminder_id", reminderId).put("trigger_at", spec.triggerAt)
-        .put("recurrence", recurrence ?: JSONObject.NULL)
-}
-
-
-private fun ChatCapabilities.date(value: String): LocalDate = LocalDate.parse(value).also { require(it.year in 1..9998) }
-
 private fun date(value: String) = LocalDate.parse(value).also { require(it.year in 1..9998) }
-private fun Item.timeLabel(zone: ZoneId) = allDayLabel(zone) ?: dueAt?.let { Instant.parse(nextOccurrence ?: it).atZone(zone).toLocalDateTime().toString() } ?: "无截止时间"
-private fun Item.preview(zone: ZoneId) = "#$id $title\n${timeLabel(zone)} · ${if (done) "已完成" else "未完成"}\n${content.orEmpty()}"
+internal fun Item.timeLabel(zone: ZoneId) = allDayLabel(zone)
+    ?: (nextOccurrence ?: dueAt)?.let { Instant.parse(it).atZone(zone).toLocalDateTime().toString() }
+    ?: "无截止时间"
 
-private suspend fun ChatCapabilities.edit(args: JSONObject, zone: ZoneId, delete: Boolean): JSONObject {
-    val id = args.getLong("item_id")
-    val original = graph.items.get(id)?.takeIf { it.deletedAt == null && it.mergedInto == null }
+private suspend fun ChatCapabilities.deleteSchedule(id: Long, zone: ZoneId): JSONObject {
+    val item = graph.items.get(id)?.takeIf { it.deletedAt == null && it.mergedInto == null }
         ?: return unavailable("未找到可操作的条目。")
-    val event = original.eventId?.let(graph.events::getSummary)
-    val window = original.allDayLabel(zone) != null
-    var after = original
-    var start: Long? = null
-    val reschedule = args.has("start_date") || args.has("start_time") || args.has("end_date")
-    if (reschedule) {
-        if (original.rrule != null || original.nextOccurrence != null) return unavailable("请在日程页编辑重复时间。")
-        require(!(args.has("start_time") && args.has("end_date")))
-        val previous = original.dueAt?.let { Instant.parse(original.nextOccurrence ?: it).atZone(zone) }
-            ?: Instant.ofEpochMilli(graph.clock.now()).atZone(zone)
-        val day = args.optional("start_date")?.let(::date)
-            ?: original.allDayLabel(zone)?.let { date(it.take(10)) } ?: previous.toLocalDate()
-        val due: Long
-        val label: String
-        if (window) {
-            if (args.has("start_time")) return unavailable("请在日程页更改为带钟点的安排。")
-            val dates = AllDayWindow(day, args.optional("end_date")?.let(::date) ?: previous.toLocalDate())
-            require(day.atStartOfDay(zone).toLocalDate() == day && dates.end.atStartOfDay(zone).toLocalDate() == dates.end)
-            start = dates.startMillis(zone)
-            due = dates.endMillis(zone)
-            label = dates.label
-        } else {
-            if (args.has("end_date")) return unavailable("请在日程页更改为全天事件。")
-            val time = args.optional("start_time")?.let { require(it.length == 5); LocalTime.parse(it) }
-                ?: previous.toLocalTime()
-            val local = day.atTime(time)
-            due = local.toInstant(requireNotNull(zone.rules.getValidOffsets(local).singleOrNull())).toEpochMilli()
-            label = "$day $time"
-        }
-        after = after.copy(due = ScheduleTime.iso(due), dueAt = ScheduleTime.iso(due), dueRaw = label, dueInferred = false)
-    }
-    args.optional("title")?.trim()?.let { title ->
-        require(title.length in 1..50 && title.none { it.isISOControl() })
-        after = after.copy(title = title)
-    }
-    args.optional("content")?.let { require(it.length <= 2000); after = after.copy(content = it.ifBlank { null }) }
-    if (args.has("done")) after = after.copy(done = args.getBoolean("done"))
-    if (!delete && after == original) return receipt("unchanged", "条目没有变化。")
-    val updateWindow = !delete && window && (reschedule || after.title != original.title)
-    if (updateWindow && (event == null || event.itemCount != 1 || event.endAt != original.dueAt)) {
-        return unavailable("事件分组已改变，请前往日程页编辑。")
-    }
-    val approved = if (delete) approve("delete_schedule", "删除这条日程？", original.preview(zone))
-        else approve("update_schedule", "修改这条日程？", "原内容\n${original.preview(zone)}\n\n改为\n${after.preview(zone)}")
-    if (!approved) return declined()
-    val now = graph.clock.now()
-    val saved = graph.helper.writableDatabase.inTransaction {
-        if (graph.items.get(id) != original || original.eventId?.let(graph.events::getSummary) != event) return@inTransaction false
-        if (delete) graph.items.softDelete(id, now) else {
-            if (updateWindow) {
-                val parent = checkNotNull(event)
-                graph.events.updateDetails(parent.id, if (parent.title == original.title) after.title else parent.title,
-                    start ?: parent.startAt?.let(ScheduleTime::epoch), ScheduleTime.epoch(requireNotNull(after.dueAt)), now)
-            }
-            graph.items.editAvailable(id, now) { after }
-        }
+    val event = item.eventId?.let(graph.events::getSummary)
+    val summary = "#$id ${item.title}\n${item.timeLabel(zone)} · ${if (item.done) "已完成" else "未完成"}\n${item.content.orEmpty()}"
+    if (!approve("delete_schedule", "删除这条日程？", summary)) return declined()
+    val db = graph.helper.writableDatabase
+    val saved = db.inTransaction {
+        if (graph.items.get(id) != item || item.eventId?.let(graph.events::getSummary) != event) return@inTransaction false
+        graph.items.softDelete(id, graph.clock.now())
         true
     }
     if (!saved) return receipt("changed", "确认期间数据已变化，未操作。请重新查询。")
     val warning = try {
         val scheduler = ReminderScheduler(graph.appContextValue)
-        scheduler.reconcile(id)
-        original.eventId?.let(scheduler::reconcileEvent)
+        scheduler.reconcile(db, id)
+        item.eventId?.let(scheduler::reconcileEvent)
         ""
     } catch (_: RuntimeException) { "提醒同步尚未完成。" }
-    return receipt(if (delete) "deleted" else "updated", "已${if (delete) "删除" else "修改"}：${after.title}。$warning")
-        .put("item_id", id)
+    return receipt("deleted", "已删除：${item.title}。$warning").put("item_id", id)
 }

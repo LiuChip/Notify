@@ -81,9 +81,10 @@ El APK Debug suele encontrarse en `app/build/outputs/apk/debug/app-debug.apk`. I
 
 La primera versión oficial de Notify tiene el valor `1.0` en `versionName` y `10` en el campo `versionCode` de Android. Incrementa el número entero `versionCode` en cada actualización posterior.
 
-- Para verificar una corrección pequeña o una tarea individual, incrementa solo el último componente de `x.x.x`. Estas compilaciones suelen conservarse en local.
-- Para un conjunto de correcciones relacionadas o una función nueva, incrementa el segundo componente para una versión menor.
-- Para una reescritura amplia, una renovación de la interfaz o un cambio importante de funciones, incrementa el primer componente para una versión mayor.
+- Los dos primeros números identifican la serie de versiones, actualmente `1.1`. El tercero indica el lote de desarrollo. Cada serie empieza por el lote 1.
+- Si vuelves a compilar el mismo lote, conserva el número de versión. Al lote 10 le corresponde `1.1.10` y al siguiente, `1.1.11`.
+
+Define la serie con `notifyMajor` y `notifyMinor` en `app/build.gradle.kts`. Actualiza `notifyBatch` una sola vez por lote. El valor de `versionCode` de Android se calcula con la fórmula `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch`. A la versión `1.1.10` le corresponde el código `101010`. La herramienta de exportación para instalaciones antiguas conserva su versión.
 
 La firma Release no es necesaria para una compilación Debug normal. Los scripts crean la configuración de firma Release solo cuando `local.properties` contiene todos los valores requeridos. En caso contrario, el artefacto Release generado no debe considerarse un paquete formalmente firmado para distribuir. Las claves de configuración son:
 
@@ -170,5 +171,7 @@ En el desarrollo normal, ejecuta solo las clases de prueba afectadas. Por ejempl
 ./gradlew.bat :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.NotificationProcessingStoreTest'
 ./gradlew.bat :localllm:testDebugUnitTest --tests 'com.example.qqaihelper.localllm.PluginManagerStorageBudgetTest'
 ```
+
+Si cambias las etiquetas, las acciones o las pantallas que aparecen en la guía de inicio rápido (Quick start), actualiza a la vez `QuickStartSheet.kt` y `values*/quick_start.xml`. Usa `SettingsLink` para los accesos directos a los ajustes y toma los nombres de las pestañas de la barra de navegación inferior. En la compilación para pruebas automatizadas, ejecuta `QuickStartDeviceTest` con `-e guideLanguage zh` y luego con `-e guideLanguage en`. Incluye una prueba en una pantalla estrecha con texto grande y comprueba el destino de cada enlace.
 
 Consulta la [matriz de aceptación](../../../docs/ACCEPTANCE-MATRIX.md) para conocer los niveles de prueba y los criterios de Release. Las pruebas en dispositivos físicos deben esperar a que la persona mantenedora designe un equipo. No selecciones el destino enumerando dispositivos automáticamente. Mantén pendientes los casos que no se hayan ejecutado realmente.

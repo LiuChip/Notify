@@ -39,7 +39,7 @@ class DesignTokensTest {
             com.google.android.material.R.attr.colorSurfaceContainerLow,
             0,
         )
-        val layouts = listOf(R.layout.fragment_settings, R.layout.item_event, R.layout.item_memo)
+        val layouts = listOf(R.layout.fragment_settings, R.layout.settings_block, R.layout.item_event, R.layout.item_memo)
 
         layouts.forEach { layout ->
             val root = LayoutInflater.from(context).inflate(layout, null, false)
@@ -59,6 +59,9 @@ class DesignTokensTest {
         val root = LayoutInflater.from(context).inflate(R.layout.fragment_settings, null, false)
         val minimumTarget = context.resources.getDimensionPixelSize(R.dimen.notify_touch_target_min)
         val actions = root.descendants().filterIsInstance<MaterialButton>().toList()
+        val row = LayoutInflater.from(context).inflate(R.layout.row_settings_entry, null, false)
+        assertTrue(row.minimumHeight >= minimumTarget)
+        assertTrue(root.findViewById<View>(R.id.settingsSearch).minimumHeight >= minimumTarget)
 
         assertTrue(actions.isNotEmpty())
         actions.forEach { action ->

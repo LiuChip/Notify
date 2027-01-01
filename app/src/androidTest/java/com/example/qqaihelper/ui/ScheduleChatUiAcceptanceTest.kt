@@ -14,6 +14,7 @@ import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.action.ViewActions.scrollTo
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.isEnabled
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -101,6 +102,8 @@ class ScheduleChatUiAcceptanceTest {
             onView(withId(R.id.chat)).perform(click())
             onView(withId(R.id.chatComposer)).check(matches(isDisplayed()))
                 .perform(replaceText("2099年12月16日晚上5点开会"))
+            // The composer accepts a draft before the session has finished loading.
+            awaitUi { onView(withId(R.id.chatSendButton)).check(matches(isEnabled())) }
             onView(withId(R.id.chatSendButton)).perform(click())
             awaitUi {
                 onView(withText(containsString("已添加到日程：UI 验收会议"))).check(matches(isDisplayed()))
@@ -123,6 +126,7 @@ class ScheduleChatUiAcceptanceTest {
             assertEquals(null, server.takeRequest(500, TimeUnit.MILLISECONDS))
 
             onView(withId(R.id.schedule)).perform(click())
+            onView(withId(R.id.filterAll)).perform(click())
             awaitUi { onView(withText("UI 验收会议")).check(matches(isDisplayed())) }
             onView(withText(containsString("2099"))).check(matches(isDisplayed()))
         }
@@ -133,8 +137,11 @@ class ScheduleChatUiAcceptanceTest {
         ActivityScenario.launch(HomeActivity::class.java).use {
             onView(withId(R.id.chat)).perform(click())
             onView(withId(R.id.chatComposer)).perform(replaceText("明天17:00开会"))
+            // The composer accepts a draft before the session has finished loading.
+            awaitUi { onView(withId(R.id.chatSendButton)).check(matches(isEnabled())) }
             onView(withId(R.id.chatSendButton)).perform(click())
             awaitUi { onView(withText(containsString("HTTP 404"))).check(matches(isDisplayed())) }
+            assertEquals(1, server.requestCount)
             val store = com.example.qqaihelper.data.ConversationStore(context)
             try {
                 val reply = store.messages(checkNotNull(store.latestSession()).id).last()
@@ -153,11 +160,14 @@ class ScheduleChatUiAcceptanceTest {
         withScheduleHome {
             openScheduleTab()
             onView(withId(R.id.scheduleCreateEvent)).perform(click())
-            awaitUi { onView(withId(R.id.itemEditTitle)).check(matches(isDisplayed())) }
+            awaitUi { onView(withId(R.id.quickTitle)).check(matches(isEnabled())) }
+            onView(withId(R.id.quickTitle)).perform(replaceText(title), closeSoftKeyboard())
+            onView(withId(R.id.quickFullEdit)).perform(click())
+            awaitUi { onView(withId(R.id.itemEditTitle)).check(matches(withText(title))) }
             onView(withId(R.id.itemEditHeading)).check(matches(withText(R.string.item_create_heading)))
-            onView(withId(R.id.itemEditTitle)).perform(replaceText(title), closeSoftKeyboard())
+            onView(withId(R.id.itemEditSchedule)).perform(scrollTo(), click())
 
-            onView(withId(R.id.itemEditDate)).perform(click())
+            onView(withId(R.id.itemEditDate)).perform(scrollTo(), click())
             onView(androidx.test.espresso.matcher.ViewMatchers.withClassName(org.hamcrest.CoreMatchers.`is`(DatePicker::class.java.name))).perform(object : androidx.test.espresso.ViewAction {
                 override fun getConstraints() = androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom(DatePicker::class.java)
                 override fun getDescription() = "select a future schedule date"
@@ -167,7 +177,7 @@ class ScheduleChatUiAcceptanceTest {
             })
             onView(withId(android.R.id.button1)).perform(click())
 
-            onView(withId(R.id.itemEditTime)).perform(click())
+            onView(withId(R.id.itemEditTime)).perform(scrollTo(), click())
             onView(androidx.test.espresso.matcher.ViewMatchers.withClassName(org.hamcrest.CoreMatchers.`is`(TimePicker::class.java.name))).perform(object : androidx.test.espresso.ViewAction {
                 override fun getConstraints() = androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom(TimePicker::class.java)
                 override fun getDescription() = "select 17:00"
@@ -183,6 +193,7 @@ class ScheduleChatUiAcceptanceTest {
             val graph = HomeActivity.graphFor(context)
             awaitUi { assertNotNull(graph.items.search(title).singleOrNull()) }
             val saved = graph.items.search(title).single()
+            assertEquals(ItemType.SCHEDULE, saved.type)
             val expected = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
                 .withZone(ZoneId.of("UTC"))
                 .format(LocalDate.of(2099, 6, 16).atTime(17, 0).atZone(zone).toInstant())
@@ -190,6 +201,7 @@ class ScheduleChatUiAcceptanceTest {
         }
         withScheduleHome {
             openScheduleTab()
+            onView(withId(R.id.filterAll)).perform(click())
             awaitUi { onView(withText(title)).check(matches(isDisplayed())) }
         }
     }
@@ -215,8 +227,10 @@ class ScheduleChatUiAcceptanceTest {
             onView(withId(R.id.scheduleItemDone)).perform(click())
             awaitUi {
                 assertTrue(graph.items.get(today)?.done == true)
-                onView(withText("QA Tomorrow")).check(matches(isDisplayed()))
+                onView(withId(R.id.homeEmptyReview)).check(matches(isDisplayed()))
             }
+            onView(withId(R.id.homeEmptyReview)).perform(click())
+            awaitUi { onView(withText("QA Tomorrow")).check(matches(isDisplayed())) }
             onView(withText("QA Tomorrow")).perform(click())
             awaitUi { onView(withId(R.id.itemEditTitle)).check(matches(withText("QA Tomorrow"))) }
             onView(withId(R.id.itemEditDelete)).perform(scrollTo(), click())

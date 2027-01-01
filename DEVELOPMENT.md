@@ -66,6 +66,7 @@ java -version
 
 ```bash
 python3 -B -m unittest discover -s tools/termux -p 'test_packaging.py'
+PYTHONPATH="$PWD/app/src/main/assets/python-dependencies.zip" python3 -B -m unittest discover -s app/src/test/python
 python3 -B -m unittest discover -s tools -p 'test_check_no_bundled_ocr.py'
 python3 tools/check_no_bundled_ocr.py app/build/outputs/apk/debug/app-debug.apk
 python3 tools/check_no_bundled_ocr.py app/build/outputs/apk/release/app-release-unsigned.apk
@@ -79,9 +80,10 @@ Debug APK 通常位于 `app/build/outputs/apk/debug/app-debug.apk`。安装到�
 
 Notify 首个正式版本的 `versionName` 为 `1.0`，Android `versionCode` 为 `10`。后续可升级版本使用递增的整数 `versionCode`。
 
-- 单项小修或小任务的验证构建采用 `x.x.x`，只递增末位，通常仅在本地保留。
-- 集中修复一组问题或新增一项功能时，递增第二位，作为小版本更新。
-- 大规模重写、界面重构或重大功能更新时，递增第一位，作为大版本更新。
+- 前两位表示版本系列，当前为 `1.1`。每个系列从第 1 批开始，第三位随开发批次递增。
+- 同一批重复构建沿用原版本号。第 10 批为 `1.1.10`，下一批为 `1.1.11`。
+
+在 `app/build.gradle.kts` 中用 `notifyMajor` 和 `notifyMinor` 指定系列，每批只更新一次 `notifyBatch`。Android `versionCode` 按 `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch` 计算，`1.1.10` 对应 `101010`。旧版导出工具沿用原版本号。
 
 Release 签名不是普通 Debug 构建的前置条件。构建脚本只会在本机 `local.properties` 提供完整配置时创建 Release 签名配置；否则生成的 Release 产物不能视为可直接分发的正式签名包。当前读取的配置键为：
 
@@ -169,4 +171,42 @@ Release 签名不是普通 Debug 构建的前置条件。构建脚本只会在�
 ./gradlew.bat :localllm:testDebugUnitTest --tests 'com.example.qqaihelper.localllm.PluginManagerStorageBudgetTest'
 ```
 
+修改「快速上手」涉及的标签、操作或页面时，同步更新 `QuickStartSheet.kt` 和 `values*/quick_start.xml`。设置入口复用 `SettingsLink`，切换标签页的按钮从底部导航读取当前标签名。在自动化测试包上分别用 `-e guideLanguage zh` 和 `-e guideLanguage en` 运行 `QuickStartDeviceTest`，包括窄屏大字体场景，逐项核对跳转目标。
+
 完整验收分层和 Release 门槛见 [docs/ACCEPTANCE-MATRIX.md](docs/ACCEPTANCE-MATRIX.md)。真机测试应等维护者指定设备就绪后执行，不通过自动枚举设备选择目标。未实际执行的真机项目应保持待验收状态。
+
+### 多组模型服务回归
+
+在独立验收包的「设置 → 模型与服务」分别添加两组返回同一模型 ID 的测试服务。可手填模型 ID，也可以检索并保存目录。服务名称仅用于展示，选择记录由服务编号、模型 ID 和配置指纹标识。原设备升级时沿用已有设置文件。应用备份不导出服务凭据。
+
+- 在对话顶部搜索服务名并切换，发起下一轮，核对两端收包和历史。新会话继续使用默认服务。
+- 绑定任务专用模型后切换默认服务，再验证原任务、跟随默认的任务和独立图片设置。更换密钥或删除被引用的服务，原选择应提示重新配置。
+- 仅使用受控的本机测试服务检查 HTTP。地址限定为 localhost 或 127.0.0.1，免密必须明确勾选。切换地址或端口后重新确认。日志仅记录请求路径、模型 ID 和是否携带鉴权头。
+- 重点测试为 ModelServicesTest、ModelServiceFormTest、ModelServicesActivityTest 和 ConversationModelsTest。
+
+### 对话中联合修改事项和提醒
+
+`query_schedule` 可用关键词、起止日定位事项。单独传 `group_keyword` 可查询同名事件的编号，再用 `list_reminders` 核实提醒编号。修改前应消除歧义。以下调用将会议改到当天 16:00，并把指定提醒改到 15:50。
+
+```json
+{
+  "item_id": 42,
+  "start_time": "16:00",
+  "reminders": [
+    { "action": "update", "reminder_id": 17, "minutes_before": 10 }
+  ]
+}
+```
+
+- `update_schedule` 只接收要改的字段。正文和标签用空字符串清空，移出分组用 `remove_from_event`，清空待办截止时间用 `clear_due`。未完成且无截止时间的待办仍需至少一条独立提醒。
+- 数组中 `create` 新增一条，`update` 和 `cancel` 指定现有编号。同一编号只能操作一次。`minutes_before` 按修改后的事项时间计算并保存为固定提醒。绝对时间用带时区偏移的 `trigger_at`。单条替换仍兼容 `reminder_id` 与 `reminder_at`，不能和数组混用。
+- 循环事项和循环提醒分别指定 `scope`。只改本次用 `this`，本次及后续用 `future`，清除循环规则用 `recurrence: "NONE"`。无法安全拆分时应显示原因并保留原记录。
+- 只改提醒时使用提醒权限。联合修改需同时具备事项编辑和提醒权限。确认后在同一事务内复验、写入和登记调度任务。`sync_pending` 表示写入已经提交，请到日程页核对或重试系统调度，不要再次提交原请求。
+- 用 `ScheduleUpdateToolTest`、`ScheduleItemPatchTest` 和 `ReminderLifecycleTest` 验证边界。在独立 automation 安装上运行 `ScheduleUpdateDeviceTest` 与 `SchedulePatchConversationDeviceTest`，核对通知、批准前后数据库状态及模型实际收到的回执。
+
+### 整理日程的选择与冲突
+
+- 从日程更多菜单或对话的加号打开整理。收起后可切换页面与会话，点顶部的整理提示回到同一个任务。停止生成和放弃建议会撤销暂存。进程终止后丢弃未确认的暂存，重新打开不会自动应用。
+- `ScheduleRevision` 在运行库中跟踪有效变更。只写时间戳、暂存和失败回滚不会引起重试。旧备份继续使用原有数据格式，导出快照不带运行期触发器。整理生成时遇到变更会清理原暂存、重读事项并附加「日程已经更新」，连续变化最多重新生成三次。
+- 进入预览后只在本地复核。选择以原始操作序号为准，关联的新分组由所选事项带入。确认时在写事务内复核并重新编号，只对实际写入的内容创建撤销记录。若冲突，取消勾选标记的行后可继续。Kotlin 和 Python 需要同步验证。
+- JVM 覆盖 `AgentLoopTest`、`ScheduleRevisionTest`、`SqliteBackupCompatibilityTest` 和 `OrganizerSelectionTest`。独立 automation 安装覆盖 `OrganizeConcurrencyTest`、`OrganizeReviewDeviceTest`、`OrganizerGroupingGuardTest`、`ChangeTransactionStoreTest` 和 `OrganizeProductionIntegrationTest`。可选 Python 运行时缺失时，记录假设不满足的项目，另跑 Kotlin 的延迟响应取消用例。

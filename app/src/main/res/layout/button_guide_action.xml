@@ -1,0 +1,13 @@
+<com.google.android.material.button.MaterialButton xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/Widget.Material3.Button"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:insetTop="2dp"
+    android:insetBottom="2dp"
+    android:minHeight="@dimen/notify_touch_target_min"
+    android:paddingHorizontal="20dp"
+    android:textColor="@color/black"
+    android:textStyle="bold"
+    app:backgroundTint="@color/notify_accent"
+    app:cornerRadius="24dp" />

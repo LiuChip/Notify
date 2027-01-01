@@ -1,0 +1,92 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingHorizontal="@dimen/notify_page_inset"
+    android:paddingVertical="@dimen/notify_space_md">
+
+    <View
+        android:layout_width="36dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="@dimen/notify_space_lg"
+        android:background="@drawable/notify_sheet_handle"
+        android:importantForAccessibility="no" />
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/scheduleReviewScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:overScrollMode="ifContentScrolls">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/scheduleReviewTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/notify_ink"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/scheduleReviewItem"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/notify_space_xs"
+                android:layout_marginBottom="@dimen/notify_space_sm"
+                android:textColor="@color/notify_muted"
+                android:textSize="15sp" />
+
+            <LinearLayout
+                android:id="@+id/scheduleReviewRows"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/notify_space_sm"
+                android:background="@drawable/notify_card_surface"
+                android:divider="@drawable/review_divider"
+                android:dividerPadding="@dimen/notify_space_lg"
+                android:orientation="vertical"
+                android:showDividers="middle" />
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/notify_space_md"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@android:id/button2"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="56dp"
+            android:paddingHorizontal="@dimen/notify_space_sm"
+            android:text="@string/review_decline"
+            android:textColor="@color/notify_ink"
+            android:textSize="16sp"
+            app:backgroundTint="@color/notify_control"
+            app:cornerRadius="28dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@android:id/button1"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/notify_space_md"
+            android:layout_weight="1.25"
+            android:minHeight="56dp"
+            android:paddingHorizontal="@dimen/notify_space_sm"
+            android:text="@string/review_allow_once"
+            android:textColor="@color/notify_action_ink"
+            android:textSize="16sp"
+            app:backgroundTint="@color/notify_action"
+            app:cornerRadius="28dp" />
+    </LinearLayout>
+</LinearLayout>

@@ -14,8 +14,11 @@ class AgentRunStore(private val helper: SQLiteOpenHelper) {
     )
     enum class Status { QUEUED, RUNNING, WAITING_MODEL, WAITING_APPROVAL, EXECUTING_TOOL, SUCCEEDED, FAILED, CANCELLED, RECOVERABLE, REVIEWED }
 
-    fun start(sessionId: String?, now: Long, checkpoint: String? = null, messageId: Long? = null): String {
-        val id = UUID.randomUUID().toString()
+    fun start(
+        sessionId: String?, now: Long, checkpoint: String? = null,
+        messageId: Long? = null, taskId: String? = null,
+    ): String {
+        val id = taskId ?: UUID.randomUUID().toString()
         val timestamp = ScheduleTime.iso(now)
         helper.writableDatabase.insertOrThrow("agent_run", null, ContentValues().apply {
             put("id", id); put("session_id", sessionId); put("message_id", messageId)

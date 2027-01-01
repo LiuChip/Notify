@@ -24,6 +24,5 @@
     <string name="cap_output">输出上限（token）</string>
     <string name="cap_positive">请填写正整数，或留空</string>
     <string name="cap_output_too_large">输出上限必须小于上下文上限</string>
-    <string name="cap_save_error">模型能力未保存，请重试</string>
     <string name="cap_try_again">模型或端点设置已更改，请重新检索。</string>
 </resources>

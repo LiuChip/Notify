@@ -36,6 +36,23 @@ class ModelProviderTest {
         prefs.edit().clear().commit()
     }
 
+    @Test fun deviceOnlyServiceWorksForEveryTaskWithoutAnImplicitFallbackOrFakeKey() = runBlocking {
+        val url = server.url("/v1").toString()
+        val settings = CloudModelSettings(prefs, testCredentials())
+        assertTrue(settings.save(url, "", "phone", clear = false, keyless = true))
+        for (purpose in ModelBindingStore.purposes + "chat") {
+            server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
+            val client = ModelProvider(prefs, local).createClient(purpose)
+            assertEquals("ok", client.complete("system", "user", 5_000))
+            val sent = server.takeRequest()
+            assertEquals(null, sent.getHeader("Authorization"))
+            assertEquals("/v1/chat/completions", sent.path)
+        }
+        assertTrue(settings.save(url, "", "phone", clear = true))
+        assertThrows(LlmException::class.java) { ModelProvider(prefs, local).createClient() }
+        Unit
+    }
+
     @Test fun cloudProviderUsesSavedEndpointAndStopsLocalRuntime() = runBlocking {
         prefs.edit().putBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)
             .putString(AiOptionsActivity.KEY_API_URL, server.url("/v1/chat/completions").toString())

@@ -14,15 +14,20 @@ class ModelCapabilitiesStore(private val preferences: SharedPreferences) {
         detected: ProviderCapabilities? = null,
         overrides: Set<String>? = null,
     ) {
-        check(preferences.edit()
+        check(writeTo(preferences.edit(), preferences.all, capabilities, detected, overrides)
+            .commit()) { "无法保存模型能力确认" }
+    }
+
+    internal fun writeTo(
+        editor: SharedPreferences.Editor, values: Map<String, *>, capabilities: ProviderCapabilities,
+        detected: ProviderCapabilities?, overrides: Set<String>?,
+    ): SharedPreferences.Editor = editor
             .putBoolean(KEY_IMAGE, capabilities.imageInput)
             .putBoolean(KEY_FILE, capabilities.fileInput)
             .putStringSet(KEY_OVERRIDES, overrides?.toSet())
             .putString(KEY_EFFECTIVE, ModelMetadata.encode(capabilities))
             .putString(KEY_DETECTED, detected?.let(ModelMetadata::encode))
-            .putString(KEY_FINGERPRINT, fingerprint())
-            .commit()) { "无法保存模型能力确认" }
-    }
+            .putString(KEY_FINGERPRINT, fingerprint(values))
 
     fun resolve(values: Map<String, *> = preferences.all): ProviderCapabilities {
         val identity = fingerprint(values)
@@ -54,6 +59,11 @@ class ModelCapabilitiesStore(private val preferences: SharedPreferences) {
         val identity = values[ModelCredentials.IDENTITY] as? String ?: "unbound"
         return MessageDigest.getInstance("SHA-256").digest("$endpoint|$model|$identity".toByteArray())
             .joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun clearFrom(editor: SharedPreferences.Editor) {
+        listOf(KEY_OVERRIDES, KEY_EFFECTIVE, KEY_DETECTED, KEY_IMAGE, KEY_FILE, KEY_FINGERPRINT)
+            .forEach(editor::remove)
     }
 
     companion object {

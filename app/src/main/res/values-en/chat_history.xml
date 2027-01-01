@@ -1,0 +1,3 @@
+<resources>
+    <string name="chat_history_attachment_limit">The full conversation can include up to 8 attachments totaling 8 MiB. Remove some attachments or start a new chat.</string>
+</resources>

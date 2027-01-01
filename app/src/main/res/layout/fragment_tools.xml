@@ -1,108 +1,199 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/toolsScroll"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@color/notify_canvas"
+    android:clipToPadding="false"
+    android:paddingHorizontal="@dimen/notify_page_inset_compact">
 
-    <ScrollView
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:clipToPadding="false"
-        android:paddingHorizontal="@dimen/notify_page_inset_compact">
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingTop="12dp"
+        android:paddingBottom="32dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingVertical="16dp">
+            android:gravity="center_vertical">
 
             <TextView
                 android:id="@+id/toolsPageTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="12dp"
-                android:text="工具能力"
-                android:textAppearance="?attr/textAppearanceHeadlineSmall"
+                style="@style/ToolsLabel"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:accessibilityHeading="true"
+                android:text="@string/tools_title"
+                android:textSize="32sp"
                 android:textStyle="bold" />
 
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/chatCreateSchedule"
-                android:layout_width="match_parent"
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/toolsImportButton"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
-                android:saveEnabled="false"
-                android:text="@string/chat_create_schedule"
-                android:textAppearance="?attr/textAppearanceTitleMedium" />
+                android:text="@string/tools_import_action"
+                android:textSize="16sp"
+                app:icon="@drawable/ic_add"
+                app:iconSize="20dp" />
+        </LinearLayout>
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                android:text="@string/chat_create_schedule_hint"
-                android:textAppearance="?attr/textAppearanceBodySmall" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/chatPermissions"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/chat_permissions" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                android:text="@string/chat_permissions_hint"
-                android:textAppearance="?attr/textAppearanceBodySmall" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/pythonPackages"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="12dp"
-                android:text="@string/pip_title" />
-
-            <TextView
-                android:id="@+id/toolsCatalogMessage"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:gravity="center"
-                android:visibility="gone"
-                android:textSize="16sp" />
+        <LinearLayout
+            android:id="@+id/toolsImportPanel"
+            style="@style/ToolsGroup"
+            android:layout_marginTop="12dp"
+            android:visibility="gone">
 
             <TextView
                 android:id="@+id/toolsImportNotice"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:text="@string/tools_import_disabled_notice" />
+                style="@style/ToolsNote"
+                android:paddingHorizontal="16dp"
+                android:paddingTop="16dp" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/toolsImportFileButton"
+                style="@style/Widget.Notify.SheetAction"
+                android:enabled="false"
+                android:text="@string/tools_import_file_action"
+                app:icon="@drawable/ic_attach_file" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/toolsImportRetryFile"
+                style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/tools_import_file_action" />
+                android:minHeight="48dp"
+                android:text="@string/tools_retry_file"
+                android:visibility="gone" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/toolsImportUrlButton"
+                style="@style/Widget.Notify.SheetAction"
+                android:enabled="false"
+                android:text="@string/tools_import_url_action"
+                app:icon="@drawable/ic_link" />
+
+            <LinearLayout
+                android:id="@+id/toolsUrlForm"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/tools_import_url_action" />
+                android:orientation="vertical"
+                android:paddingHorizontal="16dp"
+                android:visibility="gone">
+                <EditText
+                    android:id="@+id/toolsUrlInput"
+                    style="@style/ToolsInput"
+                    android:hint="@string/tools_import_url_hint"
+                    android:inputType="textUri"
+                    android:singleLine="true" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/toolsUrlConfirm"
+                    style="@style/ToolsButton"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/tools_import_url_confirm" />
+            </LinearLayout>
 
-            <Button
+            <TextView
+                android:id="@+id/toolsImportStatus"
+                style="@style/ToolsNote"
+                android:accessibilityLiveRegion="polite"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="8dp"
+                android:visibility="gone" />
+
+            <View style="@style/ToolsDivider" />
+
+            <TextView
                 android:id="@+id/toolsImportSecurityButton"
+                style="@style/ToolsLink"
+                android:text="@string/tools_import_security_action" />
+        </LinearLayout>
+
+        <TextView style="@style/ToolsHeading" android:text="@string/tools_group_chat" />
+
+        <LinearLayout style="@style/ToolsGroup">
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/tools_import_security_action" />
+                android:gravity="center_vertical"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="14dp">
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:paddingEnd="12dp">
+                    <TextView
+                        style="@style/ToolsLabel"
+                        android:text="@string/tools_add_schedule" />
+                    <TextView
+                        style="@style/ToolsNote"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/tools_chat_schedule_summary" />
+                </LinearLayout>
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/chatCreateSchedule"
+                    style="@style/Widget.Notify.SwitchRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="@string/chat_create_schedule"
+                    android:saveEnabled="false" />
+            </LinearLayout>
 
+            <View style="@style/ToolsDivider" />
+
+            <TextView
+                android:id="@+id/chatPermissions"
+                style="@style/ToolsLink"
+                android:text="@string/tools_chat_access" />
+        </LinearLayout>
+
+        <TextView style="@style/ToolsHeading" android:text="@string/tools_group_documents" />
+        <LinearLayout style="@style/ToolsGroup">
+            <TextView
+                android:id="@+id/toolsCatalogMessage"
+                style="@style/ToolsNote"
+                android:accessibilityLiveRegion="polite"
+                android:padding="16dp"
+                android:visibility="gone" />
             <LinearLayout
                 android:id="@+id/toolsCatalogRows"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
         </LinearLayout>
-    </ScrollView>
-</FrameLayout>
+
+        <TextView style="@style/ToolsHeading" android:text="@string/tools_group_management" />
+        <LinearLayout style="@style/ToolsGroup">
+            <TextView
+                android:id="@+id/pythonPackages"
+                style="@style/ToolsLink"
+                android:text="@string/pip_title" />
+            <LinearLayout
+                android:id="@+id/toolsHealthSection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+                <View style="@style/ToolsDivider" />
+                <TextView
+                    android:id="@+id/toolsHealthAction"
+                    style="@style/ToolsLink"
+                    android:drawableEnd="@null"
+                    android:text="@string/tools_health_action" />
+                <TextView
+                    android:id="@+id/toolsHealthStatus"
+                    style="@style/ToolsNote"
+                    android:accessibilityLiveRegion="polite"
+                    android:paddingHorizontal="16dp"
+                    android:paddingBottom="16dp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

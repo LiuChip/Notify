@@ -47,7 +47,7 @@ import org.junit.runner.RunWith
  *
  * 铁律「所有分析路径都必须附上有效日程」由代码强制：
  * - 三条输入路径（NOTIFICATION / TEXT / DOCUMENT）共用同一个 [AnalysisCoordinator]，
- *   每次调用内部查询 queryEffective(now) + 画像 top30，调用方无法遗漏；
+ *   每次调用内部查询 queryEffective(now)，从最近的 30 条有效画像中选择与正文相关的事实；
  * - 有效集全量注入，无 top-N、无时间窗、无截断（120 条变体验证）；
  * - 空集也必须显式注入 `[]`；
  * - 日志「Analyze[$source] 注入日程 N 条 + 画像 M 条」可观测。
@@ -112,7 +112,9 @@ class AnalysisCoordinatorTest {
         val expectedTitles = (1..36).map { "Effective schedule $it" }.toSet()
         expectedTitles.forEachIndexed { index, title -> createItem(title, NOW + (index + 1) * DAY) }
         createItem("Expired schedule", NOW - DAY)
-        (1..31).forEach { insertProfile("Fact $it", NOW - (32 - it) * MINUTE) }
+        (1..31).forEach {
+            insertProfile("Fact $it", NOW - (32 - it) * MINUTE, topics = "confirmed interview unparseable")
+        }
 
         val genericRequests = mutableListOf<List<String>>()
         val processor = NotificationBatchProcessor(GenericFilter(object : LlmClient {
@@ -293,12 +295,13 @@ class AnalysisCoordinatorTest {
     fun allThreeSourcesUseSameCoordinator() {
         createItem("晨会", NOW + DAY)
         createItem("复盘", NOW + 2 * DAY)
-        insertProfile("fact-a", createdAt = NOW)
+        insertProfile("fact-a", createdAt = NOW, topics = "晨会安排")
+        insertProfile("private unrelated detail", createdAt = NOW, topics = "health")
 
         val sources = listOf(InputSource.NOTIFICATION, InputSource.TEXT, InputSource.DOCUMENT)
         sources.forEachIndexed { index, source ->
             if (index > 0) createItem("追加%02d".format(index), NOW + 3 * DAY)
-            val rawContent = "来自${source.name}的消息"
+            val rawContent = "来自${source.name}的消息，晨会安排"
             val analysisRequest = when (source) {
                 InputSource.NOTIFICATION ->
                     request(source, rawContent, sourceApp = "com.tencent.mm", sourceSender = "张三")
@@ -320,11 +323,16 @@ class AnalysisCoordinatorTest {
         // 每个来源的提示词都带自己的正文；通知来源带 app/发送者
         fakeLlm.calls.forEachIndexed { index, call ->
             assertTrue(call.user.contains("来自${sources[index].name}的消息"))
+            assertEquals("fact-a", profileArray(call.user).getJSONObject(0).getString("fact"))
+            assertFalse(call.user.contains("private unrelated detail"))
             val expectedLogLine =
                 "Analyze[${sources[index]}] 注入日程 ${counts[index]} 条 + 画像 1 条"
             assertTrue("日志需含 $expectedLogLine", logText().contains(expectedLogLine))
         }
         assertTrue(fakeLlm.calls[0].user.contains("com.tencent.mm"))
+        val entries = profiles.listForManagement(NOW).associateBy { it.fact }
+        assertEquals(3L, entries.getValue("fact-a").useCount)
+        assertEquals(0L, entries.getValue("private unrelated detail").useCount)
     }
 
     // ==================== 画像：仅有效 top30、最近优先 ====================
@@ -333,11 +341,11 @@ class AnalysisCoordinatorTest {
     fun profileTop30Only() {
         // 35 条 active，created_at 由旧到新阶梯排列 → top30 = fact-35..fact-06（新的在前）
         for (i in 1..35) {
-            insertProfile("fact-%02d".format(i), createdAt = NOW - (36 - i) * MINUTE)
+            insertProfile("fact-%02d".format(i), createdAt = NOW - (36 - i) * MINUTE, topics = "随手记")
         }
         // 最新创建但已过期 / 已停用 → 必须被过滤（若不过滤它们会排在最前）
-        insertProfile("fact-expired", createdAt = NOW, expiresAt = NOW - MINUTE)
-        val inactiveId = insertProfile("fact-inactive", createdAt = NOW)
+        insertProfile("fact-expired", createdAt = NOW, topics = "随手记", expiresAt = NOW - MINUTE)
+        val inactiveId = insertProfile("fact-inactive", createdAt = NOW, topics = "随手记")
         db.update(
             "profile", ContentValues().apply { put("status", "inactive") },
             "id = ?", arrayOf(inactiveId.toString())
@@ -366,7 +374,7 @@ class AnalysisCoordinatorTest {
 
     @Test
     fun invalidDecisionStillCountsSuccessfulCompletion() {
-        insertProfile("selected", createdAt = NOW - MINUTE)
+        insertProfile("selected", createdAt = NOW - MINUTE, topics = "input")
         val invalidReply = RecordingLlmClient("not JSON")
         val analysis = AnalysisCoordinator(items, profiles, invalidReply, FixedClock(NOW))
 
@@ -382,7 +390,7 @@ class AnalysisCoordinatorTest {
 
     @Test
     fun failedOrCancelledCompletionLeavesExposureUnchanged() {
-        val id = insertProfile("selected", createdAt = NOW - 2 * MINUTE)
+        val id = insertProfile("selected", createdAt = NOW - 2 * MINUTE, topics = "input")
         profiles.markUsed(id, NOW - MINUTE)
         val before = profiles.listForManagement(NOW).single()
         val failures = listOf(LlmException("transport failed"), CancellationException("cancelled"))
@@ -407,7 +415,7 @@ class AnalysisCoordinatorTest {
     @Test
     fun exposureWriteFailurePreservesDecisionAndKeepsDetailsOutOfAppLog() {
         val sensitiveDetail = "synthetic private fact"
-        insertProfile(sensitiveDetail, createdAt = NOW - MINUTE)
+        insertProfile(sensitiveDetail, createdAt = NOW - MINUTE, topics = "input")
         db.execSQL(
             """CREATE TRIGGER reject_profile_exposure BEFORE UPDATE OF use_count ON profile
                 BEGIN SELECT RAISE(ABORT, '$sensitiveDetail'); END"""
@@ -426,7 +434,7 @@ class AnalysisCoordinatorTest {
         // 排序契约的另一支：COALESCE(last_used, created_at) —— 最近使用过的
         // 事实必须越过只按 created_at 排序的更晚事实，跳到队首。
         for (i in 1..3) {
-            insertProfile("fact-%02d".format(i), createdAt = NOW - (4 - i) * MINUTE)
+            insertProfile("fact-%02d".format(i), createdAt = NOW - (4 - i) * MINUTE, topics = "随手记")
         }
         // fact-01 最旧，但把它标记为「刚使用」→ 应排第一。
         profiles.markUsed(1, NOW)
@@ -577,13 +585,15 @@ class AnalysisCoordinatorTest {
     private fun insertProfile(
         fact: String,
         createdAt: Long,
+        topics: String,
         expiresAt: Long? = null
     ): Long = profiles.insert(
         fact = fact,
         confidence = 0.9,
         source = "test",
         expiresAt = expiresAt,
-        now = createdAt
+        now = createdAt,
+        description = topics
     )
 
     /** 用户提示词里有效集段落的 JSON 数组：标记行（【当前有效日程】…）的下一行。 */

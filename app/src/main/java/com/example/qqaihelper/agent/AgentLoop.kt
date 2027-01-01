@@ -38,7 +38,9 @@ class AgentLoop(
     private val proposals: ProposalLifecycle,
     private val dispatcher: ProposalToolDispatcher,
     private val preflightContext: (suspend () -> JSONObject)? = null,
-    private val maxRequestBytes: Int = MAX_REQUEST_BYTES
+    private val maxRequestBytes: Int = MAX_REQUEST_BYTES,
+    private val scheduleVersion: (() -> Long)? = null,
+    private val publishPreview: ((tid: String, version: Long, publish: () -> Boolean) -> Boolean)? = null
 ) {
     suspend fun propose(
         input: String,
@@ -60,59 +62,85 @@ class AgentLoop(
             val tools = catalog.modelToolsForPrompt().filterNot { it.name in LIFECYCLE_TOOLS }
             val allowed = tools.mapTo(mutableSetOf()) { it.name }
             val system = systemPrompt(tools)
-            val preflightItems = preflightContext?.let { read ->
-                withTimeoutOrNull(FIRST_CONTENT_TIMEOUT_MS) { read().getJSONArray("items") }
-                    ?: throw AgentLoopFailure("Calendar context read timed out")
-            }
-            preflightItems?.let { onRead(it.length()) }
-            val initialRequest = JSONObject().put("request", input).put("observations", JSONArray())
-            preflightItems?.let { initialRequest.put("effective_items", it) }
-            val initialBytes = requestBytes(system, initialRequest.toString())
-            if (initialBytes > maxRequestBytes) {
-                failureStatus = "Calendar context too large: ${preflightItems?.length() ?: 0} rows, $initialBytes bytes"
-                throw AgentLoopFailure(failureStatus)
-            }
-
-            val tid = proposals.begin()
-            transactionId = tid
-            // The app already created the sole staging transaction for this run.
-            val observations = JSONArray()
-            val effectiveItems = preflightItems
             var round = 0
-            var idleRounds = 0
-            while (true) {
+            for (attempt in 0..MAX_RESTARTS) {
                 currentCoroutineContext().ensureActive()
-                round++
-                val progress = "Calendar proposal round $round"
-                if (!runState.progress(runId, round, progress)) throw CancellationException("Proposal is no longer active")
-                onProgress(RunProgress(runId, RunStatus.PROPOSING, round, progress))
+                val version = scheduleVersion?.invoke()
+                val items = preflightContext?.let { read ->
+                    withTimeoutOrNull(FIRST_CONTENT_TIMEOUT_MS) { read().getJSONArray("items") }
+                        ?: throw AgentLoopFailure("Calendar context read timed out")
+                }
+                items?.let { onRead(it.length()) }
+                if (scheduleVersion?.invoke() != version) continue
+
+                // Nothing from the old attempt (including staged event IDs) is valid
+                // against a new snapshot. Keep only this user's request and model.
+                val observations = JSONArray()
                 val request = JSONObject().put("request", input).put("observations", observations)
-                effectiveItems?.let { request.put("effective_items", it) }
-                val serializedRequest = request.toString()
-                enforceRequestBudget(system, serializedRequest, effectiveItems?.length() ?: 0)
-                val result = parse(model.complete(system, serializedRequest, FIRST_CONTENT_TIMEOUT_MS))
+                items?.let { request.put("effective_items", it) }
+                if (attempt > 0) request.put("schedule_update", "日程已经更新")
+                enforceRequestBudget(system, request.toString(), items?.length() ?: 0)
                 currentCoroutineContext().ensureActive()
-                if (result is Reply.Tool) {
-                    if (result.name !in allowed) throw AgentPermissionDenied(result.name, RunPhase.PROPOSE)
-                    if (RESERVED_ARGS.any(result.args::has)) throw AgentLoopFailure("Tool arguments cannot select a transaction or phase")
-                    val toolResult = dispatcher.dispatch(tid, result.name, result.args)
-                    observations.put(JSONObject().put("tool", result.name).put("result", toolResult))
-                }
-                currentCoroutineContext().ensureActive()
-                when (result) {
-                    Reply.Final -> {
-                        if (!runState.preview(runId, "Calendar proposal ready for review")) {
-                            throw CancellationException("Proposal is no longer active")
+                val tid = proposals.begin()
+                transactionId = tid
+                var idleRounds = 0
+                while (true) {
+                    val context = currentCoroutineContext()
+                    context.ensureActive()
+                    round++
+                    val progress = "Calendar proposal round $round"
+                    if (!runState.progress(runId, round, progress)) throw CancellationException("Proposal is no longer active")
+                    onProgress(RunProgress(runId, RunStatus.PROPOSING, round, progress))
+                    val serialized = request.toString()
+                    if (scheduleVersion?.invoke() != version) break
+                    enforceRequestBudget(system, serialized, items?.length() ?: 0)
+                    context.ensureActive()
+                    val response = model.complete(system, serialized, FIRST_CONTENT_TIMEOUT_MS)
+                    context.ensureActive()
+                    if (scheduleVersion?.invoke() != version) break
+                    when (val result = parse(response)) {
+                        Reply.Final -> {
+                            // The store owns the final version check and snapshot capture
+                            // under a single write transaction. No invalidations after publish.
+                            val publish = {
+                                context.ensureActive()
+                                if (!runState.preview(runId, "Calendar proposal ready for review")) {
+                                    throw CancellationException("Proposal is no longer active")
+                                }
+                                true
+                            }
+                            if (publishPreview?.invoke(tid, version ?: 0L, publish) ?: publish()) return tid
+                            break
                         }
-                        return tid
-                    }
-                    is Reply.Tool -> idleRounds = 0
-                    Reply.NoTool -> if (++idleRounds == MAX_IDLE_ROUNDS) {
-                        discardAsCancellation = true
-                        throw AgentLoopFailure("Calendar proposal stopped after three rounds without tools")
+                        is Reply.Tool -> {
+                            if (result.name !in allowed) throw AgentPermissionDenied(result.name, RunPhase.PROPOSE)
+                            if (RESERVED_ARGS.any(result.args::has)) {
+                                throw AgentLoopFailure("Tool arguments cannot select a transaction or phase")
+                            }
+                            val toolResult = try {
+                                dispatcher.dispatch(tid, result.name, result.args)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                // For example, another session may have deleted the target
+                                // between validating a tool reply and reading its item.
+                                if (scheduleVersion?.invoke() != version) break
+                                throw failure
+                            }
+                            observations.put(JSONObject().put("tool", result.name).put("result", toolResult))
+                            idleRounds = 0
+                        }
+                        Reply.NoTool -> if (++idleRounds == MAX_IDLE_ROUNDS) {
+                            discardAsCancellation = true
+                            throw AgentLoopFailure("Calendar proposal stopped after three rounds without tools")
+                        }
                     }
                 }
+                transactionId = null
+                withContext(NonCancellable) { proposals.discard(tid) }
+                currentCoroutineContext().ensureActive()
             }
+            throw AgentLoopFailure("Calendar changed too often during proposal")
         } catch (failure: Throwable) {
             if (failure is AgentLoopFailure && failure.message?.startsWith("Calendar context too large:") == true) {
                 failureStatus = failure.message!!
@@ -223,6 +251,7 @@ class AgentLoop(
         private val proposalMutex = Mutex()
 
         const val MAX_IDLE_ROUNDS = 3
+        const val MAX_RESTARTS = 3
         const val MAX_JSON_DEPTH = 32
         val LIFECYCLE_TOOLS = setOf("begin_transaction", "commit_transaction", "rollback_transaction")
         val RESERVED_ARGS = setOf("tid", "transaction_id", "transactionId", "phase")

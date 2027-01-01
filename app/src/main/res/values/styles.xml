@@ -13,4 +13,27 @@
         <item name="android:textColor">?attr/colorOnSurface</item>
         <item name="iconPadding">@dimen/notify_space_lg</item>
     </style>
+
+    <style name="Widget.Notify.SheetAction" parent="Widget.Material3.Button.TextButton">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">60dp</item>
+        <item name="android:paddingHorizontal">@dimen/notify_space_lg</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:textAlignment">viewStart</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/notify_ink</item>
+        <item name="iconTint">@color/notify_action</item>
+        <item name="iconPadding">@dimen/notify_space_lg</item>
+        <item name="iconSize">24dp</item>
+    </style>
+
+    <style name="Widget.Notify.SwitchRow" parent="Widget.MaterialComponents.CompoundButton.Switch">
+        <item name="android:minHeight">@dimen/notify_settings_action_height</item>
+        <item name="android:textAppearance">?attr/textAppearanceTitleMedium</item>
+        <item name="android:textColor">@color/notify_ink</item>
+        <item name="switchPadding">@dimen/notify_space_md</item>
+        <item name="thumbTint">@color/notify_switch_thumb</item>
+        <item name="trackTint">@color/notify_switch_track</item>
+    </style>
 </resources>

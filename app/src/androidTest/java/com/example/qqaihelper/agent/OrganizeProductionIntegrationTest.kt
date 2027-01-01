@@ -3,11 +3,10 @@ package com.example.qqaihelper.agent
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.DialogInterface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import androidx.fragment.app.DialogFragment
 import androidx.test.core.app.ActivityScenario
 import com.example.qqaihelper.AiOptionsActivity
@@ -108,6 +107,14 @@ class OrganizeProductionIntegrationTest {
             "Packaged Python runtime required",
             androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true"
         )
+        checkDelayedResponseCancellation(packaged = true)
+    }
+
+    @Test fun kotlinCancellationDuringDelayedResponseRollsBackAndAllowsRerun() = runBlocking {
+        checkDelayedResponseCancellation(packaged = false)
+    }
+
+    private suspend fun checkDelayedResponseCancellation(packaged: Boolean) = kotlinx.coroutines.coroutineScope {
         val graph = AppGraph(context)
         try {
             MockWebServer().use { server ->
@@ -129,9 +136,12 @@ class OrganizeProductionIntegrationTest {
                         if (response.header("X-Delayed-Reply") == "yes") delayedCall.complete(call)
                     }
                 }).build()
-                val flow = graph.createOrganizer(
-                    OpenAiCompatibleClient(server.url("/v1/chat/completions").toString(), "fixture-key", "fixture-model", client), vault
+                val model = OpenAiCompatibleClient(
+                    server.url("/v1/chat/completions").toString(), "fixture-key", "fixture-model", client
                 )
+                val flow = if (packaged) graph.createOrganizer(model, vault)
+                    else OrganizeController(graph, model, vault,
+                        loadPythonTools = { null }, loadWriters = { null }, loadTransactions = { null })
                 val proposal = launch { flow.propose("Stage then cancel") }
                 try {
                     val call = withTimeout(15_000) { delayedCall.await() }
@@ -182,18 +192,20 @@ class OrganizeProductionIntegrationTest {
                 val graph = HomeActivity.graphFor(context)
                 graph.ensureColdStart()
                 ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
-                    fun dialogIn(activity: HomeActivity): AlertDialog? {
+                    fun dialogIn(activity: HomeActivity): BottomSheetDialog? {
                         val schedule = activity.supportFragmentManager.findFragmentById(R.id.fragmentContainer)
                         return (schedule?.childFragmentManager?.findFragmentByTag("organizeCalendar")
-                            as? DialogFragment)?.dialog as? AlertDialog
+                            as? DialogFragment)?.dialog as? BottomSheetDialog
                     }
                     suspend fun awaitConfirmation(phase: String) {
                         val ready = kotlinx.coroutines.withTimeoutOrNull(30_000) {
                             var visible = false
                             while (!visible) {
                                 scenario.onActivity { activity ->
-                                    val button = dialogIn(activity)?.getButton(DialogInterface.BUTTON_NEGATIVE)
-                                    visible = button?.visibility == View.VISIBLE && button.isEnabled
+                                    val sheet = dialogIn(activity)
+                                    val button = sheet?.findViewById<View>(R.id.organizePrimary)
+                                    visible = sheet?.findViewById<View>(R.id.organizeChanges)?.visibility == View.VISIBLE &&
+                                        button?.visibility == View.VISIBLE && button.isEnabled
                                 }
                                 if (!visible) delay(25)
                             }
@@ -202,7 +214,13 @@ class OrganizeProductionIntegrationTest {
                         assertEquals("Confirmation $phase, model requests=${server.requestCount}", true, ready)
                     }
                     scenario.onActivity { activity ->
-                        activity.findViewById<View>(R.id.scheduleOrganize).performClick()
+                        activity.run {
+                        findViewById<android.view.View>(R.id.homeMore).performClick()
+                        val manager = supportFragmentManager.findFragmentById(R.id.fragmentContainer)!!.childFragmentManager
+                        manager.executePendingTransactions()
+                        val sheet = manager.fragments.filterIsInstance<com.example.qqaihelper.ui.ScheduleActionsSheet>().single()
+                        sheet.requireView().findViewById<android.view.View>(R.id.scheduleOrganize).performClick()
+                    }
                         activity.supportFragmentManager.findFragmentById(R.id.fragmentContainer)!!
                             .childFragmentManager.executePendingTransactions()
                     }
@@ -210,7 +228,7 @@ class OrganizeProductionIntegrationTest {
                         val dialog = requireNotNull(dialogIn(activity))
                         val editor = requireNotNull((dialog.window!!.decorView as ViewGroup).findPrompt())
                         editor.setText("Create one event")
-                        dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                        requireNotNull(dialog.findViewById<View>(R.id.organizePrimary)).performClick()
                     }
                     awaitConfirmation("before recreation")
                     val id = graph.helper.readableDatabase.rawQuery(
@@ -222,7 +240,7 @@ class OrganizeProductionIntegrationTest {
                     assertEquals(ChangeTransactionStore.Status.PROPOSED, graph.changeTransactions.status(id))
                     assertTrue(graph.events.listWithSummary().isEmpty())
                     scenario.onActivity { activity ->
-                        requireNotNull(dialogIn(activity)).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                        requireNotNull(dialogIn(activity)?.findViewById<View>(R.id.organizePrimary)).performClick()
                     }
                     withTimeout(10_000) {
                         while (graph.changeTransactions.status(id) != ChangeTransactionStore.Status.APPLIED) {
@@ -336,6 +354,9 @@ class OrganizeProductionIntegrationTest {
                         else -> later
                     }
                     put("due", due)
+                    // These rows have explicit deadlines. The legacy due column alone
+                    // does not supply a user-visible due date for a new item.
+                    put("due_at", due)
                     put("created_at", due.coerceAtMost(past))
                     put("content", "Original content $number")
                     if (number == 3) {

@@ -29,18 +29,19 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
          * `?` 绑定 epoch `now` 转换后的规范化 ISO-8601 UTC 字符串。
          */
         internal const val OpenWhere = "deleted_at IS NULL AND merged_into IS NULL AND done = 0"
+        private const val EffectiveDue = "COALESCE(next_occurrence, due_at, due)"
         internal const val ValidityWhere =
-            "$OpenWhere AND (type = 'task' OR COALESCE(next_occurrence, due_at, due) >= ?)"
+            "$OpenWhere AND (type = 'task' OR $EffectiveDue >= ?)"
 
         /**
          * 唯一有效集 SQL。
          * 在 [ValidityWhere] 之上追加事件未归档子句（规则⑤），并按
-         * COALESCE(next_occurrence, due), id 排序。`:now` 以 `?` 绑定。
+         * 下一次发生时间、截止时间、兼容旧数据的时间依次取值，再按 id 排序。`:now` 以 `?` 绑定。
          */
         const val EffectiveSql: String =
             "SELECT * FROM v_joined_item WHERE " + ValidityWhere +
                 " AND (event_status IS NULL OR event_status != 'archived')" +
-                " ORDER BY COALESCE(next_occurrence, due_at, due), id"
+                " ORDER BY $EffectiveDue, id"
     }
 
     /** 逾期待办保留到完成或移除。已结束的日程和备忘只在历史查询中返回。 */
@@ -71,7 +72,7 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
             conditions += "done = ?"
             args += if (done) "1" else "0"
         }
-        val sql = "SELECT * FROM item WHERE ${conditions.joinToString(" AND ")} ORDER BY COALESCE(due_at, due), id"
+        val sql = "SELECT * FROM item WHERE ${conditions.joinToString(" AND ")} ORDER BY $EffectiveDue, id"
         return helper.readableDatabase.rawQuery(sql, args.toTypedArray()).use { cursor ->
             buildList { while (cursor.moveToNext()) add(mapItem(cursor)) }
         }
@@ -86,14 +87,17 @@ class ItemRepository(private val helper: SQLiteOpenHelper) {
         fun matches(value: String?): Boolean =
             value != null && UCharacter.foldCase(value, true).contains(query)
         if (from != null) {
-            conditions += "COALESCE(due_at, due) >= ?"
+            conditions += "$EffectiveDue >= ?"
             args += ScheduleTime.iso(from)
         }
         if (until != null) {
-            conditions += "COALESCE((SELECT start_at FROM event WHERE id = item.event_id AND end_at = COALESCE(item.due_at, item.due)), COALESCE(item.due_at, item.due)) < ?"
+            // Only non-repeating windows use the original start date for overlap.
+            conditions += "COALESCE(next_occurrence, " +
+                "(SELECT start_at FROM event WHERE id = item.event_id AND end_at = COALESCE(item.due_at, item.due)), " +
+                "due_at, due) < ?"
             args += ScheduleTime.iso(until)
         }
-        val sql = "SELECT * FROM item WHERE ${conditions.joinToString(" AND ")} ORDER BY due, id"
+        val sql = "SELECT * FROM item WHERE ${conditions.joinToString(" AND ")} ORDER BY $EffectiveDue, id"
         return helper.readableDatabase.rawQuery(sql, args.toTypedArray()).use { cursor ->
             // SQLite LIKE only folds ASCII; scan all date/visibility candidates in order.
             val fields = listOf("title", "content", "source_app", "source_sender")

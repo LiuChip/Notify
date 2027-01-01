@@ -1,15 +1,22 @@
 package com.example.qqaihelper.ui
 
+import android.content.Context
+import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import androidx.test.core.app.ApplicationProvider
 import androidx.appcompat.view.ContextThemeWrapper
+import androidx.recyclerview.widget.RecyclerView
+import androidx.test.core.app.ApplicationProvider
+import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.ScheduleTime
 import com.google.android.material.button.MaterialButton
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -17,53 +24,86 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ScheduleLargeFontLayoutTest {
-    private fun inflateSchedule() = LayoutInflater.from(
-        ContextThemeWrapper(ApplicationProvider.getApplicationContext(), R.style.Theme_QQAIHelper)
-    ).inflate(R.layout.fragment_schedule, null, false)
-
     @Test
-    fun ordinaryFontScaleKeepsTheCompactActionRows() {
-        val root = inflateSchedule()
-
-        ScheduleLargeFontLayout.apply(root, 1.0f)
-
-        assertEquals(LinearLayout.HORIZONTAL, root.findViewById<LinearLayout>(R.id.scheduleHeader).orientation)
-        assertEquals(LinearLayout.HORIZONTAL, root.findViewById<LinearLayout>(R.id.scheduleAiActions).orientation)
-        listOf(R.id.scheduleOrganize, R.id.scheduleSubtasks, R.id.scheduleUndoAi).forEach { id ->
-            val button = root.findViewById<MaterialButton>(id)
-            assertTrue(button.isSingleLine)
-            assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, button.layoutParams.width)
-        }
+    fun narrowScreensLargeTextAndPriorityListsUseASingleColumn() {
+        assertEquals(2, ScheduleLargeFontLayout.columns(350, 1f, false))
+        assertEquals(2, ScheduleLargeFontLayout.columns(390, 1.14f, false))
+        assertEquals(1, ScheduleLargeFontLayout.columns(349, 1f, false))
+        assertEquals(1, ScheduleLargeFontLayout.columns(390, 1.15f, false))
+        assertEquals(1, ScheduleLargeFontLayout.columns(320, 2f, false))
+        assertEquals(1, ScheduleLargeFontLayout.columns(480, 1f, true))
     }
 
     @Test
-    fun largeFontScaleStacksTheHeaderAndKeepsActionLabelsOnOneLine() {
-        val root = inflateSchedule()
+    @Config(qualifiers = "en-w320dp-h640dp-mdpi")
+    fun narrowScreenWithDoubleTextKeepsFixedFiltersAndScrollableGroupsReachable() {
+        val originalScale = RuntimeEnvironment.getFontScale()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        HomeActivity.resetGraphForTests()
+        context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+        try {
+            RuntimeEnvironment.setFontScale(2f)
+            val graph = HomeActivity.graphFor(context)
+            val now = graph.clock.now()
+            repeat(5) { graph.events.createManual("Course design and research $it", null, null, now) }
+            graph.items.create(todayFixture(0, ScheduleTime.iso(now - TimeUnit.DAYS.toMillis(1))), now)
 
-        ScheduleLargeFontLayout.apply(root, 2.0f)
+            Robolectric.buildActivity(HomeActivity::class.java).setup().use { controller ->
+                val activity = controller.get()
+                activity.supportFragmentManager.executePendingTransactions()
+                val root = activity.findViewById<View>(R.id.homeRoot)
+                val all = root.findViewById<MaterialButton>(R.id.filterAll)
+                val today = root.findViewById<MaterialButton>(R.id.filterToday)
+                val scroll = root.findViewById<HorizontalScrollView>(R.id.homeGroupScroll)
+                val groups = root.findViewById<LinearLayout>(R.id.homeGroupFilters)
+                val list = root.findViewById<RecyclerView>(R.id.scheduleList)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while ((groups.childCount < 5 || list.adapter?.itemCount != 1) && System.nanoTime() < deadline) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Thread.sleep(10)
+                }
+                assertTrue(groups.childCount >= 5)
+                assertEquals(1, list.adapter?.itemCount)
+                assertEquals(2f, root.resources.configuration.fontScale, 0.01f)
+                root.measure(
+                    View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY),
+                )
+                root.layout(0, 0, root.measuredWidth, root.measuredHeight)
 
-        assertEquals(LinearLayout.VERTICAL, root.findViewById<LinearLayout>(R.id.scheduleHeader).orientation)
-        assertEquals(LinearLayout.HORIZONTAL, root.findViewById<LinearLayout>(R.id.scheduleAiActions).orientation)
-        assertEquals(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            root.findViewById<LinearLayout>(R.id.scheduleAiActions).layoutParams.width
-        )
-        assertTrue(!root.findViewById<HorizontalScrollView>(R.id.scheduleAiActionScroll).isHorizontalScrollBarEnabled)
-        listOf(R.id.scheduleOrganize, R.id.scheduleSubtasks, R.id.scheduleUndoAi).forEach { id ->
-            val button = root.findViewById<MaterialButton>(id)
-            val params = button.layoutParams as LinearLayout.LayoutParams
-            assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, params.width)
-            assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, params.height)
-            assertEquals(0f, params.weight)
-            assertTrue(button.minHeight >= (48 * root.resources.displayMetrics.density).toInt())
-            assertTrue(button.isSingleLine)
-            assertEquals(1, button.maxLines)
+                assertSame(groups, scroll.getChildAt(0))
+                assertFalse(isDescendant(all, scroll))
+                assertFalse(isDescendant(today, scroll))
+                val minTarget = root.resources.getDimensionPixelSize(R.dimen.notify_touch_target_min)
+                listOf(all, today).forEach {
+                    assertTrue(it.isShown && it.isClickable)
+                    assertTrue(it.width >= minTarget && it.height >= minTarget)
+                }
+                assertTrue(all.right <= today.left && today.right <= scroll.left)
+                assertTrue("At least one event target must fit", scroll.width >= minTarget)
+                assertTrue("Cards remain accessible below the filters", list.isShown && list.height >= minTarget)
+                assertTrue(today.isSelected)
+                scroll.scrollTo(groups.width, 0)
+                assertTrue(scroll.scrollX > 0)
+                assertTrue(groups.getChildAt(groups.childCount - 1).right - scroll.scrollX <= scroll.width)
+                assertTrue("Scrolling must not select a different filter", today.isSelected)
+                assertTrue(all.performClick())
+                assertTrue(all.isSelected)
+                assertFalse(today.isSelected)
+            }
+        } finally {
+            HomeActivity.resetGraphForTests()
+            context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+            RuntimeEnvironment.setFontScale(originalScale)
         }
     }
 

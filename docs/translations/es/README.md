@@ -19,9 +19,10 @@ Notify es un asistente ligero para Android centrado en las notificaciones. Guard
 - Captura notificaciones de las aplicaciones elegidas por el usuario, con filtros, historial de procesamiento y reintentos seguros.
 - Organiza una notificación en uno o varios candidatos de agenda, tarea o nota para que se revisen por separado.
 - Aplica reglas de datos compartidas a agendas, tareas y notas, con historial de origen y cambios, recordatorios, subtareas y recuperación desde la papelera.
-- Las cinco pestañas son Hoy (Today), Agenda (Schedule), Chat con IA (AI Chat), Herramientas (Tools) y Ajustes (Settings). Las tareas sin fecha límite requieren un recordatorio único o recurrente.
-- Hoy muestra primero los eventos y las tareas pendientes del día. Cuando no queda nada pendiente, se despliega la agenda de mañana. Las tareas vencidas en días anteriores se muestran por separado. Los resúmenes de la noche y de la semana cuentan las tareas que vencen y los eventos que terminan hoy y en los últimos siete días según la fecha local.
-- Agenda permite consultar borradores, buscar y filtrar por fechas. En Hoy y Agenda puedes abrir los detalles, marcar tareas como completadas y deshacer eliminaciones. También puedes recuperar elementos más tarde desde la papelera de Ajustes.
+- Las cuatro pestañas son Agenda, Chat, Herramientas y Ajustes. Abre la guía de inicio rápido desde Hoy cuando la agenda esté vacía o en cualquier momento desde Ajustes.
+- En Agenda, elige Todo, Hoy o un grupo de eventos. Hoy incluye las tareas que vencen hoy o tienen un recordatorio para hoy. Las tareas sin fecha límite requieren un recordatorio único o recurrente.
+- Puedes buscar, filtrar por fechas, revisar borradores, completar tareas y deshacer eliminaciones. También puedes recuperar elementos desde la papelera.
+- En Ajustes → Acerca de puedes buscar versiones estables o abrir el repositorio en el navegador con la opción Código fuente.
 - Permite importar y exportar archivos iCalendar estándar. La base de datos de la aplicación sigue siendo la fuente de datos interna.
 
 ### Chat con IA y entrada de contenido

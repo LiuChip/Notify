@@ -25,6 +25,27 @@ import org.robolectric.annotation.Config
 class ConversationToolOutcomeTest {
     private val context = ContextThemeWrapper(ApplicationProvider.getApplicationContext<Context>(), R.style.Theme_QQAIHelper)
 
+    @Test fun reminderReceiptsWithoutDetailsDoNotOfferExpansion() {
+        val holder = ConversationAdapter({}).onCreateViewHolder(FrameLayout(context), 0)
+        for ((status, label) in listOf(
+            "scheduled" to R.string.receipt_reminder_scheduled,
+            "canceled" to R.string.receipt_reminder_canceled,
+        )) {
+            val history = ToolHistory.encode(listOf(
+                LlmMessage("assistant", "", listOf(ToolCall("1", "update_schedule", "{}"))),
+                LlmMessage("tool", """{"status":"$status"}""", toolCallId = "1"),
+            ))
+            val message = ConversationMessage(
+                2, "chat", ConversationStore.ROLE_ASSISTANT, "OK", emptyList(), true, 0, null, null, history,
+            )
+            holder.bind(message, false) {}
+            val receipt = (holder.itemView as ViewGroup).descendants.filterIsInstance<TextView>()
+                .single { it.text.contains(context.getString(label)) }
+            assertFalse(receipt.isClickable)
+            assertTrue(receipt.minimumHeight >= context.resources.getDimensionPixelSize(R.dimen.notify_touch_target_min))
+        }
+    }
+
     @Test fun failedToolIsVisibleEvenWhenTheModelClaimsSuccessAndAnotherToolSucceeded() {
         val holder = ConversationAdapter({}).onCreateViewHolder(FrameLayout(context), 0)
         val history = ToolHistory.encode(listOf(

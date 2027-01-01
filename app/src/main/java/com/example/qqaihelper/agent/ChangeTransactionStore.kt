@@ -4,14 +4,19 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.database.sqlite.transaction
 import com.example.qqaihelper.data.EventArchiveRefresher
+import com.example.qqaihelper.data.ScheduleRevision
 import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.reminder.ReminderRecoveryStore
 import com.example.qqaihelper.reminder.ReminderStore
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.UUID
+import java.util.WeakHashMap
 
 /** Strongly typed in-app schedule changes. No SQL, file, or network payload is accepted. */
 sealed interface ChangeOperation {
@@ -35,14 +40,27 @@ data class ApplyResult(val status: ChangeTransactionStore.Status, val affectedIt
 /** Persistent staging/apply bridge. Proposal execution never holds a DB transaction during model work. */
 class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseable {
     enum class Status { PROPOSED, APPLIED, ROLLED_BACK, STALE }
-    class ApplyAuthorization internal constructor(internal val tid: String, internal val nonce: String, internal val revision: Int, internal val previewJson: String, internal val rowPreconditions: Map<String, String>)
+    class ApplyAuthorization internal constructor(
+        internal val tid: String,
+        internal val nonce: String,
+        internal val revision: Int,
+        internal val previewJson: String,
+        internal val rowPreconditions: Map<String, String>,
+        internal val targets: Map<Int, Set<String>>,
+        internal val selectedIndices: List<Int>? = null,
+    )
     data class UndoAuthorization(val transactionId: String, val token: String)
     private val capability = UUID.randomUUID().toString()
     private val lock = helper
-    private val shownPreviews = mutableMapOf<String, ApplyAuthorization>()
+    // Keep a displayed snapshot valid for a retry, without retaining closed Python-backed reviews.
+    private val shownPreviews = Collections.newSetFromMap(WeakHashMap<ApplyAuthorization, Boolean>())
     private val authorizations = mutableMapOf<String, ApplyAuthorization>()
     private val lifecycleId = PROCESS_LIFECYCLE_ID
 
+    private fun forgetPreview(tid: String) {
+        shownPreviews.removeAll { it.tid == tid }
+        authorizations.remove(tid)
+    }
 
     /** Closes staging left by a process-dead lifecycle; live lifecycles are unaffected. */
     fun recoverInterruptedProposals() = synchronized(lock) {
@@ -123,8 +141,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             if (operation is ChangeOperation.MergeEvent) {
                 require(operation.sourceIds.size >= 2 && operation.sourceIds.distinct() == operation.sourceIds)
             }
-            shownPreviews.remove(transactionId)
-            authorizations.remove(transactionId)
+            forgetPreview(transactionId)
             val seq = db.rawQuery("SELECT COALESCE(MAX(seq),0)+1 FROM change_operation WHERE transaction_id=?", arrayOf(transactionId)).use { it.moveToFirst(); it.getInt(0) }
             db.execSQL("INSERT INTO change_operation(transaction_id,seq,forward_sql,inverse_sql,forward_args,inverse_args) VALUES(?,?, '', '', ?, NULL)", arrayOf(transactionId, seq, encode(operation)))
             db.setTransactionSuccessful()
@@ -149,67 +166,196 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             arrayOf(request.transactionId, request.sequence.toString())
         ).use { if (it.moveToFirst()) it.getString(0) else null }
         require(stored == request.payload && request.payload == encode(operation)) { "Staged operation does not match app request" }
-        shownPreviews.remove(request.transactionId)
-        authorizations.remove(request.transactionId)
+        forgetPreview(request.transactionId)
         if (operation is ChangeOperation.CreateEvent) EventRef("${request.transactionId}:${request.sequence}") else null
     }
 
     data class Preview(val changes: List<Change>, internal val snapshot: ApplyAuthorization)
 
     fun preview(tid: String): Preview = synchronized(lock) {
-        val db = helper.readableDatabase
+        helper.writableDatabase.transaction { capturePreview(this, tid) }.also(::rememberPreview)
+    }
+
+    /** Serialize the last revision check and the transition to review with all calendar writers. */
+    fun previewIfCurrent(tid: String, expectedVersion: Long, publish: () -> Boolean): Preview? = synchronized(lock) {
+        helper.writableDatabase.transaction {
+            if (ScheduleRevision.read(this) != expectedVersion) return@transaction null
+            val preview = capturePreview(this, tid)
+            if (!publish()) throw CancellationException("Calendar review was cancelled")
+            preview
+        }?.also(::rememberPreview)
+    }
+
+    private fun rememberPreview(preview: Preview) {
+        forgetPreview(preview.snapshot.tid)
+        shownPreviews.add(preview.snapshot)
+    }
+
+    private fun capturePreview(db: SQLiteDatabase, tid: String): Preview {
         require(statusOf(db, tid) == Status.PROPOSED)
         val snapshot = captureAuthorization(db, tid)
-        shownPreviews[tid] = snapshot
-        val staged = JSONArray(snapshot.previewJson)
-        val ops = (0 until staged.length()).map { decode(staged.getJSONObject(it).toString()) }
+        val ops = snapshot.operations()
         val stagedEvents = ops.mapIndexedNotNull { index, op ->
             (op as? ChangeOperation.CreateEvent)?.let { "$tid:${index + 1}" to it.title }
         }.toMap()
-        Preview(ops.mapIndexed { i, op -> Change(i + 1, describe(op, snapshot.rowPreconditions, stagedEvents)) }, snapshot)
+        return Preview(ops.mapIndexed { i, op -> Change(i + 1, describe(op, snapshot.rowPreconditions, stagedEvents)) }, snapshot)
+    }
+
+    private fun ApplyAuthorization.operations(): List<ChangeOperation> {
+        val staged = JSONArray(previewJson)
+        return (0 until staged.length()).map { decode(staged.getJSONObject(it).toString()) }
+    }
+
+    private fun ApplyAuthorization.choices() = OrganizerSelection(tid, operations(), rowPreconditions)
+
+    internal fun previewOperations(preview: Preview): List<ChangeOperation> = preview.snapshot.operations()
+
+    private fun groupingGuard(db: SQLiteDatabase) = OrganizerGroupingGuard(db) { eventId ->
+        splitMembership(checkNotNull(rowJson(db, "event", eventId))).second
+    }
+
+    internal fun requireSafeGrouping(operation: ChangeOperation) = synchronized(lock) {
+        require(groupingGuard(helper.readableDatabase).allows(operation)) {
+            "Organizer cannot change protected calendar intervals, archived groups or task relationships"
+        }
+    }
+
+    fun selectableIndices(preview: Preview): Set<Int> = preview.snapshot.choices().selectable
+
+    fun conflictingIndices(preview: Preview): Set<Int> = synchronized(lock) {
+        val visible = selectableIndices(preview)
+        helper.writableDatabase.transaction {
+            changedIndices(this, preview.snapshot).intersect(visible)
+        }
+    }
+
+    private fun requireDisplayed(tid: String, snapshot: ApplyAuthorization) {
+        require(tid == snapshot.tid && snapshot.nonce == capability) { "Confirmation does not match displayed preview" }
+        check(snapshot in shownPreviews) { "Preview must be displayed before confirmation" }
     }
 
     fun confirmPreview(tid: String, shownSnapshot: ApplyAuthorization): ApplyAuthorization = synchronized(lock) {
         val db = helper.readableDatabase
         require(statusOf(db, tid) == Status.PROPOSED)
-        val displayed = shownPreviews[tid] ?: error("Preview must be displayed before confirmation")
-        require(displayed === shownSnapshot) { "Confirmation does not match displayed preview" }
-        shownPreviews.remove(tid)
+        requireDisplayed(tid, shownSnapshot)
+        shownPreviews.remove(shownSnapshot)
         val authorization = captureAuthorization(db, tid)
-        require(displayed.revision == authorization.revision && displayed.previewJson == authorization.previewJson && displayed.rowPreconditions == authorization.rowPreconditions) { "Proposal changed after preview" }
+        require(shownSnapshot.revision == authorization.revision && shownSnapshot.previewJson == authorization.previewJson && shownSnapshot.rowPreconditions == authorization.rowPreconditions) { "Proposal changed after preview" }
+        require(authorization.operations().all(groupingGuard(db)::allows)) { "Unsafe organizer grouping" }
         authorizations[tid] = authorization
         authorization
     }
 
+    fun confirmPreview(tid: String, shownSnapshot: ApplyAuthorization, selected: Set<Int>): ApplyAuthorization =
+        synchronized(lock) {
+            requireDisplayed(tid, shownSnapshot)
+            authorizations.remove(tid)
+            val indices = shownSnapshot.choices().expanded(selected)
+            val targets = shownSnapshot.targets.filterKeys(indices.toSet()::contains)
+            val keys = targets.values.flatten().toSet()
+            val authorization = ApplyAuthorization(
+                tid, capability, shownSnapshot.revision, shownSnapshot.previewJson,
+                shownSnapshot.rowPreconditions.filterKeys(keys::contains), targets, indices,
+            )
+            helper.writableDatabase.transaction {
+                require(statusOf(this, tid) == Status.PROPOSED)
+                checkedOperations(this, authorization)
+                checkSelection(this, authorization)
+            }
+            authorizations[tid] = authorization
+            authorization
+        }
+
+    private fun checkSelection(db: SQLiteDatabase, authorization: ApplyAuthorization) {
+        val conflicts = changedIndices(db, authorization)
+        if (conflicts.isNotEmpty()) throw SelectionConflict(conflicts)
+    }
+
+    private fun changedIndices(
+        db: SQLiteDatabase, snapshot: ApplyAuthorization, ignoreTimestamp: Boolean = true,
+    ): Set<Int> {
+        val changed = snapshot.rowPreconditions.filter { (key, expected) ->
+            val (table, rawId) = key.split(":", limit = 2)
+            val id = rawId.toLong()
+            when (table) {
+                "children" -> JSONArray(itemIdsForEvent(db, id).sorted()).toString() != expected
+                "reminders" -> reminderSnapshot(db, id) != expected
+                else -> {
+                    val current = rowJson(db, table, id)
+                    if (current == null || expected == "<missing>") return@filter true
+                    if (!ignoreTimestamp) return@filter current.toString() != expected
+                    // An unrelated timestamp touch does not change the proposal. Undo captures the live row.
+                    current.remove("updated_at")
+                    val baseline = JSONObject(expected).apply { remove("updated_at") }
+                    !rowEquals(current, baseline)
+                }
+            }
+        }.keys
+        // A parent can acquire a child without changing its own row. Recheck the live
+        // grouping constraints inside the same transaction as each selected write.
+        val guard = groupingGuard(db)
+        val operations = snapshot.operations()
+        return snapshot.targets.filter { (index, keys) ->
+            keys.any(changed::contains) || !guard.allows(operations[index - 1])
+        }.keys
+    }
+
+    /** Deletion and item merging pause explicit reminders. Delivery metadata is not a user edit. */
+    private fun reminderSnapshot(db: SQLiteDatabase, item: Long): String {
+        val rows = ReminderStore.list(db, item).filter { it.explicit && it.status != "canceled" }.sortedBy { it.id }
+        return JSONArray(rows.map {
+            JSONArray().put(it.id).put(it.triggerAt).put(it.label ?: JSONObject.NULL)
+                .put(it.recurrenceRule ?: JSONObject.NULL).put(it.localTime ?: JSONObject.NULL)
+        }).toString()
+    }
+
     private fun captureAuthorization(db: SQLiteDatabase, tid: String): ApplyAuthorization {
-        val ops=loadOps(db,tid)
-        val snapshot = db.rawQuery("SELECT forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)).use { c -> JSONArray().also { a -> while(c.moveToNext()) a.put(JSONObject(c.getString(0))) }.toString() }
+        val snapshot = JSONArray()
+        rawOperations(db, tid, snapshot)
         val preconditions = linkedMapOf<String, String>()
-        fun save(table:String,id:Long){ preconditions["$table:$id"]=rowJson(db,table,id)?.toString() ?: "<missing>" }
-        ops.forEach { op ->
+        val targets = linkedMapOf<Int, Set<String>>()
+        for (index in 0 until snapshot.length()) {
+            val op = decode(snapshot.getJSONObject(index).toString())
+            val keys = linkedSetOf<String>()
+            fun save(table: String, id: Long) {
+                val key = "$table:$id"
+                keys += key
+                preconditions.getOrPut(key) { rowJson(db, table, id)?.toString() ?: "<missing>" }
+            }
+            fun saveItem(id: Long, affectsReminders: Boolean = false) {
+                save("item", id)
+                if (affectsReminders) {
+                    keys += "reminders:$id"
+                    preconditions.getOrPut("reminders:$id") { reminderSnapshot(db, id) }
+                }
+                preconditions.getValue("item:$id").takeUnless { it == "<missing>" }?.let {
+                    nullableLong(JSONObject(it), "event_id")?.let { event -> save("event", event) }
+                }
+            }
+            fun saveChildren(id: Long) {
+                val children = itemIdsForEvent(db, id).sorted()
+                keys += "children:$id"
+                preconditions["children:$id"] = JSONArray(children).toString()
+                children.forEach { save("item", it) }
+            }
             when(op) {
                 is ChangeOperation.Attach -> {
-                    save("item", op.itemId)
-                    rowJson(db, "item", op.itemId)?.let { nullableLong(it, "event_id") }?.let { save("event", it) }
+                    saveItem(op.itemId)
                     op.eventRef?.value?.toLongOrNull()?.let { save("event", it) }
                 }
-                is ChangeOperation.SoftDelete -> { save("item",op.itemId); rowJson(db,"item",op.itemId)?.let{nullableLong(it,"event_id")?.let{event->save("event",event)}} }
+                is ChangeOperation.SoftDelete -> saveItem(op.itemId, affectsReminders = true)
                 is ChangeOperation.RenameEvent -> save("event",op.eventId)
-                is ChangeOperation.MergeItem -> op.sourceIds.forEach { id -> save("item",id); rowJson(db,"item",id)?.let{nullableLong(it,"event_id")?.let{event->save("event",event)}} }
+                is ChangeOperation.MergeItem -> op.sourceIds.forEach { saveItem(it, affectsReminders = true) }
                 is ChangeOperation.MergeEvent -> op.sourceIds.forEach { id ->
                     save("event", id)
-                    val children = itemIdsForEvent(db, id).sorted()
-                    preconditions["children:$id"] = JSONArray(children).toString()
-                    children.forEach { save("item", it) }
+                    saveChildren(id)
                 }
                 is ChangeOperation.SplitEvent -> {
                     save("event", op.eventId)
                     val (sources, destinations) = splitMembership(checkNotNull(rowJson(db, "event", op.eventId)))
                     (sources + op.eventId).forEach { id ->
                         save("event", id)
-                        val children = itemIdsForEvent(db, id).sorted()
-                        preconditions["children:$id"] = JSONArray(children).toString()
-                        children.forEach { save("item", it) }
+                        saveChildren(id)
                     }
                     require(itemIdsForEvent(db, op.eventId) == destinations.keys) { "Merged event membership has changed" }
                     require(sources.all { rowJson(db, "event", it) != null && itemIdsForEvent(db, it).isEmpty() }) {
@@ -219,20 +365,14 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 is ChangeOperation.CreateItem -> op.eventRef?.value?.toLongOrNull()?.let{save("event",it)}
                 else -> Unit
             }
+            targets[index + 1] = keys
         }
-        return ApplyAuthorization(tid, capability, operationCount(db, tid), snapshot, preconditions)
+        return ApplyAuthorization(tid, capability, snapshot.length(), snapshot.toString(), preconditions, targets)
     }
 
-    internal data class PythonCommitRequest(val payload: JSONObject, val undo: UndoAuthorization)
-
-    /** Converts a one-time app confirmation into the fixed Python writer's request. */
-    internal fun preparePythonCommit(tid: String, authorization: ApplyAuthorization, now: String): PythonCommitRequest = synchronized(lock) {
-        require(authorization.tid == tid && authorization.nonce == capability &&
-            authorizations[tid] === authorization) { "Apply requires the latest preview confirmation" }
-        require(isCurrentPythonProposal(tid)) { "Transaction is not a current organizer proposal" }
+    private fun rawOperations(db: SQLiteDatabase, tid: String, normalized: JSONArray): JSONArray {
         val operations = JSONArray()
-        val normalized = JSONArray()
-        helper.readableDatabase.rawQuery(
+        db.rawQuery(
             "SELECT seq,forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -242,14 +382,36 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 normalized.put(JSONObject(raw))
             }
         }
+        return operations
+    }
+
+    private fun checkedOperations(db: SQLiteDatabase, authorization: ApplyAuthorization): JSONArray {
+        val normalized = JSONArray()
+        val operations = rawOperations(db, authorization.tid, normalized)
         require(operations.length() == authorization.revision && normalized.toString() == authorization.previewJson) {
             "Preview changed after confirmation"
+        }
+        return operations
+    }
+
+    internal data class PythonCommitRequest(val payload: JSONObject, val undo: UndoAuthorization)
+
+    /** Converts a one-time app confirmation into the fixed Python writer's request. */
+    internal fun preparePythonCommit(tid: String, authorization: ApplyAuthorization, now: String): PythonCommitRequest = synchronized(lock) {
+        require(authorization.tid == tid && authorization.nonce == capability &&
+            authorizations[tid] === authorization) { "Apply requires the latest preview confirmation" }
+        authorizations.remove(tid)
+        val operations = helper.writableDatabase.transaction {
+            require(isCurrentPythonProposal(tid)) { "Transaction is not a current organizer proposal" }
+            if (authorization.selectedIndices != null) checkSelection(this, authorization)
+            else check(authorization.operations().all(groupingGuard(this)::allows)) { "Unsafe organizer grouping" }
+            checkedOperations(this, authorization)
         }
         val rows = JSONObject()
         authorization.rowPreconditions.forEach { (key, value) ->
             rows.put(key, when {
                 value == "<missing>" -> JSONObject.NULL
-                key.startsWith("children:") -> JSONArray(value)
+                key.startsWith("children:") || key.startsWith("reminders:") -> JSONArray(value)
                 else -> JSONObject(value)
             })
         }
@@ -261,8 +423,23 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             .put("rows", rows)
             .put("now", now)
             .put("undo_hash", sha256(token))
-        authorizations.remove(tid)
+        authorization.selectedIndices?.let { payload.put("selected_indices", JSONArray(it)) }
         PythonCommitRequest(payload, UndoAuthorization(tid, token))
+    }
+
+    /** Keep only the selected operations and their dependencies in the same transaction as apply. */
+    private fun compactSelection(db: SQLiteDatabase, authorization: ApplyAuthorization) {
+        val indices = authorization.selectedIndices ?: return
+        if (indices.size == authorization.revision) return
+        val tid = authorization.tid
+        val compacted = OrganizerSelection.compact(tid, authorization.operations(), indices)
+        check(db.delete("change_operation", "transaction_id=?", arrayOf(tid)) == authorization.revision)
+        compacted.forEachIndexed { i, op ->
+            db.execSQL(
+                "INSERT INTO change_operation(transaction_id,seq,forward_sql,inverse_sql,forward_args,inverse_args) VALUES(?,?, '', '', ?, NULL)",
+                arrayOf(tid, i + 1, encode(op)),
+            )
+        }
     }
 
     fun apply(tid: String, authorization: ApplyAuthorization, beforeCommit: (UndoAuthorization) -> Unit = {}): ApplyResult = synchronized(lock) {
@@ -272,16 +449,13 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         db.beginTransaction()
         try {
             require(statusOf(db, tid) == Status.PROPOSED) { "Transaction is not proposed" }
-            require(authorization.revision == operationCount(db, tid)) { "Preview changed after confirmation" }
-            db.rawQuery("SELECT seq,forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)).use { c ->
-                val current = JSONArray(); while(c.moveToNext()) current.put(JSONObject(c.getString(1)))
-                require(current.toString() == authorization.previewJson) { "Preview changed after confirmation" }
-            }
-            authorization.rowPreconditions.forEach { (key, expected) ->
-                val (table, id) = key.split(":", limit = 2)
-                val actual = if (table == "children") JSONArray(itemIdsForEvent(db, id.toLong()).sorted()).toString()
-                    else rowJson(db, table, id.toLong())?.toString() ?: "<missing>"
-                check(actual==expected) { "Target changed after preview" }
+            checkedOperations(db, authorization)
+            if (authorization.selectedIndices != null) {
+                authorizations.remove(tid)
+                checkSelection(db, authorization)
+                compactSelection(db, authorization)
+            } else {
+                check(changedIndices(db, authorization, ignoreTimestamp = false).isEmpty()) { "Target changed after preview" }
             }
             val stagedEvents = mutableMapOf<String, Long>()
             val affectedItems = linkedSetOf<Long>()
@@ -316,7 +490,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 EventArchiveRefresher.refresh(db,eventId,System.currentTimeMillis())
                 val after = rowJson(db,"event",eventId) ?: return@forEach
                 eventChanges.put(eventId.toString(),JSONObject().put("before",before).put("after",after).put("beforeChildren",JSONArray(touchedEventChildrenBefore[eventId].orEmpty().toList())).put("afterChildren",JSONArray(itemIdsForEvent(db,eventId).toList())))
-                affectedItems += taskIdsForEvent(db,eventId)
+                affectedItems += reminderItemIdsForEvent(db,eventId)
             }
             for ((seq, inv, op) in db.rawQuery("SELECT seq,inverse_args,forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)).use { c -> buildList { while(c.moveToNext()) add(Triple(c.getInt(0),JSONObject(c.getString(1)),decode(c.getString(2)))) } }) {
                 when(op) {
@@ -345,7 +519,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             val undoAuthorization = UndoAuthorization(tid,rawToken)
             beforeCommit(undoAuthorization)
             db.setTransactionSuccessful()
-            authorizations.remove(tid)
+            forgetPreview(tid)
             ApplyResult(Status.APPLIED,affectedItems).also { pendingUndoAuthorization=undoAuthorization }
         } finally { db.endTransaction() }
     }
@@ -364,7 +538,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
         try {
             if(statusOf(db,tid)!=Status.PROPOSED) return@synchronized Status.STALE
             check(db.update("change_transaction",ContentValues().apply { put("status","rolled_back"); put("rolled_back_at",rolledBackAt) },"id=? AND status='proposed'",arrayOf(tid))==1)
-            db.setTransactionSuccessful(); authorizations.remove(tid); Status.ROLLED_BACK
+            db.setTransactionSuccessful(); forgetPreview(tid); Status.ROLLED_BACK
         } finally { db.endTransaction() }
     }
 
@@ -449,7 +623,9 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 val id = eventIds.next().toLong()
                 if (id !in createdEventIds) {
                     replaceRow(db, "event", eventUndo.getJSONObject(id.toString()).getJSONObject("before"))
-                    affected += taskIdsForEvent(db, id)
+                    // An unrelated child may have been reopened since the move.
+                    EventArchiveRefresher.refresh(db, id, System.currentTimeMillis())
+                    affected += reminderItemIdsForEvent(db, id)
                 }
             }
             refreshTouchedReminders(db,affected)
@@ -471,7 +647,15 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             }
             is ChangeOperation.CreateItem -> {
                 val eventId = resolveEvent(op.eventRef, staged)
-                val id = db.insertOrThrow("item", null, ContentValues().apply { put("title", op.title); if (eventId == null) putNull("event_id") else put("event_id", eventId); put("type", "task"); put("due", op.due); put("created_at", op.createdAt); put("ai_created", 1) })
+                val id = db.insertOrThrow("item", null, ContentValues().apply {
+                    put("title", op.title)
+                    put("event_id", eventId)
+                    put("type", "task")
+                    put("due", op.due)
+                    put("due_at", op.due)
+                    put("created_at", op.createdAt)
+                    put("ai_created", 1)
+                })
                 affected += id; eventId?.let(touchedEvents::add); inverse.put("createdItemId", id).put("afterItem", rowJson(db, "item", id))
             }
             is ChangeOperation.Attach -> {
@@ -595,7 +779,6 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
     }
 
     private fun loadOps(db: SQLiteDatabase, tid: String): List<ChangeOperation> = db.rawQuery("SELECT forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)).use { c -> buildList { while (c.moveToNext()) add(decode(c.getString(0))) } }
-    private fun operationCount(db: SQLiteDatabase, tid: String): Int = db.rawQuery("SELECT COUNT(*) FROM change_operation WHERE transaction_id=?", arrayOf(tid)).use { it.moveToFirst(); it.getInt(0) }
     private fun statusOf(db: SQLiteDatabase, tid: String): Status = db.rawQuery("SELECT status FROM change_transaction WHERE id=?", arrayOf(tid)).use { c -> require(c.moveToFirst()) { "Unknown transaction" }; when (c.getString(0)) { "proposed" -> Status.PROPOSED; "applied" -> Status.APPLIED; "rolled_back" -> Status.ROLLED_BACK; else -> Status.STALE } }
     private fun resolveEvent(ref: EventRef?, staged: Map<String, Long>): Long? = ref?.let { staged[it.value] ?: it.value.toLongOrNull() ?: error("Unknown event reference") }
     private fun describe(
@@ -635,7 +818,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
     private fun nullableString(j:JSONObject,key:String):String?=if(!j.has(key)||j.isNull(key))null else j.getString(key)
     private fun replaceRow(db:SQLiteDatabase,table:String,row:JSONObject){val values=ContentValues();val keys=row.keys();while(keys.hasNext()){val key=keys.next();val v=row.get(key);when(v){JSONObject.NULL->values.putNull(key);is Number->values.put(key,v.toLong());is Boolean->values.put(key,if(v)1 else 0);else->values.put(key,v.toString())}};check(db.update(table,values,"id=?",arrayOf(row.getLong("id").toString()))==1)}
     private fun itemIdsForEvent(db:SQLiteDatabase,eventId:Long):Set<Long> = db.rawQuery("SELECT id FROM item WHERE event_id=?",arrayOf(eventId.toString())).use{c->buildSet{while(c.moveToNext())add(c.getLong(0))}}
-    private fun taskIdsForEvent(db:SQLiteDatabase,eventId:Long):Set<Long> = db.rawQuery("SELECT id FROM item WHERE event_id=? AND type='task'",arrayOf(eventId.toString())).use{c->buildSet{while(c.moveToNext())add(c.getLong(0))}}
+    private fun reminderItemIdsForEvent(db:SQLiteDatabase,eventId:Long):Set<Long> = db.rawQuery("SELECT id FROM item WHERE event_id=? AND type IN ('task','schedule')",arrayOf(eventId.toString())).use{c->buildSet{while(c.moveToNext())add(c.getLong(0))}}
     private fun refreshTouchedReminders(db: SQLiteDatabase, ids: Set<Long>) {
         if (ids.isEmpty()) return
         check(db.inTransaction())

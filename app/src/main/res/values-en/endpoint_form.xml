@@ -1,0 +1,29 @@
+<resources>
+    <string name="endpoint_form_title">Model service</string>
+    <string name="endpoint_form_name">Service name</string>
+    <string name="endpoint_form_name_example">For example, Personal or Lab</string>
+    <string name="endpoint_form_name_error">Use a unique name with 1–40 characters</string>
+    <string name="endpoint_form_url">API URL</string>
+    <string name="endpoint_form_url_help">Enter the OpenAI-compatible base URL or full /chat/completions URL</string>
+    <string name="endpoint_form_url_required">Enter an API URL</string>
+    <string name="endpoint_form_url_error">Enter an HTTPS URL or a local HTTP URL</string>
+    <string name="endpoint_form_key_required">Enter an API key. For a local service without a key, select the no-key option.</string>
+    <string name="endpoint_form_model_required">Enter a model ID or find and select a model</string>
+    <string name="endpoint_form_model_error">Enter a valid model ID up to 256 characters</string>
+    <string name="endpoint_form_key">API key</string>
+    <string name="endpoint_form_model">Service model</string>
+    <string name="endpoint_form_model_hint">Type a model ID or select from the list</string>
+    <string name="endpoint_form_save_tasks">Save and assign task models</string>
+    <string name="endpoint_form_save">Save</string>
+    <string name="endpoint_form_test">Test</string>
+    <string name="endpoint_form_discover">Find models</string>
+    <string name="endpoint_form_testing">Testing connection…</string>
+    <string name="endpoint_form_loading">Fetching models…</string>
+    <string name="endpoint_form_empty">Connected. No models were listed. Enter a model ID manually.</string>
+    <string name="endpoint_form_found">Models found · %1$d. Save to use them in chat.</string>
+    <string name="endpoint_form_connected">Connected · HTTP %1$d · Models found · %2$d</string>
+    <string name="endpoint_form_connection_failed">Connection failed. Try again later.</string>
+    <string name="endpoint_form_search">Search models or providers (%1$d)</string>
+    <string name="endpoint_form_picker">Choose model</string>
+    <string name="endpoint_form_no_match">No models found</string>
+</resources>

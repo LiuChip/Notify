@@ -46,6 +46,7 @@ class MainActivity : BaseActivity() {
     private lateinit var initialApiUrl: String
     private val cloud by lazy { CloudModelSettings(prefs) }
     private lateinit var clearKey: CheckBox
+    private val keyless by lazy { findViewById<CheckBox>(R.id.deviceModelKeyless) }
     private lateinit var initialModel: String
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,6 +62,7 @@ class MainActivity : BaseActivity() {
 
         etApiUrl.setText(prefs.getString("api_url", ""))
         clearKey = bindModelKeyOptions(cloud, etApiKey)
+        keyless.bindLocalService(etApiUrl, etApiKey, cloud.keyless, clearKey)
         etModel.setText(prefs.getString("model_name", ""))
 
         initialApiUrl = etApiUrl.text.toString()
@@ -123,7 +125,7 @@ class MainActivity : BaseActivity() {
 
     private fun hasUnsavedChanges(): Boolean {
         return etApiUrl.text.toString() != initialApiUrl ||
-                etApiKey.text.isNotEmpty() || clearKey.isChecked ||
+                etApiKey.text.isNotEmpty() || clearKey.isChecked || keyless.isChecked != cloud.keyless ||
                 etModel.text.toString() != initialModel
     }
 
@@ -143,7 +145,7 @@ class MainActivity : BaseActivity() {
 
     private fun saveConfig(): Boolean {
         if (!cloud.save(etApiUrl.text.toString().trim(), etApiKey.text.toString().trim(),
-                etModel.text.toString().trim(), clearKey.isChecked)) {
+                etModel.text.toString().trim(), clearKey.isChecked, keyless.isChecked)) {
             tvStatus.setText(R.string.config_key_error)
             Toast.makeText(this, R.string.config_key_error, Toast.LENGTH_LONG).show()
             return false

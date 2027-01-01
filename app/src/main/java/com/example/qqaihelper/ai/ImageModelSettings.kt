@@ -14,7 +14,7 @@ internal class ImageModelSettings(
     }
 
     /** Values for the settings form; deliberately does not expose the saved credential. */
-    class FormState(val explicit: Boolean, val endpoint: String, val model: String, val hasKey: Boolean)
+    class FormState(val explicit: Boolean, val endpoint: String, val model: String, val hasKey: Boolean, val keyless: Boolean)
 
     private val imagePreferences get() = context.getSharedPreferences(IMAGE_PREFS, Context.MODE_PRIVATE)
 
@@ -25,7 +25,7 @@ internal class ImageModelSettings(
             if (image[MODE] != EXPLICIT) return Resolution.InvalidConfiguration
             return resolveTriple(image, ModelCredentials.Slot.IMAGE, MODEL)
         }
-        val text = context.getSharedPreferences(TEXT_PREFS, Context.MODE_PRIVATE).all
+        val text = ModelServices(context).defaultValues()
         when (text[LOCAL_ENABLED]) {
             true -> return Resolution.InheritedLocalUnsupported
             false, null -> Unit
@@ -40,27 +40,29 @@ internal class ImageModelSettings(
             explicit = image.isNotEmpty(),
             endpoint = image.string(ENDPOINT),
             model = image.string(MODEL),
+            keyless = ModelCredentials.permitsKeyless(image, ModelCredentials.Slot.IMAGE),
             hasKey = image[MODE] == EXPLICIT && ModelCredentials.hasKey(image),
         )
     }
 
-    /** A blank input can only reuse the currently saved image key for the same HTTPS origin. */
-    fun saveExplicit(endpoint: String, key: String, model: String): Boolean {
+    /** A blank input can only reuse the currently saved image key for the same origin. */
+    fun saveExplicit(endpoint: String, key: String, model: String, keyless: Boolean = false): Boolean {
         val url = endpoint.trim()
         val modelName = model.trim()
         val newKey = key.trim()
         val prefs = imagePreferences
         val current = prefs.all
-        val effectiveKey = newKey.ifEmpty {
+        if (keyless && (newKey.isNotEmpty() || !OpenAiEndpoints.localHttp(url))) return false
+        val effectiveKey = if (keyless) "" else newKey.ifEmpty {
             if (current[MODE] != EXPLICIT) return false
             credentials.read(current, ModelCredentials.Slot.IMAGE) ?: return false
         }
         val candidate = endpointOrNull(url, effectiveKey, modelName) ?: return false
-        if (newKey.isEmpty()) {
+        if (!keyless && newKey.isEmpty()) {
             val old = endpointOrNull(current.string(ENDPOINT), effectiveKey, current.string(MODEL)) ?: return false
             if (old.displayDestination != candidate.displayDestination) return false
         }
-        return credentials.write(prefs, ModelCredentials.Slot.IMAGE, url, effectiveKey) {
+        return credentials.write(prefs, ModelCredentials.Slot.IMAGE, url, effectiveKey, keyless) {
             clear().putString(MODE, EXPLICIT).putString(MODEL, modelName)
         }
     }
@@ -68,8 +70,9 @@ internal class ImageModelSettings(
     fun saveInherit() = credentials.clearImage(imagePreferences)
 
     private fun resolveTriple(values: Map<String, *>, slot: ModelCredentials.Slot, modelKey: String): Resolution =
-        endpointOrNull(values.string(slot.endpoint), credentials.read(values, slot).orEmpty(), values.string(modelKey))
-            ?.let { Resolution.Ready(it) } ?: Resolution.InvalidConfiguration
+        credentials.requestKey(values, slot)?.let {
+            endpointOrNull(values.string(slot.endpoint), it, values.string(modelKey))
+        }?.let { Resolution.Ready(it) } ?: Resolution.InvalidConfiguration
 
     private fun endpointOrNull(url: String, key: String, model: String): ImageEndpoint? = try {
         ImageEndpoint(url, key, model)
@@ -82,7 +85,6 @@ internal class ImageModelSettings(
 
     private companion object {
         const val IMAGE_PREFS = "image_model_settings"
-        const val TEXT_PREFS = "app_settings"
         const val MODE = "mode"
         const val EXPLICIT = "explicit"
         const val ENDPOINT = "endpoint"

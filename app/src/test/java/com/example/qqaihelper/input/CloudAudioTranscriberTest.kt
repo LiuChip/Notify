@@ -28,6 +28,19 @@ class CloudAudioTranscriberTest {
     private val endpoint = "https://speech.example/v1/audio/transcriptions"
     private val audio = "RIFF\u0024\u0000\u0000\u0000WAVE"
 
+    @Test fun loopbackTranscriptionIncludesTheActualPortAndOmitsBlankAuthorization() { runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"text":"device"}"""))
+            val local = server.url("/v1/audio/transcriptions")
+            val provider = CloudAudioTranscriber(local.toString(), "", "voice", { audio.byteInputStream() })
+            assertEquals("http://${local.host}:${local.port}", provider.destination)
+            assertEquals("device", provider.transcribe(uri))
+            val request = server.takeRequest()
+            assertEquals("/v1/audio/transcriptions", request.path)
+            assertEquals(null, request.getHeader("Authorization"))
+        }
+    } }
+
     @Test fun uploadsValidatedAudioAndReturnsJsonText() { runBlocking {
         lateinit var request: okhttp3.Request
         lateinit var body: String

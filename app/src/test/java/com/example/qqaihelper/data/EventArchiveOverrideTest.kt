@@ -102,6 +102,57 @@ class EventArchiveOverrideTest {
     }
 
     @Test
+    fun undoOfAMixedGroupMoveIsAtomicWhenOneItemHasMovedAgain() {
+        val original = createEvent()
+        val destination = createEvent()
+        val first = addChild(original)
+        val second = addChild(null)
+        val sources = linkedMapOf(first to original, second to null)
+        events.moveSelectedItems(sources, destination, now)
+        events.detach(second, now)
+        assertThrows(IllegalStateException::class.java) {
+            events.undoMove(sources, destination, now)
+        }
+        assertEquals(destination, items.get(first)?.eventId)
+        assertEquals(null, items.get(second)?.eventId)
+        helper.readableDatabase.rawQuery("SELECT id FROM audit_log WHERE action = 'event_undo_move'", null).use {
+            assertFalse(it.moveToFirst())
+        }
+    }
+
+    @Test
+    fun undoRestoresTheOriginalGroupOfEachItemInOneAuditedBatch() {
+        val original = createEvent()
+        val destination = createEvent()
+        val first = addChild(original)
+        val second = addChild(null)
+        val sources = linkedMapOf(first to original, second to null)
+        events.moveSelectedItems(sources, destination, now)
+        val result = events.undoMove(sources, destination, now)
+        assertEquals(setOf(first, second), result.itemIds)
+        assertEquals(original, items.get(first)?.eventId)
+        assertEquals(null, items.get(second)?.eventId)
+        helper.readableDatabase.rawQuery(
+            "SELECT COUNT(*), COUNT(DISTINCT transaction_id) FROM audit_log WHERE action = 'event_undo_move'", null,
+        ).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(2, it.getInt(0))
+            assertEquals(1, it.getInt(1))
+        }
+    }
+
+    @Test
+    fun manualSelectionRefusesNewlyArchivedDestination() {
+        val destination = createEvent()
+        val first = addChild(null)
+        events.archive(destination, now)
+        assertThrows(IllegalStateException::class.java) {
+            events.moveSelectedItems(mapOf(first to null), destination, now)
+        }
+        assertEquals(null, items.get(first)?.eventId)
+    }
+
+    @Test
     fun failureOfSecondAuditRollsBackTheWholeBatch() {
         val destination = createEvent()
         val first = addChild(null)

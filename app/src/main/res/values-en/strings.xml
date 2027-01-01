@@ -37,7 +37,7 @@
     <string name="audio_permission_denied">Microphone permission was denied; recording did not start</string>
     <string name="audio_pick">Choose WAV or M4A audio</string>
     <string name="audio_service_config">Cloud transcription service</string>
-    <string name="audio_endpoint">Full HTTPS transcription URL</string>
+    <string name="audio_endpoint">Transcription URL (HTTPS or local HTTP)</string>
     <string name="audio_key">Transcription API key</string>
     <string name="audio_model">Transcription model</string>
     <string name="audio_continue">Continue</string>
@@ -47,7 +47,7 @@
 
     <!-- Four tab navigation (Task 8) -->
     <string name="tab_schedule">Schedule</string>
-    <string name="tab_chat">AI Chat</string>
+    <string name="tab_chat">Chat</string>
     <string name="draft_inbox_empty">No pending drafts</string>
     <string name="draft_accept">Review</string>
     <string name="draft_dismiss">Dismiss</string>
@@ -88,7 +88,6 @@
     <string name="schedule_search_dates">Date range</string>
     <string name="schedule_search_clear_dates">Clear dates</string>
     <string name="schedule_search_empty">No matching items</string>
-    <string name="schedule_organize_batch3">Organize (Batch 3)</string>
     <string name="schedule_empty">No schedule items</string>
     <string name="schedule_today_audit">Today: %1$d created · %2$d ignored · %3$d updated</string>
     <string name="schedule_today_audit_zero">Today: 0 created · 0 ignored · 0 updated</string>
@@ -176,7 +175,7 @@
     <string name="config_api_url_hint">https://api.siliconflow.cn/v1/chat/completions</string>
     <string name="config_api_key_hint">sk-xxxxxxxx</string>
     <string name="config_clear_api_key">Remove saved key on save</string>
-    <string name="config_key_error">Could not save securely. Check the HTTPS address and key. Enter the key again if changing sites.</string>
+    <string name="config_key_error">Check the HTTPS or local HTTP address and API key. Re-enter the key after changing host or port.</string>
     <string name="config_key_pending">The old key is still unencrypted. Migration will retry on the next launch. You can also enter the key again and save.</string>
     <string name="config_model_hint">deepseek-ai/DeepSeek-V3</string>
     <string name="config_toggle_key_visibility">Show or hide password</string>
@@ -408,12 +407,12 @@
 
     <string name="ai_image_model_title">Image entry model</string>
     <string name="ai_image_model_explicit">Use a separate image model</string>
-    <string name="ai_image_model_inherit_hint">Uses the saved cloud model by default. For local or text-only models, configure a separate HTTPS vision model.</string>
-    <string name="ai_image_model_endpoint">HTTPS base URL or full endpoint</string>
+    <string name="ai_image_model_inherit_hint">Uses the primary model by default. Set a separate service if it cannot read images.</string>
+    <string name="ai_image_model_endpoint">Vision URL (HTTPS or local HTTP)</string>
     <string name="ai_image_model_key">API key</string>
     <string name="ai_image_model_key_saved">Leave blank to keep the key for the same site</string>
     <string name="ai_image_model_name">Model name</string>
-    <string name="ai_image_model_invalid">Check the HTTPS endpoint, API key, and model name. Enter a key when changing sites.</string>
+    <string name="ai_image_model_invalid">Check the model, address and API key. For a keyless device service, select the no-key option.</string>
     <string name="document_tool_ambiguous">More than one tool can open .%1$s. Disable the duplicate tool first.</string>
     <string name="learn_document_format_pick">Learn another document format</string>
     <string name="learn_document_format_description_title">Describe this file format</string>
@@ -430,7 +429,7 @@
     <string name="model_provider_local_ready">Provider: local model (plugin ready)</string>
     <string name="model_provider_local_unconfigured">Provider: local model (no usable plugin selected)</string>
     <string name="model_provider_cloud_ready">Provider: cloud model (configured)</string>
-    <string name="model_provider_cloud_unconfigured">Provider: cloud model (not configured)</string>
+    <string name="model_provider_cloud_unconfigured">Add or finish setting up a default service</string>
     <string name="model_usage_title">Model usage</string>
     <string name="model_usage_description">Each request counts once, including failures and cancellations. Cloud counts come from the provider. Local usage is unknown unless the engine reports it. Only the latest 2,000 calls within 90 days are kept, without keys, prompts, or replies.</string>
     <string name="model_usage_period">Time range</string>
@@ -556,4 +555,5 @@
     <string name="schedule_subheading">Plan your day</string>
     <string name="schedule_drafts">Drafts</string>
     <string name="schedule_new_item">New</string>
+    <string name="device_model_keyless">This device-only HTTP service needs no API key</string>
 </resources>

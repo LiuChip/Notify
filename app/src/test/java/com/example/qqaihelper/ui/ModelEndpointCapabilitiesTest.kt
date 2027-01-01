@@ -31,6 +31,33 @@ import org.robolectric.annotation.Config
 class ModelEndpointCapabilitiesTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
+    @Test fun noKeyOptionIsVisibleOnlyForDeviceHttpAndResetsWhenThePortChanges() {
+        val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        try {
+            ActivityScenario.launch(ModelEndpointActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val option = activity.findViewById<CheckBox>(R.id.deviceModelKeyless)
+                    val endpoint = activity.findViewById<EditText>(R.id.modelEndpointUrl)
+                    val key = activity.findViewById<EditText>(R.id.modelEndpointKey)
+                    assertEquals(View.GONE, option.visibility)
+                    endpoint.setText("http://localhost:8123/v1")
+                    assertEquals(View.VISIBLE, option.visibility)
+                    assertFalse(option.isChecked)
+                    option.performClick()
+                    assertFalse(key.isEnabled)
+                    endpoint.setText("http://localhost:8124/v1")
+                    assertFalse(option.isChecked)
+                    assertTrue(key.isEnabled)
+                    endpoint.setText("http://localhost.example/v1")
+                    assertEquals(View.GONE, option.visibility)
+                }
+            }
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun mediaCapabilitiesRequireExplicitEndpointOptInAndPersistWhenSaved() {
         val prefs = context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().clear().commit()

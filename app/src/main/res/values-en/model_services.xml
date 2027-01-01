@@ -1,0 +1,34 @@
+<resources>
+    <string name="model_services_title">Models and services</string>
+    <string name="model_services_back">Back</string>
+    <string name="model_services_add">Add service</string>
+    <string name="model_services_tasks">Task models</string>
+    <string name="model_services_empty">Add a service to discover models or enter a model ID manually.</string>
+    <string name="model_services_local">The on-device model is active. Choosing a default service switches tasks and chats that follow the main model to that service.</string>
+    <string name="model_services_task_hint">Tasks without their own selection use the main model.</string>
+    <string name="model_services_follow">Follow main model</string>
+    <string name="model_services_unset">No model selected</string>
+    <string name="model_services_default">Default service · %1$s</string>
+    <string name="model_services_saved">Saved default · %1$s</string>
+    <string name="model_services_options">Manage %1$s</string>
+    <string name="model_services_edit">Edit service</string>
+    <string name="model_services_choose">Set as default</string>
+    <string name="model_services_switch_title">Set %1$s as the default service?</string>
+    <string name="model_services_switch_body">Tasks and chats that follow the main model will use this service. Individual model selections will stay the same.</string>
+    <string name="model_services_remove">Delete service</string>
+    <string name="model_services_remove_title">Delete %1$s?</string>
+    <string name="model_services_remove_body">This removes the service configuration and its key. Choose new models for tasks and chats that use this service.</string>
+    <string name="model_services_error">Could not save. Check your service settings and try again.</string>
+    <string name="model_services_notification_filter">Notification filtering</string>
+    <string name="model_services_notification">Notification processing</string>
+    <string name="model_services_analysis">Item analysis</string>
+    <string name="model_services_document">Documents</string>
+    <string name="model_services_organizer">Schedule organization</string>
+    <string name="model_services_subtask_decomposition">Subtasks</string>
+    <string name="model_services_tool_learning">Tool learning</string>
+    <string name="model_services_tool_relearn">Tool relearning</string>
+    <plurals name="model_services_count">
+        <item quantity="one">%1$d model</item>
+        <item quantity="other">%1$d models</item>
+    </plurals>
+</resources>

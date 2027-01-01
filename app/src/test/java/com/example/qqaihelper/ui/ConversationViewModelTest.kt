@@ -58,6 +58,54 @@ class ConversationViewModelTest {
         assertTrue(viewModel.state.value.messages.isEmpty())
     }
 
+    @Test fun failedReplyInsertPreservesExactDraftAndRollsBackUserMessage() {
+        val session = checkNotNull(viewModel.state.value.sessionId)
+        val drafts = ConversationDrafts(context)
+        val text = "  私人草稿\n第二行  "
+        drafts.save(session, text)
+        context.openOrCreateDatabase("agent_conversations.db", 0, null).use { db ->
+            db.execSQL("""CREATE TRIGGER fail_reply BEFORE INSERT ON chat_message
+                WHEN NEW.role='assistant' BEGIN SELECT RAISE(ABORT, 'test failure'); END""")
+            assertTrue(viewModel.send(text))
+            awaitCondition { !viewModel.state.value.sending }
+            assertEquals(text, drafts.read(session))
+            assertTrue(store.messages(session).isEmpty())
+            assertTrue(client.calls.isEmpty())
+            assertEquals(context.getString(com.example.qqaihelper.R.string.chat_storage_failure), viewModel.state.value.error)
+            db.execSQL("DROP TRIGGER fail_reply")
+        }
+        assertTrue(viewModel.send(text))
+        awaitCondition { !viewModel.state.value.sending }
+        assertEquals("", drafts.read(session))
+        assertEquals(text.trim(), client.calls.single().single().content)
+    }
+
+    @Test fun committingAPreviousTurnDoesNotEraseNewerInput() {
+        val session = checkNotNull(viewModel.state.value.sessionId)
+        val drafts = ConversationDrafts(context)
+        drafts.save(session, "first")
+        assertTrue(viewModel.send("first"))
+        drafts.save(session, "incoming share")
+        awaitCondition { !viewModel.state.value.sending }
+        assertEquals("incoming share", drafts.read(session))
+        assertEquals("first", client.calls.single().single().content)
+    }
+
+    @Test fun stoppingImmediatelyAfterEditingLeavesTheCommittedHistoryVisible() {
+        assertTrue(viewModel.send("first"))
+        awaitCondition { !viewModel.state.value.sending }
+        val state = viewModel.state.value
+        val session = checkNotNull(state.sessionId)
+        val id = state.messages.first().id
+        viewModel.editAndResend(id, "edited")
+        viewModel.cancelGeneration()
+        awaitCondition { !viewModel.state.value.sending }
+        val stored = store.messages(session)
+        assertEquals("edited", stored.single().content)
+        assertEquals(stored, viewModel.state.value.messages)
+        assertEquals(1, client.calls.size)
+    }
+
     @Test fun scheduleFailuresExplainTheStageWithoutStoringPrivateErrorDetails() {
         val privateText = "private assistant output"
         listOf(
@@ -168,7 +216,7 @@ class ConversationViewModelTest {
         assertFalse(viewModel.send("review", attachments = viewModel.state.value.pendingFiles))
         assertTrue(client.calls.isEmpty())
         assertEquals(1, viewModel.state.value.pendingFiles.size)
-        assertTrue(viewModel.state.value.error.orEmpty().contains("明确启用"))
+        assertEquals(context.getString(com.example.qqaihelper.R.string.chat_service_file), viewModel.state.value.error)
     }
 
     @Test fun followUpTurnKeepsPreviouslySentAttachmentBoundToItsUserMessage() {

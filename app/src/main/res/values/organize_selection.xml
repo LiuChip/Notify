@@ -1,0 +1,36 @@
+<resources>
+    <string name="organize_suggestions">整理建议</string>
+    <string name="organize_collapse">收起</string>
+    <string name="organize_stop">停止整理</string>
+    <string name="organize_discard">放弃建议</string>
+    <string name="organize_quit">取消</string>
+    <string name="organize_done">完成</string>
+    <string name="organize_wait">正在整理日程…</string>
+    <string name="organize_later">可以收起窗口，继续使用其他功能。</string>
+    <string name="organize_resume">整理建议已就绪 · 查看</string>
+    <string name="organize_busy">日程正在频繁变动，请稍后再试。</string>
+    <string name="organize_result">整理结果 · 查看</string>
+    <string name="organize_resolve">部分事项已变动，请取消勾选标记的项目。</string>
+    <string name="organize_changed">已更改</string>
+    <string name="organize_deleted">已删除</string>
+    <string name="organize_moved">%1$s → %2$s</string>
+    <string name="organize_new_group">%1$s（新分组）</string>
+    <string name="organize_ungrouped">未分组</string>
+    <string name="organize_create_group">新建分组</string>
+    <string name="organize_create_item">新建事项 · %1$s · %2$s</string>
+    <string name="organize_delete_item">移到回收站</string>
+    <string name="organize_rename">分组改名为「%1$s」</string>
+    <string name="organize_join_items">合并事项 · %1$s</string>
+    <string name="organize_join_events">合并分组 · %1$s</string>
+    <string name="organize_split_group">拆回原分组 · %1$s</string>
+    <string name="organize_model">使用 %1$s</string>
+    <string name="organize_private">模型会读取有效日程，确认后才会修改。</string>
+    <string name="organize_start_desc">把哪些事项整理到一起？</string>
+    <plurals name="organize_selected_count">
+        <item quantity="other">确认应用 %1$d 项</item>
+    </plurals>
+    <plurals name="organize_move_count">
+        <item quantity="other">确认移动 %1$d 项</item>
+    </plurals>
+    <string name="organize_total">已选 %1$d / %2$d</string>
+</resources>

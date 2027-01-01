@@ -1,0 +1,19 @@
+<resources>
+    <string name="ws_title">Chat workspace</string>
+    <string name="ws_info">Files belong to this chat. Up to 8 MiB per file and 16 MiB in total.</string>
+    <string name="ws_limited">Workspace access is off. Enable the chat file workspace to let AI read and write copies in this chat.</string>
+    <string name="ws_grant">Manage chat permissions</string>
+    <string name="ws_empty">No files yet</string>
+    <string name="ws_load">Loading files…</string>
+    <string name="ws_running">Transferring file…</string>
+    <string name="ws_pick">Import a copy</string>
+    <string name="ws_export">Export %1$s</string>
+    <string name="ws_list">Choose a file to export</string>
+    <string name="ws_retry">Retry</string>
+    <string name="ws_unreadable">Cannot read this workspace. Try again.</string>
+    <string name="ws_error">Check the filename, available space and permissions. Rename the source if a file with that name already exists.</string>
+    <string name="ws_imported">Imported %1$s</string>
+    <string name="ws_exported">Exported %1$s</string>
+    <string name="ws_busy">Wait for the current reply to finish.</string>
+    <string name="ws_picker">No system file picker is available.</string>
+</resources>

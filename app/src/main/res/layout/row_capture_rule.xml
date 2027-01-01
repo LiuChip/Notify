@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/NotifySecondaryCard"
+    android:layout_marginTop="12dp"
+    android:divider="@drawable/review_divider"
+    android:dividerPadding="16dp"
+    android:showDividers="middle">
+
+    <LinearLayout
+        android:id="@+id/captureSourceRow"
+        style="@style/NotifySecondaryRow"
+        android:importantForAccessibility="no">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingVertical="4dp">
+
+            <TextView
+                android:id="@+id/captureSourceLabel"
+                style="@style/NotifySecondaryText" />
+
+            <TextView
+                android:id="@+id/captureSourcePackage"
+                style="@style/NotifySecondaryHint"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/captureSourceEnabled"
+            style="@style/Widget.Notify.SwitchRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:saveEnabled="false" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/captureSourceEdit"
+        style="@style/NotifySecondaryRow"
+        android:focusable="true">
+
+        <TextView
+            android:id="@+id/captureSourceFilter"
+            style="@style/NotifySecondaryHint"
+            android:layout_width="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            style="@style/NotifySecondaryText"
+            android:layout_width="wrap_content"
+            android:layout_marginStart="12dp"
+            android:maxWidth="118dp"
+            android:text="@string/capture_rule_edit"
+            android:textColor="@color/notify_action" />
+    </LinearLayout>
+</LinearLayout>

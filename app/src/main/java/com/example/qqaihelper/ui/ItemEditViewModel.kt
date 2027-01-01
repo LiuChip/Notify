@@ -19,6 +19,7 @@ import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.NotificationChangeKind
 import com.example.qqaihelper.data.RecurrenceCalculator
 import com.example.qqaihelper.data.ScheduleTime
+import com.example.qqaihelper.data.inTransaction
 import com.example.qqaihelper.reminder.ReminderScheduler
 import com.example.qqaihelper.reminder.ReminderRecurrence
 import com.example.qqaihelper.reminder.ReminderStore
@@ -40,6 +41,8 @@ class ItemEditViewModel(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val sourceDraftId: Long? = null,
     private val selectedTargetId: Long? = null,
+    initialEventId: Long? = null,
+    initialDraft: Draft? = null,
 ) : ViewModel() {
     data class Draft(
         val title: String,
@@ -52,6 +55,8 @@ class ItemEditViewModel(
         val reminderFrequency: String = "ONCE"
     )
 
+    data class EventMove(val from: Long?, val to: Long?)
+
     data class State(
         val draft: Draft? = null,
         val events: List<EventSummary> = emptyList(),
@@ -62,6 +67,7 @@ class ItemEditViewModel(
         val persistedTitle: String? = null,
         val reminderFailed: Boolean = false,
         val savedItemId: Long? = null,
+        val savedMove: EventMove? = null,
         val deletedItemId: Long? = null,
         val windowStart: Long? = null,
         val createsEventByDefault: Boolean = false,
@@ -89,8 +95,8 @@ class ItemEditViewModel(
                     sourceDraftId?.let { return@withContext loadProposal(it) }
                     if (itemId == 0L) {
                         return@withContext State(
-                            draft = Draft("", ItemType.SCHEDULE, null, false, null, ""),
-                            events = graph.events.listWithSummary(),
+                            draft = initialDraft ?: Draft("", ItemType.SCHEDULE, null, false, initialEventId, ""),
+                            events = graph.events.listWithSummary().filter { it.status == "active" },
                         )
                     }
                     val item = graph.items.get(itemId)
@@ -98,7 +104,9 @@ class ItemEditViewModel(
                         State(error = Error.UNAVAILABLE)
                     } else {
                         State(
-                            draft = item.toDraft(), events = graph.events.listWithSummary(), dueRaw = item.dueRaw,
+                            draft = item.toDraft(),
+                            events = graph.events.listWithSummary().filter { it.status == "active" || it.id == item.eventId },
+                            dueRaw = item.dueRaw,
                             persistedTitle = item.title,
                             reminders = ReminderStore.list(graph.helper.readableDatabase, item.id)
                                 .filter { it.status in setOf("scheduled", "paused") },
@@ -113,13 +121,17 @@ class ItemEditViewModel(
             } catch (_: Exception) {
                 State(error = Error.LOAD)
             }
-            val restoredDraft = savedState.get<Bundle>(DRAFT_KEY)?.toDraft()
+            val restoredDraft = savedState.get<Bundle>(DRAFT_KEY)?.toItemEditDraft()
             loaded.draft?.let { baseline ->
                 if (restoredDraft == null || !savedState.contains(BASELINE_KEY)) {
-                    savedState[BASELINE_KEY] = baseline.toBundle()
+                    savedState[BASELINE_KEY] = baseline.toItemDraftBundle()
                 }
             }
-            mutableState.value = loaded.copy(draft = loaded.draft?.let { restoredDraft ?: it })
+            val draft = loaded.draft?.let { restoredDraft ?: it }
+            val missingGroup = draft?.eventId != null && loaded.events.none { it.id == draft.eventId }
+            mutableState.value = loaded.copy(
+                draft = draft, error = if (missingGroup) Error.EVENT else loaded.error,
+            )
         }
     }
 
@@ -196,7 +208,7 @@ class ItemEditViewModel(
         val current = mutableState.value
         val draft = current.draft ?: return
         if (current.saving || current.saved || current.deleted) return
-        val baseline = requireNotNull(savedState.get<Bundle>(BASELINE_KEY)).toDraft()
+        val baseline = requireNotNull(savedState.get<Bundle>(BASELINE_KEY)).toItemEditDraft()
         val cancel = current.changeKind == NotificationChangeKind.CANCEL
         if (!cancel && (draft.title.isBlank() || (draft.due == null && draft.type != ItemType.TASK))) {
             mutableState.value = current.copy(error = if (draft.title.isBlank()) Error.TITLE else Error.DUE)
@@ -222,11 +234,16 @@ class ItemEditViewModel(
                     }
                     // Read the latest row and write in the same transaction so hidden fields
                     // changed while the editor was open are not overwritten from a stale copy.
+                    var move: EventMove? = null
                     val affectedEventIds = graph.items.editAvailable(itemId, now, edit = { item ->
                         val latest = item.toDraft()
                         val mergedTitle = merge(baseline.title, if (draft.title == baseline.title) draft.title else draft.title.trim(), latest.title)
                         val mergedType = merge(baseline.type, draft.type, latest.type)
                         val mergedEvent = merge(baseline.eventId, draft.eventId, latest.eventId)
+                        if (mergedEvent != latest.eventId) {
+                            requireActiveGroup(mergedEvent)
+                            move = EventMove(latest.eventId, mergedEvent)
+                        }
                         val mergedContent = merge(baseline.content, draft.content, latest.content)
                         val (due, inferred) = merge(
                             baseline.due to baseline.dueInferred, draft.due to draft.dueInferred,
@@ -260,7 +277,10 @@ class ItemEditViewModel(
                     } catch (_: RuntimeException) {
                         true
                     }
-                    current.copy(saved = true, savedItemId = itemId, reminderFailed = reminderFailed, error = null)
+                    current.copy(
+                        saved = true, savedItemId = itemId, savedMove = move,
+                        reminderFailed = reminderFailed, error = null,
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -278,7 +298,7 @@ class ItemEditViewModel(
     private fun loadProposal(id: Long): State {
         val entry = graph.drafts.getPending(id) ?: return State(error = Error.UNAVAILABLE)
         val proposal = entry.editableDecision() ?: return State(error = Error.INVALID_PROPOSAL)
-        val events = graph.events.listWithSummary()
+        val events = graph.events.listWithSummary().filter { it.status == "active" }
         val notification = entry.source.equals(InputSource.NOTIFICATION.name, ignoreCase = true)
         val metadata = JSONObject(entry.proposedJson)
         val app = metadata.optString("source_app").takeIf(String::isNotBlank)
@@ -373,6 +393,10 @@ class ItemEditViewModel(
         return current.copy(saved = true, savedItemId = id, reminderFailed = syncFailed)
     }
 
+    private fun requireActiveGroup(eventId: Long?) {
+        if (eventId != null && graph.events.get(eventId)?.status != "active") throw EditRejected(Error.EVENT)
+    }
+
     private fun saveNew(current: State, draft: Draft, now: Long, reminders: List<ReminderStore.Spec>): State {
         // The schedule lists only effective items. Don't accept an already hidden new entry.
         val due = draft.due
@@ -381,6 +405,7 @@ class ItemEditViewModel(
         val timestamp = ScheduleTime.iso(now)
         var eventId = draft.eventId
         fun createItem(): Long {
+            requireActiveGroup(eventId)
             if (eventId == null && current.createsEventByDefault) {
                 val start = current.windowStart?.takeIf { due == null || it <= due }
                 eventId = graph.events.createManual(title, startAt = start, endAt = start?.let { due }, now = now)
@@ -397,7 +422,10 @@ class ItemEditViewModel(
                 ), now, reminders
             )
         }
-        val createdItemId = if (sourceDraftId == null) createItem() else {
+        // The group may be archived while the editor is open. Validate in the write transaction.
+        val createdItemId = if (sourceDraftId == null) {
+            graph.helper.writableDatabase.inTransaction { createItem() }
+        } else {
             graph.drafts.applyPending(sourceDraftId, now) { createItem() }
                 ?: return current.copy(error = Error.UNAVAILABLE)
         }
@@ -416,7 +444,7 @@ class ItemEditViewModel(
         if (current.saving || current.saved || current.deleted) return
         val updated = current.draft?.transform() ?: return
         if (updated == current.draft) return
-        savedState[DRAFT_KEY] = updated.toBundle()
+        savedState[DRAFT_KEY] = updated.toItemDraftBundle()
         mutableState.value = current.copy(draft = updated, error = null)
     }
 
@@ -439,29 +467,7 @@ class ItemEditViewModel(
         return ReminderStore.Spec(ScheduleTime.iso(at), recurrenceRule = rule, localTime = rule?.let { zoned.toLocalTime().toString() })
     }
 
-    private fun Draft.toBundle() = Bundle().apply {
-        putString("title", title)
-        putString("type", type.name)
-        due?.let { putLong("due", it) }
-        putBoolean("inferred", dueInferred)
-        eventId?.let { putLong("event", it) }
-        putString("content", content)
-        reminderAt?.let { putLong("reminder_at", it) }
-        putString("reminder_frequency", reminderFrequency)
-    }
-
     private class EditRejected(val error: Error) : Exception()
-
-    private fun Bundle.toDraft() = Draft(
-        title = getString("title").orEmpty(),
-        type = ItemType.valueOf(requireNotNull(getString("type"))),
-        due = getLong("due").takeIf { containsKey("due") },
-        dueInferred = getBoolean("inferred"),
-        eventId = getLong("event").takeIf { containsKey("event") },
-        content = getString("content").orEmpty(),
-        reminderAt = getLong("reminder_at").takeIf { containsKey("reminder_at") },
-        reminderFrequency = getString("reminder_frequency") ?: "ONCE"
-    )
 
     private companion object {
         const val DRAFT_KEY = "item_edit_draft"
@@ -469,6 +475,28 @@ class ItemEditViewModel(
         val REMINDER_FREQUENCIES = setOf("ONCE", "DAILY", "WEEKLY", "MONTHLY")
     }
 }
+
+internal fun ItemEditViewModel.Draft.toItemDraftBundle() = Bundle().apply {
+    putString("title", title)
+    putString("type", type.name)
+    due?.let { putLong("due", it) }
+    putBoolean("inferred", dueInferred)
+    eventId?.let { putLong("event", it) }
+    putString("content", content)
+    reminderAt?.let { putLong("reminder_at", it) }
+    putString("reminder_frequency", reminderFrequency)
+}
+
+internal fun Bundle.toItemEditDraft() = ItemEditViewModel.Draft(
+    title = getString("title").orEmpty(),
+    type = ItemType.valueOf(requireNotNull(getString("type"))),
+    due = getLong("due").takeIf { containsKey("due") },
+    dueInferred = getBoolean("inferred"),
+    eventId = getLong("event").takeIf { containsKey("event") },
+    content = getString("content").orEmpty(),
+    reminderAt = getLong("reminder_at").takeIf { containsKey("reminder_at") },
+    reminderFrequency = getString("reminder_frequency") ?: "ONCE"
+)
 
 // all_day_start is local draft metadata, not part of the model's Decision contract.
 private fun DraftEntry.windowStart(): Long? = runCatching {

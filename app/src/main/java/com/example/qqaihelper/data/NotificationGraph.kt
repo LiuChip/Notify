@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -64,7 +65,10 @@ internal class NotificationGraph(
         scope.launch {
             for (work in queue) {
                 try {
-                    if (!work.result.isActive) continue
+                    if (!work.result.isActive) {
+                        processing.transition(work.processingId, NotificationProcessingStore.Status.CANCELLED, clock.now())
+                        continue
+                    }
                     processing.markRunning(work.processingId, clock.now())
                     AppLogger.d("Notification queue wait: ${(System.nanoTime() - work.queuedAt) / 1_000_000} ms")
                     supervisorScope {
@@ -105,24 +109,12 @@ internal class NotificationGraph(
         beforeAttempt: suspend (Int) -> Boolean = { true },
     ): Deferred<List<Long>> {
         require(request.source == InputSource.NOTIFICATION && maxAttempts >= 1)
-        currentCoroutineContext().ensureActive()
-        val processingId = withContext(Dispatchers.IO) { processing.enqueue(request, clock.now()) }
-        if (withContext(Dispatchers.IO) { processing.get(processingId)?.status } != NotificationProcessingStore.Status.QUEUED) {
-            return CompletableDeferred<List<Long>>().also {
-                it.completeExceptionally(IllegalStateException("Notification queue is full"))
-            }
+        return submit {
+            val id = processing.enqueue(request, clock.now())
+            if (processing.get(id)?.status == NotificationProcessingStore.Status.QUEUED) {
+                newWork(id, request, owner, coordinator, maxAttempts, beforeAttempt)
+            } else null
         }
-        val work = newWork(processingId, request, owner, coordinator, maxAttempts, beforeAttempt)
-        try {
-            worker.start()
-            queue.send(work)
-        } catch (error: Exception) {
-            processing.transition(work.processingId, NotificationProcessingStore.Status.CANCELLED, clock.now())
-            work.result.cancel()
-            work.lifetime.complete()
-            throw error
-        }
-        return work.result
     }
 
     suspend fun retry(
@@ -132,20 +124,37 @@ internal class NotificationGraph(
         maxAttempts: Int = 1,
         beforeAttempt: suspend (Int) -> Boolean = { true },
     ): Deferred<List<Long>> {
+        require(maxAttempts >= 1)
+        return submit {
+            val entry = processing.prepareRetry(processingId, clock.now())
+                ?: error("This notification is no longer available for retry or the queue is full")
+            newWork(processingId, entry.request, owner, coordinator, maxAttempts, beforeAttempt)
+        }
+    }
+
+    private suspend fun submit(claim: () -> Work?): Deferred<List<Long>> {
         currentCoroutineContext().ensureActive()
-        val entry = withContext(Dispatchers.IO) { processing.prepareRetry(processingId, clock.now()) }
-            ?: error("This notification is no longer available for retry")
-        val work = newWork(processingId, entry.request, owner, coordinator, maxAttempts, beforeAttempt)
+        var claimed: Work? = null
         try {
+            // Keep the handle even if dispatch back from IO is cancelled after SQLite committed.
+            val work = withContext(Dispatchers.IO) { claim().also { claimed = it } }
+                ?: return CompletableDeferred<List<Long>>().also {
+                    it.completeExceptionally(IllegalStateException("Notification queue is full"))
+                }
+            currentCoroutineContext().ensureActive()
             worker.start()
             queue.send(work)
+            return work.result
         } catch (error: Exception) {
-            processing.transition(processingId, NotificationProcessingStore.Status.CANCELLED, clock.now())
-            work.result.cancel()
-            work.lifetime.complete()
+            claimed?.let { work ->
+                work.result.cancel()
+                work.lifetime.complete()
+                withContext(NonCancellable + Dispatchers.IO) {
+                    processing.transition(work.processingId, NotificationProcessingStore.Status.CANCELLED, clock.now())
+                }
+            }
             throw error
         }
-        return work.result
     }
 
     suspend fun analyze(

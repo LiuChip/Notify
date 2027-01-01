@@ -41,7 +41,7 @@ class ConversationAdapterTest {
         var expanded = false
 
         holder.bind(assistant, expanded) { expanded = it }
-        val processHeader = findText(holder.itemView, "模型过程")
+        val processHeader = findText(holder.itemView, context.getString(R.string.chat_process_title, 1))
         assertTrue(processHeader.performClick())
         assertTrue(expanded)
 

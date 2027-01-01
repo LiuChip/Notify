@@ -41,15 +41,16 @@ class OpenAiModelCatalogClient(
     suspend fun testConnection(endpoint: String, apiKey: String): ModelEndpointResponse = request(endpoint, apiKey)
 
     private suspend fun request(endpoint: String, apiKey: String): ModelEndpointResponse {
-        val url = modelsUrl(endpoint) ?: throw ModelEndpointException("API 端点无效，请使用 HTTPS")
-        if (apiKey.isBlank() || apiKey.trim().any { it !in '!'..'~' }) throw ModelEndpointException("请检查 API Key")
+        val url = modelsUrl(endpoint) ?: throw ModelEndpointException("请使用 HTTPS 或本机 HTTP 地址")
+        if ((apiKey.isBlank() && !(apiKey.isEmpty() && url.isLocalHttp)) || apiKey.trim().any { it !in '!'..'~' }) throw ModelEndpointException("请检查 API Key")
         val request = Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer ${apiKey.trim()}")
+            .apply { if (apiKey.isNotEmpty()) header("Authorization", "Bearer ${apiKey.trim()}") }
             .header("Accept", "application/json")
             .get()
             .build()
         val client = baseClient.newBuilder()
+            .directIfLocal(url)
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(8, TimeUnit.SECONDS)

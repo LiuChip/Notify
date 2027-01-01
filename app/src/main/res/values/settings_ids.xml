@@ -1,0 +1,26 @@
+<resources>
+    <item name="profileSettingsButton" type="id" />
+    <item name="quickStartSettingsButton" type="id" />
+    <item name="languageSettingsButton" type="id" />
+    <item name="appearanceSettingsButton" type="id" />
+    <item name="modelEndpointSettingsButton" type="id" />
+    <item name="localModelSettingsButton" type="id" />
+    <item name="modelUsageSettingsButton" type="id" />
+    <item name="captureRulesSettingsButton" type="id" />
+    <item name="serviceWindowSettingsButton" type="id" />
+    <item name="notificationHistoryButton" type="id" />
+    <item name="reminderPermissionSettingsButton" type="id" />
+    <item name="permissionCenterButton" type="id" />
+    <item name="securitySettingsButton" type="id" />
+    <item name="draftInboxSettingsButton" type="id" />
+    <item name="recycleBinSettingsButton" type="id" />
+    <item name="icalExchangeButton" type="id" />
+    <item name="applicationBackupButton" type="id" />
+    <item name="legacyMemosButton" type="id" />
+    <item name="storageUsageButton" type="id" />
+    <item name="backgroundSettingsButton" type="id" />
+    <item name="logViewerButton" type="id" />
+    <item name="checkUpdatesButton" type="id" />
+    <item name="sourceCodeButton" type="id" />
+    <item name="modelProviderSummary" type="id" />
+</resources>

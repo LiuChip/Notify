@@ -1,0 +1,65 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/historyDay"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="@dimen/notify_space_sm"
+        android:paddingTop="@dimen/notify_space_lg"
+        android:paddingBottom="@dimen/notify_space_xs"
+        android:textAppearance="?attr/textAppearanceLabelMedium"
+        android:textColor="?attr/colorOnSurfaceVariant" />
+
+    <LinearLayout
+        android:id="@+id/historyRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/notify_space_xs"
+        android:background="@drawable/notify_card_surface"
+        android:clipToOutline="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/historyOpen"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:focusable="true"
+            android:minHeight="@dimen/notify_settings_action_height"
+            android:orientation="vertical"
+            android:paddingHorizontal="@dimen/notify_space_lg"
+            android:paddingVertical="@dimen/notify_space_md">
+
+            <TextView
+                android:id="@+id/historySessionTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textAppearance="?attr/textAppearanceTitleMedium"
+                android:textColor="?attr/colorOnSurface" />
+
+            <TextView
+                android:id="@+id/historyTime"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/notify_space_xs"
+                android:textAppearance="?attr/textAppearanceBodySmall"
+                android:textColor="?attr/colorOnSurfaceVariant" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/historyDelete"
+            style="@style/Widget.Notify.HomeIcon"
+            android:layout_marginEnd="@dimen/notify_space_xs"
+            app:icon="@drawable/ic_history_delete"
+            app:iconSize="20dp"
+            app:iconTint="@color/notify_muted" />
+    </LinearLayout>
+</LinearLayout>

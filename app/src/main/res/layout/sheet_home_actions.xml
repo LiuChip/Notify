@@ -1,0 +1,98 @@
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="@dimen/notify_space_md">
+
+        <View
+            android:layout_width="36dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/notify_sheet_handle"
+            android:importantForAccessibility="no" />
+
+        <TextView
+            android:id="@+id/todayAudit"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="@dimen/notify_space_md"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="@color/notify_muted" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleEditGroup"
+            style="@style/Widget.Notify.SheetAction"
+            android:minHeight="52dp"
+            android:text="@string/home_edit_group"
+            app:icon="@drawable/ic_edit" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleNewGroup"
+            style="@style/Widget.Notify.SheetAction"
+            android:minHeight="52dp"
+            android:text="@string/home_group"
+            app:icon="@drawable/ic_add" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleFullEdit"
+            style="@style/Widget.Notify.SheetAction"
+            android:minHeight="52dp"
+            android:text="@string/home_full_edit"
+            app:icon="@drawable/ic_calendar" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleDrafts"
+            style="@style/Widget.Notify.SheetAction"
+            android:minHeight="52dp"
+            android:text="@string/schedule_drafts"
+            app:icon="@drawable/ic_drafts" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleReview"
+            style="@style/Widget.Notify.SheetAction"
+            android:minHeight="52dp"
+            android:text="@string/home_review"
+            app:icon="@drawable/ic_receipt" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleHistory"
+            style="@style/Widget.Notify.SheetAction"
+            android:minHeight="52dp"
+            android:text="@string/home_history"
+            app:icon="@drawable/ic_history" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleOrganize"
+            style="@style/Widget.Notify.SheetAction"
+            android:minHeight="52dp"
+            android:text="@string/schedule_organize"
+            app:icon="@drawable/ic_auto_awesome" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleSubtasks"
+            style="@style/Widget.Notify.SheetAction"
+            android:minHeight="52dp"
+            android:text="@string/schedule_subtasks"
+            app:icon="@drawable/ic_home_priority" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleUndoAi"
+            style="@style/Widget.Notify.SheetAction"
+            android:minHeight="52dp"
+            android:text="@string/schedule_undo_ai"
+            app:icon="@drawable/ic_undo" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleArchives"
+            style="@style/Widget.Notify.SheetAction"
+            android:minHeight="52dp"
+            android:text="@string/home_archives"
+            app:icon="@drawable/ic_workspace" />
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>

@@ -3,19 +3,35 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:paddingHorizontal="@dimen/notify_page_inset_compact"
+    android:paddingTop="@dimen/notify_space_sm">
 
     <TextView
         android:id="@+id/draftInboxEmpty"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center"
-        android:padding="20dp"
+        android:padding="32dp"
+        android:textColor="@color/notify_muted"
+        android:textSize="14sp"
+        android:background="@drawable/notify_card_surface"
         android:text="@string/draft_inbox_empty"
+        android:visibility="gone" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/draftInboxRetry"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="@dimen/notify_touch_target_min"
+        android:text="@string/today_retry"
+        android:textColor="@color/notify_action"
         android:visibility="gone" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/draftInboxList"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:paddingBottom="@dimen/notify_space_md"
+        android:clipToPadding="false" />
 </LinearLayout>

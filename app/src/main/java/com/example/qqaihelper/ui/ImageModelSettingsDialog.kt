@@ -6,6 +6,7 @@ import android.os.Build
 import android.text.InputType
 import android.view.View
 import android.widget.CheckBox
+import com.example.qqaihelper.bindLocalService
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -38,11 +39,16 @@ internal object ImageModelSettingsDialog {
             InputType.TYPE_TEXT_VARIATION_PASSWORD)
         val model = field(activity, "image-model-name", labels.model, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
             .apply { setText(state.model) }
+        val keyless = CheckBox(activity).apply {
+            tag = "image-model-keyless"
+            bindLocalService(endpoint, key, state.keyless)
+        }
         val fields = LinearLayout(activity).apply {
             tag = "image-model-fields"
             orientation = LinearLayout.VERTICAL
             addView(endpoint)
             addView(key)
+            addView(keyless)
             addView(model)
             visibility = if (explicit.isChecked) View.VISIBLE else View.GONE
         }
@@ -81,7 +87,7 @@ internal object ImageModelSettingsDialog {
                     explicit.error = labels.invalid
                     return@setOnClickListener
                 }
-            } else if (!settings.saveExplicit(endpoint.text.toString(), key.text.toString(), model.text.toString())) {
+            } else if (!settings.saveExplicit(endpoint.text.toString(), key.text.toString(), model.text.toString(), keyless.isChecked)) {
                 endpoint.error = labels.invalid
                 return@setOnClickListener
             }
