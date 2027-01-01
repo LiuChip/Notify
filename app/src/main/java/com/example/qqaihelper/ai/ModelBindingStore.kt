@@ -11,18 +11,29 @@ internal class ModelBindingStore(private val preferences: SharedPreferences) {
 
     fun bind(
         purpose: String, model: String, identity: String, detected: ProviderCapabilities? = null,
+        serviceId: String? = null, target: Map<String, *> = preferences.all,
     ): Boolean = synchronized(lock) {
         require(purpose in purposes && model.isNotBlank() && model.length <= 256 && model.none(Char::isISOControl))
-        if (identity != fingerprint()) return@synchronized false
+        if (identity != fingerprint(target)) return@synchronized false
         preferences.edit().putString(key(purpose), model)
+            .putString(serviceKey(purpose), serviceId)
             .putString(fingerprintKey(purpose), identity)
             .putString(capabilityKey(purpose), detected?.let(ModelMetadata::encode)).commit()
     }
 
     fun clear(purpose: String) = synchronized(lock) {
         preferences.edit().remove(key(purpose)).remove(fingerprintKey(purpose))
-            .remove(capabilityKey(purpose)).apply()
+            .remove(serviceKey(purpose)).remove(capabilityKey(purpose)).commit()
     }
+
+    /** A pre-upgrade binding belongs to the original account, even if the default changes. */
+    fun target(purpose: String, values: Map<String, *>): String? {
+        if (purpose !in purposes || key(purpose) !in values) return null
+        return values[serviceKey(purpose)] as? String ?: ModelServices.ORIGINAL
+    }
+
+    fun overlay(purpose: String, settings: Map<String, *>, global: Map<String, *>): Map<String, *> =
+        settings + global.filterKeys { it == key(purpose) || it.startsWith("task_model.$purpose.") }
 
     fun selection(purpose: String, values: Map<String, *> = preferences.all): Selection {
         val primary = (values[AiOptionsActivity.KEY_MODEL_NAME] as? String).orEmpty().trim()
@@ -44,11 +55,14 @@ internal class ModelBindingStore(private val preferences: SharedPreferences) {
         identity: String,
         available: Set<String>,
         declarations: Map<String, ProviderCapabilities?> = emptyMap(),
+        serviceId: String = ModelServices.ORIGINAL, settings: Map<String, *> = preferences.all,
     ) = synchronized(lock) {
-        val values = preferences.all
-        if (identity != fingerprint(values)) return@synchronized
+        val global = preferences.all
+        if (identity != fingerprint(settings)) return@synchronized
         val editor = preferences.edit()
         for (purpose in purposes) {
+            if (target(purpose, global) != serviceId) continue
+            val values = overlay(purpose, settings, global)
             val current = selection(purpose, values)
             if (current.source != Source.EXPLICIT) continue
             if (current.model !in available) {
@@ -62,7 +76,7 @@ internal class ModelBindingStore(private val preferences: SharedPreferences) {
 
     fun unavailable(identity: String, purpose: String, model: String) = synchronized(lock) {
         val values = preferences.all
-        if (identity == fingerprint(values) && values[key(purpose)] == model) {
+        if (identity == values[fingerprintKey(purpose)] && values[key(purpose)] == model) {
             preferences.edit().remove(fingerprintKey(purpose)).apply()
         }
     }
@@ -74,6 +88,7 @@ internal class ModelBindingStore(private val preferences: SharedPreferences) {
         return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     }
 
+    private fun serviceKey(purpose: String) = "task_model.$purpose.service"
     private fun capabilityKey(purpose: String) = "task_model.$purpose.capabilities"
     private fun key(purpose: String) = "task_model.$purpose"
     private fun fingerprintKey(purpose: String) = "task_model.$purpose.fingerprint"

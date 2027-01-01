@@ -30,7 +30,6 @@ import com.example.qqaihelper.HomeActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.collectLatest
-import com.example.qqaihelper.ModelEndpointActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.data.ConversationMessage
 import com.example.qqaihelper.data.ConversationStore
@@ -145,8 +144,15 @@ class ConversationFragment : Fragment() {
 
         view.findViewById<View>(R.id.chatHistoryButton).setOnClickListener { showHistory() }
         view.findViewById<View>(R.id.chatNewButton).setOnClickListener { viewModel.newConversation() }
+        childFragmentManager.setFragmentResultListener(ServiceModelSheet.CHAT, viewLifecycleOwner) { _, data ->
+            viewModel.selectModel(ServiceModelSheet.target(data), ServiceModelSheet.selection(data))
+        }
         view.findViewById<View>(R.id.chatModelSelector).setOnClickListener {
-            startActivity(Intent(requireContext(), ModelEndpointActivity::class.java))
+            val session = viewModel.state.value.sessionId ?: return@setOnClickListener
+            if (childFragmentManager.findFragmentByTag(ServiceModelSheet.CHAT) != null) return@setOnClickListener
+            val choice = viewModel.currentModel(session)
+            ServiceModelSheet.create(ServiceModelSheet.CHAT, session, choice.model, choice.pinned, chat = true)
+                .showNow(childFragmentManager, ServiceModelSheet.CHAT)
         }
         view.findViewById<View>(R.id.chatJumpLatest).setOnClickListener {
             if (rows.itemCount > 0) recycler.smoothScrollToPosition(rows.itemCount - 1)
@@ -223,7 +229,7 @@ class ConversationFragment : Fragment() {
                 emptyState?.visibility = if (state.messages.isEmpty()) View.VISIBLE else View.GONE
                 view.findViewById<TextView>(R.id.chatSessionTitle).text = state.sessions
                     .firstOrNull { it.id == state.sessionId }?.title ?: "新对话"
-                val modelLabel = state.modelName.ifBlank { "选择模型" }
+                val modelLabel = state.modelName.ifBlank { getString(R.string.chat_service_pick) }
                 view.findViewById<com.google.android.material.button.MaterialButton>(R.id.chatModelSelector).text = modelLabel
                 updateSendButton(state.sending, state.loading)
                 if (state.error == null) {

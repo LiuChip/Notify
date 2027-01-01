@@ -168,7 +168,7 @@ class ConversationViewModelTest {
         assertFalse(viewModel.send("review", attachments = viewModel.state.value.pendingFiles))
         assertTrue(client.calls.isEmpty())
         assertEquals(1, viewModel.state.value.pendingFiles.size)
-        assertTrue(viewModel.state.value.error.orEmpty().contains("明确启用"))
+        assertEquals(context.getString(com.example.qqaihelper.R.string.chat_service_file), viewModel.state.value.error)
     }
 
     @Test fun followUpTurnKeepsPreviouslySentAttachmentBoundToItsUserMessage() {

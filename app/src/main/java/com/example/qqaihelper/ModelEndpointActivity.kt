@@ -1,9 +1,7 @@
 package com.example.qqaihelper
 
-import android.content.Context
+import android.content.Intent
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -20,6 +18,8 @@ import com.example.qqaihelper.ai.ModelEndpointException
 import com.example.qqaihelper.ai.OpenAiModelCatalogClient
 import com.example.qqaihelper.ai.ModelCapabilitiesStore
 import com.example.qqaihelper.ai.ModelBindingStore
+import com.example.qqaihelper.ai.ModelServices
+import com.example.qqaihelper.ai.OpenAiEndpoints
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.snackbar.Snackbar
@@ -28,12 +28,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** Modern endpoint configuration, model discovery, and connectivity check screen. */
+/** Edits a single service. Its name and model catalog can change independently. */
 class ModelEndpointActivity : BaseActivity() {
-    private val preferences by lazy { getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE) }
+    private val services by lazy { ModelServices(this) }
+    private val serviceId by lazy { intent.getStringExtra(ModelServices.EXTRA_ID) ?: services.defaultId }
+    private val preferences by lazy { services.preferences(serviceId) }
+    private val bindings by lazy { ModelBindingStore(preferences) }
     private val catalogClient by lazy { OpenAiModelCatalogClient() }
     private val cloud by lazy { CloudModelSettings(preferences) }
     private lateinit var clearKey: android.widget.CheckBox
+    private val keyless by lazy { findViewById<android.widget.CheckBox>(R.id.deviceModelKeyless) }
+    private lateinit var nameInput: TextInputEditText
     private lateinit var endpointInput: TextInputEditText
     private lateinit var keyInput: TextInputEditText
     private lateinit var modelInput: TextInputEditText
@@ -45,8 +50,7 @@ class ModelEndpointActivity : BaseActivity() {
     private lateinit var discoveryButton: View
     private lateinit var taskBindingButton: View
     private var requestJob: Job? = null
-    private var selectingTaskBinding = false
-    private var taskCatalogIdentity: String? = null
+    private var pendingCatalog: Catalog? = null
     private lateinit var initialValues: EndpointValues
     private var busy = false
 
@@ -55,6 +59,9 @@ class ModelEndpointActivity : BaseActivity() {
         setContentView(R.layout.activity_model_endpoint)
         findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.modelEndpointToolbar)
             .setNavigationOnClickListener { handleBack() }
+        nameInput = findViewById(R.id.modelEndpointName)
+        nameInput.setText(services.name(serviceId))
+        nameInput.doAfterTextChanged { nameInput.error = null }
         endpointInput = findViewById(R.id.modelEndpointUrl)
         keyInput = findViewById(R.id.modelEndpointKey)
         modelInput = findViewById(R.id.modelEndpointModel)
@@ -63,31 +70,47 @@ class ModelEndpointActivity : BaseActivity() {
         progress = findViewById(R.id.modelEndpointProgress)
         connectionButton = findViewById(R.id.modelEndpointTestConnection)
         discoveryButton = findViewById(R.id.modelEndpointDiscoverModels)
+        val configuration = resources.configuration
+        if (configuration.screenWidthDp < 350 || configuration.fontScale >= 1.2f) {
+            findViewById<LinearLayout>(R.id.modelEndpointActions).orientation = LinearLayout.VERTICAL
+            for (button in listOf(connectionButton, discoveryButton)) {
+                button.layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+        }
         taskBindingButton = findViewById(R.id.modelEndpointTaskModels)
         taskBindingButton.setOnClickListener {
             if (saveValues()) {
-                selectingTaskBinding = true
-                runEndpointRequest(discover = true)
+                startActivity(Intent(this, ModelServicesActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra("show_tasks", true))
+                finish()
             }
         }
 
         endpointInput.setText(preferences.getString(AiOptionsActivity.KEY_API_URL, "").orEmpty())
         clearKey = bindModelKeyOptions(cloud, keyInput)
+        keyless.bindLocalService(endpointInput, keyInput, cloud.keyless, clearKey)
         modelInput.setText(preferences.getString(AiOptionsActivity.KEY_MODEL_NAME, "").orEmpty())
         form.load(capabilities.resolve(), capabilities.detected(), capabilities.overrides())
         initialValues = currentValues()
 
         // Even if the user changes back, do not reapply old media consent to a new identity.
-        listOf(endpointInput, keyInput, modelInput).forEach { field ->
-            field.doAfterTextChanged { form.load() }
+        endpointInput.doAfterTextChanged {
+            endpointInput.error = null
+            serviceChanged()
         }
-        clearKey.setOnClickListener { form.load() }
+        keyInput.doAfterTextChanged { serviceChanged() }
+        keyless.setOnClickListener { serviceChanged() }
+        clearKey.setOnClickListener { serviceChanged() }
+        modelInput.doAfterTextChanged {
+            modelInput.error = null
+            form.load()
+        }
 
         connectionButton.setOnClickListener { runEndpointRequest(discover = false) }
         discoveryButton.setOnClickListener { runEndpointRequest(discover = true) }
         findViewById<View>(R.id.modelEndpointSave).setOnClickListener {
             if (!saveValues()) return@setOnClickListener
-            Snackbar.make(findViewById(R.id.modelEndpointSave), "模型设置已保存", Snackbar.LENGTH_SHORT).show()
             finish()
         }
 
@@ -101,31 +124,62 @@ class ModelEndpointActivity : BaseActivity() {
         super.onDestroy()
     }
 
+    private fun serviceChanged() {
+        pendingCatalog = null
+        keyInput.error = null
+        statusText.text = ""
+        form.load()
+    }
+
     private fun currentValues() = EndpointValues(
+        nameInput.text?.toString()?.trim().orEmpty(),
         endpointInput.text?.toString()?.trim().orEmpty(),
         keyInput.text?.toString()?.trim().orEmpty(),
         modelInput.text?.toString()?.trim().orEmpty(),
-        form.draft(),
+        form.draft(), keyless.isChecked, clearKey.isChecked,
     )
 
     private fun saveValues(): Boolean {
         val values = currentValues()
+        if (!services.validName(serviceId, values.name)) {
+            return reject(nameInput, R.string.endpoint_form_name_error)
+        }
+        // The legacy editor may be opened just to adjust capabilities before first setup.
+        if (intent.hasExtra(ModelServices.EXTRA_ID)) {
+            if (values.endpoint.isEmpty()) return reject(endpointInput, R.string.endpoint_form_url_required)
+            if (OpenAiEndpoints.parse(values.endpoint) == null) return reject(endpointInput, R.string.endpoint_form_url_error)
+            if (!values.clear && values.apiKey.isEmpty() && !values.keyless && !cloud.hasKey) {
+                return reject(keyInput, R.string.endpoint_form_key_required)
+            }
+            if (values.model.isEmpty()) return reject(modelInput, R.string.endpoint_form_model_required)
+        }
+        if (values.model.length > 256 || values.model.any(Char::isISOControl)) {
+            return reject(modelInput, R.string.endpoint_form_model_error)
+        }
         val effective = form.validated() ?: return false
-        if (!cloud.save(values.endpoint, values.apiKey, values.model, clearKey.isChecked)) {
-            Snackbar.make(findViewById(R.id.modelEndpointSave), R.string.config_key_error, Snackbar.LENGTH_LONG).show()
+        val catalog = pendingCatalog
+        if (catalog != null && catalog.identity != bindings.fingerprint()) {
+            pendingCatalog = null
+            form.load()
+            Snackbar.make(nameInput, R.string.cap_try_again, Snackbar.LENGTH_LONG).show()
             return false
         }
-        try {
-            capabilities.save(effective, values.capabilities.detected, values.capabilities.overrides())
-        } catch (_: IllegalStateException) {
-            Snackbar.make(findViewById(R.id.modelEndpointSave), R.string.cap_save_error, Snackbar.LENGTH_LONG).show()
-            return false
-        }
-        return true
+        val saved = services.save(
+            serviceId, values.name, values.endpoint, values.apiKey, values.model, values.clear, values.keyless,
+            effective, values.capabilities.detected, values.capabilities.overrides(), catalog?.models,
+        )
+        if (!saved) Snackbar.make(nameInput, R.string.config_key_error, Snackbar.LENGTH_LONG).show()
+        return saved
+    }
+
+    private fun reject(field: EditText, error: Int): Boolean {
+        field.error = getString(error)
+        field.requestFocus()
+        return false
     }
 
     private fun handleBack() {
-        if (currentValues() == initialValues && !clearKey.isChecked) {
+        if (currentValues() == initialValues && pendingCatalog == null) {
             finish()
             return
         }
@@ -142,54 +196,47 @@ class ModelEndpointActivity : BaseActivity() {
         if (busy) return
         val values = currentValues()
         if (values.endpoint.isBlank()) {
-            statusText.text = "请填写 API 端点"
+            statusText.setText(R.string.endpoint_form_url_required)
             endpointInput.requestFocus()
             return
         }
-        val key = if (clearKey.isChecked) null else cloud.resolve(values.endpoint, values.apiKey)
+        val key = if (clearKey.isChecked) null else cloud.resolve(values.endpoint, values.apiKey, values.keyless)
         if (key == null) {
-            statusText.text = "请检查 HTTPS 地址和 API Key，更换站点时请重新输入密钥"
+            statusText.setText(R.string.config_key_error)
             keyInput.requestFocus()
             return
         }
         requestJob?.cancel()
-        val requestValues = values
-        val requestIdentity = if (selectingTaskBinding) ModelBindingStore(preferences).fingerprint() else null
+        val requestIdentity = bindings.fingerprint()
         busy = true
         renderBusy()
-        statusText.text = if (discover) "正在读取模型列表…" else "正在测试连接…"
+        statusText.setText(if (discover) R.string.endpoint_form_loading else R.string.endpoint_form_testing)
         requestJob = lifecycleScope.launch {
             try {
                 val result = catalogClient.testConnection(values.endpoint, key)
-                if (requestValues != currentValues() ||
-                    (requestIdentity != null && requestIdentity != ModelBindingStore(preferences).fingerprint())
-                ) {
+                if (values != currentValues() || requestIdentity != bindings.fingerprint()) {
                     statusText.setText(R.string.cap_try_again)
                     return@launch
                 }
                 if (discover) {
+                    pendingCatalog = Catalog(requestIdentity, result.models)
                     if (result.models.isEmpty()) {
-                        statusText.text = "连接成功，但没有发现可用模型"
+                        statusText.setText(R.string.endpoint_form_empty)
                     } else {
-                        statusText.text = "连接成功，发现 ${result.models.size} 个模型"
-                        if (selectingTaskBinding) {
-                            selectingTaskBinding = false
-                            taskCatalogIdentity = requestIdentity
-                            showTaskPurposePicker(result.models)
-                        } else showModelPicker(result.models)
+                        statusText.text = getString(R.string.endpoint_form_found, result.models.size)
+                        showModelPicker(result.models)
                     }
                 } else {
                     result.models.firstOrNull { it.id == values.model }?.let { form.showSource(it.capabilities) }
-                    statusText.text = "连接成功 · HTTP ${result.httpCode} · ${result.models.size} 个模型可见"
+                    statusText.text = getString(R.string.endpoint_form_connected, result.httpCode, result.models.size)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: ModelEndpointException) {
-                statusText.text = error.message ?: "连接失败"
+                statusText.text = error.message ?: getString(R.string.endpoint_form_connection_failed)
             } catch (_: Exception) {
-                statusText.text = "连接失败，请稍后重试"
+                statusText.setText(R.string.endpoint_form_connection_failed)
             } finally {
-                if (requestIdentity != null) selectingTaskBinding = false
                 busy = false
                 renderBusy()
             }
@@ -201,9 +248,11 @@ class ModelEndpointActivity : BaseActivity() {
         connectionButton.isEnabled = !busy
         discoveryButton.isEnabled = !busy
         taskBindingButton.isEnabled = !busy
+        nameInput.isEnabled = !busy
         endpointInput.isEnabled = !busy
-        keyInput.isEnabled = !busy && !clearKey.isChecked
-        clearKey.isEnabled = !busy
+        keyless.isEnabled = !busy
+        keyInput.isEnabled = !busy && !clearKey.isChecked && !keyless.isChecked
+        clearKey.isEnabled = !busy && !keyless.isChecked
         modelInput.isEnabled = !busy
         form.setEnabled(!busy)
         findViewById<View>(R.id.modelEndpointSave).isEnabled = !busy
@@ -222,7 +271,7 @@ class ModelEndpointActivity : BaseActivity() {
             setPadding(dp(20), dp(ModelPickerDialogLayout.TOP_PADDING_DP), dp(20), 0)
         }
         val search = EditText(context).apply {
-            hint = "搜索模型或提供方 · ${models.size} 个模型"
+            hint = getString(R.string.endpoint_form_search, models.size)
             setSingleLine(true)
             setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
             compoundDrawablePadding = dp(10)
@@ -243,9 +292,9 @@ class ModelEndpointActivity : BaseActivity() {
         )
 
         val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("选择模型")
+            .setTitle(R.string.endpoint_form_picker)
             .setView(root)
-            .setNegativeButton("取消", null)
+            .setNegativeButton(android.R.string.cancel, null)
             .create()
 
         fun render(query: String) {
@@ -254,7 +303,7 @@ class ModelEndpointActivity : BaseActivity() {
             val filtered = filterModelCatalog(models, query)
             if (filtered.isEmpty()) {
                 rows.addView(TextView(context).apply {
-                    text = "没有匹配的模型"
+                    setText(R.string.endpoint_form_no_match)
                     gravity = Gravity.CENTER
                     setPadding(0, dp(36), 0, dp(36))
                 })
@@ -281,7 +330,7 @@ class ModelEndpointActivity : BaseActivity() {
                             0xFF202124.toInt(),
                         ))
                         gravity = Gravity.CENTER_VERTICAL
-                        minHeight = dp(40)
+                        minHeight = resources.getDimensionPixelSize(R.dimen.notify_touch_target_min)
                         setPadding(dp(12), dp(4), dp(12), dp(4))
                         isClickable = true
                         isFocusable = true
@@ -296,76 +345,17 @@ class ModelEndpointActivity : BaseActivity() {
         }
 
         render("")
-        search.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                render(s?.toString().orEmpty())
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
+        search.doAfterTextChanged { render(it?.toString().orEmpty()) }
         dialog.show()
-        dialog.window?.setLayout(-1, dp(560))
-    }
-
-    private fun showTaskPurposePicker(models: List<DiscoveredModel>) {
-        val bindings = ModelBindingStore(preferences)
-        val identity = taskCatalogIdentity ?: return
-        val declarations = models.associate { it.id to it.capabilities }
-        bindings.refresh(identity, declarations.keys, declarations)
-        val labels = ModelBindingStore.purposes.map { purpose ->
-            val name = when (purpose) {
-                "notification_filter" -> "通知过滤"
-                "notification" -> "通知整理"
-                "analysis" -> "事项分析"
-                "document" -> "文档处理"
-                "organizer" -> "工作区整理"
-                "subtask_decomposition" -> "子任务拆解"
-                "tool_learning" -> "工具学习"
-                "tool_relearn" -> "工具重新学习"
-                else -> purpose
-            }
-            val selection = bindings.selection(purpose)
-            val state = when (selection.source) {
-                ModelBindingStore.Source.PRIMARY -> "跟随主模型：${selection.model}"
-                ModelBindingStore.Source.EXPLICIT -> "专用：${selection.model}"
-                ModelBindingStore.Source.INVALID -> "失效，待重新选择"
-            }
-            "$name · $state"
-        }.toTypedArray()
-        MaterialAlertDialogBuilder(this).setTitle("选择 AI 任务")
-            .setItems(labels) { _, index ->
-                showTaskModelPicker(ModelBindingStore.purposes[index], models, bindings)
-            }.setNegativeButton(android.R.string.cancel, null).show()
-    }
-
-    private fun showTaskModelPicker(
-        purpose: String,
-        models: List<DiscoveredModel>,
-        bindings: ModelBindingStore,
-    ) {
-        val options = listOf("跟随主模型（当前 ${preferences.getString(AiOptionsActivity.KEY_MODEL_NAME, "").orEmpty()}）") +
-            models.map { "${it.id} · ${it.provider}" }
-        MaterialAlertDialogBuilder(this).setTitle("专用任务模型")
-            .setItems(options.toTypedArray()) { _, index ->
-                if (index == 0) bindings.clear(purpose)
-                else {
-                    val selected = models[index - 1]
-                    val identity = taskCatalogIdentity ?: return@setItems
-                    if (!bindings.bind(purpose, selected.id, identity, selected.capabilities)) {
-                        statusText.setText(R.string.cap_try_again)
-                        return@setItems
-                    }
-                }
-                statusText.text = if (index == 0) "此任务将跟随主模型" else "已设置专用任务模型"
-                showTaskPurposePicker(models)
-            }.setNegativeButton(android.R.string.cancel, null).show()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private class Catalog(val identity: String, val models: List<DiscoveredModel>)
+
     private data class EndpointValues(
-        val endpoint: String, val apiKey: String, val model: String,
-        val capabilities: ModelCapabilityForm.Draft,
+        val name: String, val endpoint: String, val apiKey: String, val model: String,
+        val capabilities: ModelCapabilityForm.Draft, val keyless: Boolean, val clear: Boolean,
     ) {
         override fun toString() = "EndpointValues([redacted])"
     }

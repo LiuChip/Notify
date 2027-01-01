@@ -13,7 +13,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import com.example.qqaihelper.ai.OpenAiEndpoints
+import com.example.qqaihelper.ai.directIfLocal
+import com.example.qqaihelper.ai.isLocalHttp
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -34,21 +36,23 @@ internal class CloudAudioTranscriber(
     onUsage: ((ModelUsageReport) -> Unit)? = null,
 ) : AudioTranscriber {
     private val usage = ModelUsageCapture(model, "audio_transcription", false, onUsage)
+    private val url = OpenAiEndpoints.parse(endpoint)?.takeIf {
+        it.fragment == null && model.isNotBlank() &&
+            (apiKey.isNotBlank() || (apiKey.isEmpty() && it.isLocalHttp)) &&
+            apiKey.all { char -> char in '!'..'~' }
+    }
     private val client = baseClient.newBuilder()
+        .directIfLocal(url)
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .callTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    private val url = endpoint.toHttpUrlOrNull()?.takeIf {
-        it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.fragment == null &&
-            apiKey.isNotBlank() && apiKey.all { char -> char in '!'..'~' } && model.isNotBlank()
-    }
-
     val destination: String? = url?.let {
         val host = if (':' in it.host) "[${it.host}]" else it.host
-        if (it.port == 443) host else "$host:${it.port}"
+        if (it.isLocalHttp) "http://$host:${it.port}"
+        else if (it.port == 443) host else "$host:${it.port}"
     }
 
     override suspend fun transcribe(uri: Uri): String {
@@ -73,7 +77,8 @@ internal class CloudAudioTranscriber(
             .addFormDataPart("response_format", "json")
             .addFormDataPart("file", name, audio.toRequestBody(contentType.toMediaType()))
             .build()
-        val request = Request.Builder().url(url).header("Authorization", "Bearer $apiKey")
+        val request = Request.Builder().url(url)
+            .apply { if (apiKey.isNotEmpty()) header("Authorization", "Bearer $apiKey") }
             .post(multipart).build()
         return usage.track {
             suspendCancellableCoroutine { continuation ->

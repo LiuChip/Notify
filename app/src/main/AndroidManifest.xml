@@ -82,6 +82,7 @@
         <activity
             android:name=".AiOptionsActivity"
             android:exported="false" />
+        <activity android:name=".ModelServicesActivity" android:exported="false" />
         <activity
             android:name=".ModelEndpointActivity"
             android:exported="false"

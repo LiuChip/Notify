@@ -12,9 +12,10 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.ViewModelProvider
 import com.example.qqaihelper.AiOptionsActivity
 import com.example.qqaihelper.LogViewerActivity
-import com.example.qqaihelper.ModelEndpointActivity
+import com.example.qqaihelper.ModelServicesActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.ai.ModelSettingsViewModel
+import com.example.qqaihelper.ai.ModelServices
 import com.example.qqaihelper.data.StorageUsage
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Locale
@@ -52,7 +53,7 @@ class SettingsFragment : Fragment() {
             startActivity(Intent(requireContext(), RecycleBinActivity::class.java))
         }
         view.findViewById<View>(R.id.modelEndpointSettingsButton).setOnClickListener {
-            startActivity(Intent(requireContext(), ModelEndpointActivity::class.java))
+            startActivity(Intent(requireContext(), ModelServicesActivity::class.java))
         }
         view.findViewById<View>(R.id.localModelSettingsButton).setOnClickListener {
             startActivity(Intent(requireContext(), AiOptionsActivity::class.java))
@@ -85,7 +86,12 @@ class SettingsFragment : Fragment() {
             summary.configured -> R.string.model_provider_cloud_ready
             else -> R.string.model_provider_cloud_unconfigured
         }
-        root.findViewById<TextView>(R.id.modelProviderSummary).setText(resource)
+        val primary = if (summary.configured && !summary.local) ModelServices(requireContext()).primary() else null
+        root.findViewById<TextView>(R.id.modelProviderSummary).text = if (primary == null) {
+            getString(resource)
+        } else {
+            getString(R.string.chat_service_model_label, primary.name, primary.model)
+        }
     }
 
     private fun showStorageUsage() {

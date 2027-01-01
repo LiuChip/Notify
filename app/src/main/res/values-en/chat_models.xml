@@ -1,0 +1,17 @@
+<resources>
+    <string name="chat_service_model_label">%1$s · %2$s</string>
+    <string name="chat_service_local">On-device model (text only)</string>
+    <string name="chat_service_unavailable">Reselect model</string>
+    <string name="chat_service_stale">The model for this chat is no longer available. Select a model again.</string>
+    <string name="chat_service_missing">Select a model or add a service at the top of the chat first.</string>
+    <string name="chat_service_image">Image input is not enabled. Choose a model that supports the images in this chat.</string>
+    <string name="chat_service_file">File input is not enabled. Choose a model that supports the files in this chat.</string>
+    <string name="chat_service_pick">Choose a model</string>
+    <string name="chat_service_chat">Model for this chat</string>
+    <string name="chat_service_manage">Manage models and services</string>
+    <string name="chat_service_search">Search models or services</string>
+    <string name="chat_service_follow">Use the default model</string>
+    <string name="chat_service_empty">No models available</string>
+    <string name="chat_service_add">Add a model service</string>
+    <string name="chat_service_none">No matching models</string>
+</resources>

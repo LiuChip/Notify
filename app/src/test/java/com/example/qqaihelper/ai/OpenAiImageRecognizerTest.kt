@@ -63,6 +63,17 @@ class OpenAiImageRecognizerTest {
         server.shutdown()
     }
 
+    @Test fun explicitKeylessLoopbackUsesTheSelectedPortAndNoAuthorizationHeader() = runBlocking {
+        MockWebServer().use { phone ->
+            phone.enqueue(MockResponse().setBody(success()))
+            val local = ImageEndpoint(phone.url("/v1").toString(), "", MODEL)
+            assertEquals("Study group at 15:00", OpenAiImageRecognizer(local).recognize(png()))
+            val sent = checkNotNull(phone.takeRequest(2, TimeUnit.SECONDS))
+            assertEquals("/v1/chat/completions", sent.path)
+            assertNull(sent.getHeader("Authorization"))
+        }
+    }
+
     @Test
     fun sendsOnlyExtractionInstructionAndImageToTheAdvertisedHttpsDestination() = runBlocking {
         server.enqueue(MockResponse().setBody(success()))

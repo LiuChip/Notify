@@ -40,8 +40,21 @@ class ImageModelSettingsTest {
         assertTrue(image.all.isEmpty())
     }
 
-    @Test fun inheritedLoopbackOrCloudHttpIsUnavailableWithoutRewritingTextPrefs() {
-        for (url in listOf("http://127.0.0.1:8080/v1/chat/completions", "http://text.example/v1/chat/completions")) {
+    @Test fun inheritedLoopbackAndIndependentKeylessImageServicesKeepTheirOwnCredentials() {
+        legacy.edit().putString("api_url", "http://127.0.0.1:8080/v1/chat/completions").commit()
+        val inherited = ready(settings)
+        assertEquals("http://127.0.0.1:8080", inherited.displayDestination)
+        assertEquals("Bearer text-key", inherited.request("".toRequestBody()).header("Authorization"))
+        assertTrue(settings.saveExplicit("http://localhost:8123/v1", "", "image", keyless = true))
+        assertTrue(settings.formState().keyless)
+        assertEquals(null, ready(settings).request("".toRequestBody()).header("Authorization"))
+        assertFalse(settings.saveExplicit("https://example.test", "", "image", keyless = true))
+        image.edit().putString("endpoint", "http://localhost:8124/v1").commit()
+        assertEquals(ImageModelSettings.Resolution.InvalidConfiguration, settings.resolve())
+    }
+
+    @Test fun inheritedRemoteHttpIsUnavailableWithoutRewritingTextPrefs() {
+        for (url in listOf("http://localhost.example/v1/chat/completions", "http://text.example/v1/chat/completions")) {
             legacy.edit().putString("api_url", url).commit()
             val before = legacy.all
             assertEquals(ImageModelSettings.Resolution.InvalidConfiguration, settings.resolve())

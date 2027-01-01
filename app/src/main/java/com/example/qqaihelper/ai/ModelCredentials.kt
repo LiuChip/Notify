@@ -31,6 +31,10 @@ internal class ModelCredentials(
         }
     }
 
+    /** null means missing/unreadable. Only an explicit local opt-in produces an empty key. */
+    fun requestKey(values: Map<String, *>, slot: Slot): String? =
+        if (permitsKeyless(values, slot)) "" else read(values, slot)
+
     fun migrate(prefs: SharedPreferences, slot: Slot): Boolean = synchronized(lock) {
         val original = prefs.all
         if (LEGACY !in original) return true
@@ -44,9 +48,14 @@ internal class ModelCredentials(
     /** Encrypt and verify before touching the editor. Publish the entire tuple in one edit. */
     fun write(
         prefs: SharedPreferences, slot: Slot, endpoint: String, secret: String,
-        configure: SharedPreferences.Editor.() -> Unit,
+        keyless: Boolean = false,
+        configure: SharedPreferences.Editor.(String) -> Unit,
     ): Boolean = synchronized(lock) {
         try {
+            val localOrigin = if (keyless) {
+                if (secret.isNotEmpty()) return false
+                origin(endpoint) ?: return false
+            } else null
             val encoded = if (secret.isEmpty()) null else {
                 val cipher = Cipher.getInstance(TRANSFORMATION)
                 cipher.init(Cipher.ENCRYPT_MODE, checkNotNull(key(true)))
@@ -57,11 +66,17 @@ internal class ModelCredentials(
                 encoded
             }
             val previous = prefs.all
-            val identity = (previous[IDENTITY] as? String)?.takeIf {
-                previous[slot.endpoint] == endpoint && secret.isNotEmpty() && read(previous, slot) == secret
+            // Encrypting an unchanged legacy credential must preserve the fingerprints used
+            // by existing task bindings and explicit attachment confirmations.
+            val oldIdentity = previous[IDENTITY] as? String ?: "unbound".takeIf { LEGACY in previous }
+            val identity = oldIdentity?.takeIf {
+                previous[slot.endpoint] == endpoint && (
+                    (secret.isNotEmpty() && read(previous, slot) == secret) ||
+                        (keyless && permitsKeyless(previous, slot))
+                )
             } ?: UUID.randomUUID().toString()
-            prefs.edit().apply(configure).putString(slot.endpoint, endpoint).putString(IDENTITY, identity)
-                .remove(LEGACY).putString(SEALED, encoded).commit()
+            prefs.edit().apply { configure(identity) }.putString(slot.endpoint, endpoint).putString(IDENTITY, identity)
+                .remove(LEGACY).putString(SEALED, encoded).putString(KEYLESS, localOrigin).commit()
         } catch (_: Exception) {
             false
         }
@@ -81,6 +96,17 @@ internal class ModelCredentials(
     private fun aad(slot: Slot, endpoint: String) = "v1:${slot.file}:$endpoint".toByteArray()
 
     companion object {
+        const val KEYLESS = "local_no_key_origin"
+
+        private fun origin(endpoint: String): String? =
+            OpenAiEndpoints.parse(endpoint)?.takeIf { it.isLocalHttp }?.let { "${it.host}:${it.port}" }
+
+        fun permitsKeyless(values: Map<String, *>, slot: Slot): Boolean {
+            if (SEALED in values || LEGACY in values) return false
+            val expected = values[KEYLESS] as? String ?: return false
+            return expected == origin(values[slot.endpoint] as? String ?: return false)
+        }
+
         const val LEGACY = AiOptionsActivity.KEY_API_KEY
         const val SEALED = "api_key_encrypted_v1"
         const val IDENTITY = "api_key_configuration_identity"

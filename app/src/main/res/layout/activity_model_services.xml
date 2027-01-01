@@ -1,0 +1,88 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/modelServicesRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="@dimen/notify_space_sm"
+        android:paddingVertical="@dimen/notify_space_sm">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/modelServicesBack"
+            style="@style/Widget.Notify.HomeIcon"
+            android:contentDescription="@string/model_services_back"
+            app:icon="@drawable/ic_arrow_back" />
+
+        <TextView
+            android:id="@+id/modelServicesTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingHorizontal="@dimen/notify_space_sm"
+            android:text="@string/model_services_title"
+            android:textAppearance="?attr/textAppearanceHeadlineSmall"
+            android:textColor="?attr/colorOnSurface"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/modelServicesScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingHorizontal="@dimen/notify_page_inset"
+        android:paddingBottom="@dimen/notify_space_2xl">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/modelServicesHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="@dimen/notify_space_sm"
+                android:paddingBottom="@dimen/notify_space_lg"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/modelServicesTasks"
+                style="@style/Widget.Notify.SettingsAction"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/notify_space_lg"
+                android:text="@string/model_services_tasks"
+                android:textSize="16sp"
+                app:backgroundTint="@color/notify_card"
+                app:cornerRadius="@dimen/notify_card_corner_radius"
+                app:icon="@drawable/ic_tune" />
+
+            <LinearLayout
+                android:id="@+id/modelServicesRows"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </ScrollView>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/modelServicesAdd"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="@dimen/notify_page_inset"
+        android:layout_marginVertical="@dimen/notify_space_md"
+        android:minHeight="@dimen/notify_settings_action_height"
+        android:text="@string/model_services_add"
+        android:textSize="16sp"
+        app:icon="@drawable/ic_add"
+        app:iconGravity="textStart" />
+</LinearLayout>

@@ -24,6 +24,5 @@
     <string name="cap_output">Output limit (tokens)</string>
     <string name="cap_positive">Enter a positive integer or leave blank</string>
     <string name="cap_output_too_large">The output limit must be smaller than the context limit</string>
-    <string name="cap_save_error">Could not save model capabilities. Try again.</string>
     <string name="cap_try_again">Model settings changed. Look up the models again.</string>
 </resources>

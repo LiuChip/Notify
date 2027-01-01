@@ -39,12 +39,12 @@ import com.example.qqaihelper.ai.ImageRecognitionException.Reason
 /** Immutable snapshot: consent must display this instance and recognize using the same instance. */
 class ImageEndpoint(url: String, apiKey: String, model: String) {
     // Check the original syntax: chat() strips fragments and normalizes the path.
-    private val requestUrl = OpenAiEndpoints.chat(url)?.takeIf {
-        it.isHttps && !hasUserInfoOrInvalidSyntax(url)
+    internal val requestUrl = OpenAiEndpoints.chat(url)?.takeIf {
+        !hasUserInfoOrInvalidSyntax(url)
     } ?: throw ImageRecognitionException(Reason.INVALID_CONFIGURATION)
 
     private val credential = apiKey.takeIf {
-        it.length in 1..8192 && it.all { char -> char in '!'..'~' }
+        (it.isEmpty() && requestUrl.isLocalHttp) || (it.length in 1..8192 && it.all { char -> char in '!'..'~' })
     } ?: throw ImageRecognitionException(Reason.INVALID_CONFIGURATION)
 
     internal val requestModel = model.takeIf { it.isNotBlank() && it.length <= 1024 }
@@ -57,7 +57,7 @@ class ImageEndpoint(url: String, apiKey: String, model: String) {
 
     internal fun request(body: RequestBody): Request = Request.Builder()
         .url(requestUrl)
-        .header("Authorization", "Bearer $credential")
+        .apply { if (credential.isNotEmpty()) header("Authorization", "Bearer $credential") }
         .header("Accept", "text/event-stream, application/json")
         .post(body)
         .build()
@@ -104,6 +104,7 @@ class OpenAiImageRecognizer internal constructor(
         this(endpoint, DEFAULT_CLIENT, AnalysisCoordinator.FIRST_CONTENT_TIMEOUT_MS, onUsage)
 
     private val client = baseClient.newBuilder()
+        .directIfLocal(endpoint.requestUrl)
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)

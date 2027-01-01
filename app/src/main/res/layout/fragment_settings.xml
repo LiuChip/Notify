@@ -60,7 +60,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:minHeight="60dp"
-                    android:text="云端 API 端点与模型"
+                    android:text="@string/model_services_title"
                     app:icon="@drawable/ic_link"
                     app:iconGravity="textStart"
                     />

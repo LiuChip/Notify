@@ -1,0 +1,4 @@
+<resources>
+    <string name="service_original_name">Default service</string>
+    <string name="service_invalid_selection">The selected model is unavailable. Select another model.</string>
+</resources>

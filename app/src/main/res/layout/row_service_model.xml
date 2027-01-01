@@ -1,0 +1,10 @@
+<com.google.android.material.radiobutton.MaterialRadioButton xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/serviceModelChoice"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:foreground="?attr/selectableItemBackground"
+    android:minHeight="64dp"
+    android:paddingStart="@dimen/notify_space_sm"
+    android:paddingEnd="@dimen/notify_space_xs"
+    android:paddingVertical="@dimen/notify_space_sm"
+    android:textAppearance="?attr/textAppearanceBodyLarge" />

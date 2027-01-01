@@ -12,7 +12,7 @@
         android:layout_height="wrap_content"
         android:background="?attr/colorSurface"
         app:navigationIcon="@drawable/ic_arrow_back"
-        app:title="模型端点"
+        app:title="@string/endpoint_form_title"
         app:titleTextColor="?attr/colorOnSurface" />
 
     <ScrollView
@@ -20,51 +20,49 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:clipToPadding="false"
-        android:paddingHorizontal="20dp"
-        android:paddingBottom="24dp">
+        android:paddingHorizontal="@dimen/notify_page_inset"
+        android:paddingBottom="@dimen/notify_space_sm">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:layout_marginBottom="16dp"
-                android:text="配置 OpenAI 兼容接口，检索模型前会先测试 /models 接口。"
-                android:textAppearance="?attr/textAppearanceBodyMedium"
-                android:textColor="?attr/colorOnSurfaceVariant" />
-
             <com.google.android.material.card.MaterialCardView
+                style="@style/Widget.Notify.Card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                app:cardCornerRadius="20dp"
-                app:cardElevation="0dp"
-                app:strokeColor="?attr/colorOutlineVariant"
-                app:strokeWidth="1dp">
+                android:layout_marginTop="@dimen/notify_space_sm"
+                android:layout_marginBottom="@dimen/notify_card_gap">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="20dp">
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="云端模型"
-                        android:textAppearance="?attr/textAppearanceTitleMedium"
-                        android:textStyle="bold" />
+                    android:padding="@dimen/notify_card_padding">
 
                     <com.google.android.material.textfield.TextInputLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="20dp"
-                        android:hint="API 端点"
-                        app:helperText="可填写完整 /chat/completions 地址，也可填写版本根地址"
+                        android:hint="@string/endpoint_form_name"
+                        app:placeholderText="@string/endpoint_form_name_example">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/modelEndpointName"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:importantForAutofill="no"
+                            android:inputType="text"
+                            android:singleLine="true"
+                            android:imeOptions="actionNext" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/notify_space_md"
+                        android:hint="@string/endpoint_form_url"
+                        app:helperText="@string/endpoint_form_url_help"
                         app:startIconDrawable="@drawable/ic_link">
 
                         <com.google.android.material.textfield.TextInputEditText
@@ -72,7 +70,8 @@
                             android:saveEnabled="false"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:inputType="textUri"
+                            android:inputType="textUri|textNoSuggestions"
+                            android:imeOptions="actionNext|flagNoPersonalizedLearning"
                             android:maxLines="2"
                             android:importantForAutofill="no" />
                     </com.google.android.material.textfield.TextInputLayout>
@@ -81,7 +80,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:hint="API Key"
+                        android:hint="@string/endpoint_form_key"
                         app:endIconMode="password_toggle"
                         app:startIconDrawable="@drawable/ic_key">
 
@@ -96,31 +95,33 @@
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <include layout="@layout/model_key_options" />
+                    <CheckBox
+                        android:id="@+id/deviceModelKeyless"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:saveEnabled="false"
+                        android:text="@string/device_model_keyless"
+                        android:visibility="gone" />
 
                     <com.google.android.material.textfield.TextInputLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:hint="当前模型">
+                        android:hint="@string/endpoint_form_model"
+                        app:placeholderText="@string/endpoint_form_model_hint">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/modelEndpointModel"
                             android:saveEnabled="false"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:inputType="text"
+                            android:inputType="text|textNoSuggestions"
                             android:singleLine="true" />
                     </com.google.android.material.textfield.TextInputLayout>
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/modelEndpointTaskModels"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="@string/model_task_bindings"
-                        app:icon="@drawable/ic_tune" />
-
                     <LinearLayout
+                        android:id="@+id/modelEndpointActions"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="16dp"
@@ -132,7 +133,9 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="测试连接"
+                            android:minHeight="@dimen/notify_touch_target_min"
+                            android:paddingHorizontal="@dimen/notify_space_sm"
+                            android:text="@string/endpoint_form_test"
                             app:icon="@drawable/ic_network_check" />
 
                         <com.google.android.material.button.MaterialButton
@@ -141,7 +144,9 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
                             android:layout_weight="1"
-                            android:text="检索模型"
+                            android:minHeight="@dimen/notify_touch_target_min"
+                            android:paddingHorizontal="@dimen/notify_space_sm"
+                            android:text="@string/endpoint_form_discover"
                             app:icon="@drawable/ic_search" />
                     </LinearLayout>
 
@@ -175,11 +180,21 @@
             <include layout="@layout/model_capability_form" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/modelEndpointSave"
+                android:id="@+id/modelEndpointTaskModels"
+                style="@style/Widget.Notify.SettingsAction"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="@dimen/notify_settings_action_height"
-                android:text="保存设置" />
+                android:text="@string/endpoint_form_save_tasks"
+                app:icon="@drawable/ic_tune" />
         </LinearLayout>
     </ScrollView>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/modelEndpointSave"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="@dimen/notify_page_inset"
+        android:layout_marginVertical="@dimen/notify_space_sm"
+        android:minHeight="@dimen/notify_settings_action_height"
+        android:text="@string/endpoint_form_save" />
 </LinearLayout>

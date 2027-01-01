@@ -1,0 +1,17 @@
+<resources>
+    <string name="chat_service_model_label">%1$s · %2$s</string>
+    <string name="chat_service_local">内置模型（仅文本）</string>
+    <string name="chat_service_unavailable">重新选择模型</string>
+    <string name="chat_service_stale">此对话的模型配置已失效。请重新选择模型。</string>
+    <string name="chat_service_missing">请先在对话顶部选择模型或添加服务。</string>
+    <string name="chat_service_image">所选模型未明确启用图片输入。请换用支持对话中图片的模型。</string>
+    <string name="chat_service_file">所选模型未明确启用文件输入。请换用支持对话中文件的模型。</string>
+    <string name="chat_service_pick">选择模型</string>
+    <string name="chat_service_chat">当前对话的模型</string>
+    <string name="chat_service_manage">管理模型与服务</string>
+    <string name="chat_service_search">搜索模型或配置名称</string>
+    <string name="chat_service_follow">跟随默认模型</string>
+    <string name="chat_service_empty">还没有可选模型</string>
+    <string name="chat_service_add">添加模型服务</string>
+    <string name="chat_service_none">没有匹配的模型</string>
+</resources>

@@ -98,8 +98,12 @@ class TextInputIntegrationTest {
             val expected = (1..55).map { seedItem("Existing $it", "2028-01-01T00:00:00.000Z") }.toMutableSet()
             seedItem("Expired", "2026-01-01T00:00:00.000Z")
             seedItem("Done", "2028-01-01T00:00:00.000Z", done = true)
-            (1..31).forEach { graph.profiles.insert("Fact $it", 0.9, "test", null, NOW - 32 + it) }
-            val pending = graph.profiles.propose("Unconfirmed", 0.8, "test", null, NOW)
+            // Relevance is checked before exposure. Match every retained input, including the pending fact.
+            val topics = "confirmed interview connection malformed"
+            (1..31).forEach {
+                graph.profiles.insert("Fact $it", 0.9, "test", null, NOW - 32 + it, description = topics)
+            }
+            val pending = graph.profiles.propose("Unconfirmed", 0.8, "test", null, NOW, description = topics)
             assertTrue(pending > 0)
 
             var genericCalls = 0
@@ -194,7 +198,7 @@ class TextInputIntegrationTest {
     @Test
     fun confirmedAudioUsesSharedContextAndPersistsOnlyAfterPreview() = runBlocking {
         db.execSQL("INSERT INTO item(type,title,due,created_at) VALUES('memo','Existing audio context','2028-01-01T00:00:00.000Z','2027-01-01T00:00:00.000Z')")
-        profiles.insert("Confirmed audio context", 0.9, "test", null, NOW)
+        profiles.insert("Confirmed audio context", 0.9, "test", null, NOW, profileKey = "transcript")
         val clock = FixedClock(NOW)
         val calls = mutableListOf<String>()
         val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
@@ -283,7 +287,8 @@ class TextInputIntegrationTest {
             put("due", "2028-01-01T00:00:00.000Z")
             put("created_at", "2027-01-01T00:00:00.000Z")
         })
-        profiles.insert("Existing profile fact", 0.9, "test", null, NOW)
+        profiles.insert("Existing profile fact", 0.9, "test", null, NOW, profileKey = "confirmed")
+        profiles.insert("Unrelated private detail", 0.9, "test", null, NOW)
         var calls = 0
         val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
             override suspend fun complete(system: String, user: String, timeoutMs: Long): String {
@@ -294,6 +299,7 @@ class TextInputIntegrationTest {
                 assertEquals(1, effective.length())
                 assertEquals(existing, effective.getJSONObject(0).getLong("id"))
                 assertTrue(prompt.contains("Existing profile fact"))
+                assertTrue(!prompt.contains("Unrelated private detail"))
                 assertTrue(prompt.contains("Confirmed page $calls"))
                 if (calls == 1) {
                     return """{"action":"create","confidence":0.9,"reason":"PDF","title":"First chunk","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""
@@ -330,7 +336,8 @@ class TextInputIntegrationTest {
             put("due", "2028-01-01T00:00:00.000Z")
             put("created_at", "2027-01-01T00:00:00.000Z")
         })
-        profiles.insert("Existing profile fact", 0.9, "test", null, NOW)
+        profiles.insert("Existing profile fact", 0.9, "test", null, NOW, profileKey = "confirmed")
+        profiles.insert("Unrelated private detail", 0.9, "test", null, NOW)
         val confirmedText = "Confirmed and edited meeting notes"
         val documentUri = "content://test.documents/private.docx"
         val coordinator = AnalysisCoordinator(items, profiles, object : LlmClient {
@@ -338,6 +345,7 @@ class TextInputIntegrationTest {
                 val effective = org.json.JSONArray(user.substringAfter(AnalysisPrompt.EFFECTIVE_SECTION).substringAfter('\n').substringBefore('\n'))
                 assertEquals(existing, effective.getJSONObject(0).getLong("id"))
                 assertTrue(user.contains("Existing profile fact"))
+                assertTrue(!user.contains("Unrelated private detail"))
                 assertEquals(confirmedText, user.substringAfter("正文：\n"))
                 assertTrue(!user.contains(documentUri))
                 return """{"action":"create","confidence":0.9,"reason":"meeting","title":"Document meeting","due_text":"2027-05-01T14:00:00.000Z","type":"schedule"}"""

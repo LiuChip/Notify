@@ -28,9 +28,12 @@ data class ChatTransportLimits(
         require(requestBytes > 0 && multimodalRequestBytes > 0 && responseBytes in 1..streamBytes && streamBytes < Long.MAX_VALUE)
     }
 
-    /** The envelope already contains the system prompt and tool schemas. Keep a contiguous
-     * suffix of whole user turns so an assistant call cannot be separated from its results. */
-    internal fun encode(payload: JSONObject, messages: List<LlmMessage>, capabilities: ProviderCapabilities = ProviderCapabilities()): String {
+    /** Interactive conversations require every turn. Other workloads may retain a contiguous
+     * suffix of whole turns, without separating an assistant call from its results. */
+    internal fun encode(
+        payload: JSONObject, messages: List<LlmMessage>, capabilities: ProviderCapabilities = ProviderCapabilities(),
+        requireFullHistory: Boolean = false,
+    ): String {
         val rows = payload.getJSONArray("messages")
         val files = messages.flatMap { it.attachments }
         if (files.size > 8 || files.sumOf { it.bytes.size.toLong() } > 8L * 1024 * 1024) requestTooLarge()
@@ -61,6 +64,9 @@ data class ChatTransportLimits(
             }
             kept.addFirst(row)
             if (message.role == "user" || index == 0) start = index
+        }
+        if (requireFullHistory && start != 0) {
+            throw LlmException("完整对话超出模型上下文或请求大小限制。", kind = LlmException.Kind.LIMIT, contextOverflow = true)
         }
         if (start == messages.size) {
             if (tokensLeft < 0) {

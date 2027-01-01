@@ -10,12 +10,16 @@ internal class ModelProvider(
     private val preferences: SharedPreferences,
     private val localRuntime: LocalRuntime,
     private val credentials: ModelCredentials = ModelCredentials(),
+    private val services: ModelServices? = null,
 ) {
     fun createClient(
         purpose: String = "general",
         onUsage: ((ModelUsageReport) -> Unit)? = null,
+        selected: ServiceModel? = null,
+        requireLocal: Boolean = false,
     ): OpenAiCompatibleClient {
-        val values = preferences.all
+        check(services != null || (selected == null && !requireLocal))
+        val values = services?.snapshot(purpose, selected, requireLocal) ?: preferences.all
         val bindings = ModelBindingStore(preferences)
         val selection = bindings.selection(purpose, values)
         if (selection.source == ModelBindingStore.Source.INVALID) {
@@ -36,12 +40,12 @@ internal class ModelProvider(
             )
         }
 
-        // Stop the local server as soon as the saved selection is cloud, not on a later request.
-        localRuntime.stop()
+        // An explicit task or conversation must not interrupt the active built-in model.
+        if (services?.localEnabled != true) localRuntime.stop()
         fun required(key: String): String = (values[key] as? String)?.trim()?.takeIf(String::isNotEmpty)
             ?: throw LlmException("云端 API 缺少配置：$key", kind = LlmException.Kind.CONFIGURATION)
         val endpoint = required(AiOptionsActivity.KEY_API_URL)
-        val apiKey = credentials.read(values, ModelCredentials.Slot.TEXT)
+        val apiKey = credentials.requestKey(values, ModelCredentials.Slot.TEXT)
             ?: throw LlmException(
                 if (ModelCredentials.SEALED in values) "无法读取已保存的密钥，请解锁设备或重新配置"
                 else "云端 API 缺少配置：${AiOptionsActivity.KEY_API_KEY}",
@@ -49,10 +53,14 @@ internal class ModelProvider(
             )
         val primary = required(AiOptionsActivity.KEY_MODEL_NAME)
         val identity = bindings.fingerprint(values)
+        val model = selected?.model ?: selection.model
         return OpenAiCompatibleClient(
-            endpoint, apiKey, selection.model,
-            capabilities = if (selection.model == primary) ModelCapabilitiesStore(preferences).resolve(values)
-                else bindings.capabilities(purpose, values),
+            endpoint, apiKey, model,
+            capabilities = when {
+                model == primary -> ModelCapabilitiesStore(preferences).resolve(values)
+                selected != null -> ModelServices.catalogCapabilities(values, model)
+                else -> bindings.capabilities(purpose, values)
+            },
             callPurpose = purpose,
             onUsage = onUsage,
             onModelUnavailable = if (selection.source == ModelBindingStore.Source.EXPLICIT) {
@@ -68,10 +76,13 @@ internal class ModelProvider(
             context: Context,
             purpose: String = "general",
             onUsage: ((ModelUsageReport) -> Unit)? = null,
+            selected: ServiceModel? = null,
+            requireLocal: Boolean = false,
         ): OpenAiCompatibleClient = ModelProvider(
             context.getSharedPreferences(AiOptionsActivity.PREFS_NAME, Context.MODE_PRIVATE),
             AndroidLocalRuntime(context.applicationContext),
-        ).createClient(purpose, onUsage)
+            services = ModelServices(context),
+        ).createClient(purpose, onUsage, selected, requireLocal)
     }
 }
 

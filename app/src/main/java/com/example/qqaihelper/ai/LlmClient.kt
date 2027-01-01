@@ -11,6 +11,7 @@ class LlmException(
     val httpCode: Int? = null,
     val timeoutStage: TimeoutStage? = null,
     val unsupported: Unsupported? = null,
+    val contextOverflow: Boolean = false,
 ) : Exception(message, cause) {
     enum class Kind { CONFIGURATION, NETWORK, TIMEOUT, RESPONSE, LIMIT, ATTACHMENT, CAPABILITY }
     enum class Unsupported { TEXT, TOOLS, DIALECT }

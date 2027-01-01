@@ -4,15 +4,17 @@ import android.app.Application
 import android.database.sqlite.SQLiteException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.qqaihelper.AiOptionsActivity
+import com.example.qqaihelper.R
 import com.example.qqaihelper.ai.DecisionParseException
 import com.example.qqaihelper.ai.LlmException
 import com.example.qqaihelper.ai.LlmClient
 import com.example.qqaihelper.ai.LlmMessage
 import com.example.qqaihelper.ai.LlmAttachment
-import com.example.qqaihelper.ai.OpenAiCompatibleClient
+import com.example.qqaihelper.ai.ModelProvider
+import com.example.qqaihelper.ai.ServiceModel
 import com.example.qqaihelper.agent.ChatAgentLoop
 import com.example.qqaihelper.agent.ChatCapabilities
+import com.example.qqaihelper.agent.ChatCapability
 import com.example.qqaihelper.agent.ChatWorkspace
 import com.example.qqaihelper.agent.ChatToolPolicy
 import com.example.qqaihelper.agent.CreateScheduleTool
@@ -55,11 +57,10 @@ class ConversationViewModel(
     private val applier: DecisionApplier? = null,
     private val clock: Clock = AppGraph.SystemClock,
     private val graph: AppGraph? = null,
-    private val clientFactory: () -> LlmClient = {
-        OpenAiCompatibleClient.from(application, "agent_chat", graph?.modelUsageReporter())
-    },
+    private val clientFactory: (() -> LlmClient)? = null,
 ) : AndroidViewModel(application) {
     private val attachmentStore = AttachmentStore(application)
+    private val models = ConversationModels(application)
     data class State(
         val sessions: List<ConversationSession> = emptyList(),
         val sessionId: String? = null,
@@ -201,7 +202,10 @@ class ConversationViewModel(
     fun deleteConversation(id: String) {
         if (mutableState.value.sending || mutableState.value.importing) return
         viewModelScope.launch(Dispatchers.IO) {
-            if (store.deleteSession(id)) workspace(id).clear()
+            if (store.deleteSession(id)) {
+                models.forget(id)
+                workspace(id).clear()
+            }
             attachmentStore.clearOrphans(store.referencedAttachmentIds())
             val sessions = store.sessions()
             val currentId = mutableState.value.sessionId
@@ -217,22 +221,61 @@ class ConversationViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val expired = store.sessions()
             val next = store.clearAllAndCreateSession()
-            expired.forEach { workspace(it.id).clear() }
+            expired.forEach {
+                models.forget(it.id)
+                workspace(it.id).clear()
+            }
             attachmentStore.clearOrphans(store.referencedAttachmentIds())
             publish(next)
         }
     }
 
     fun refreshModelName() {
-        mutableState.value = mutableState.value.copy(modelName = savedModelName())
+        val session = state.value.sessionId ?: return
+        val label = models.resolve(session).label
+        mutableState.update { if (it.sessionId == session) it.copy(modelName = label) else it }
     }
 
-    fun selectModel(model: String) {
-        val normalized = model.trim()
-        if (normalized.isEmpty()) return
-        getApplication<Application>().getSharedPreferences(AiOptionsActivity.PREFS_NAME, 0)
-            .edit().putString(AiOptionsActivity.KEY_MODEL_NAME, normalized).apply()
-        mutableState.value = mutableState.value.copy(modelName = normalized)
+    internal fun currentModel(session: String) = models.resolve(session)
+
+    internal fun selectModel(session: String, model: ServiceModel?) {
+        if (session != state.value.sessionId) return
+        val accepted = models.select(session, model)
+        val label = models.resolve(session).label
+        mutableState.update {
+            if (it.sessionId == session) it.copy(
+                modelName = label,
+                error = if (accepted) null else getApplication<Application>().getString(R.string.chat_service_stale),
+            ) else it
+        }
+    }
+
+    // Freeze this turn before the first suspension, including for edited messages.
+    private fun prepareModel(current: State, files: List<ConversationAttachmentRef>, through: Long? = null): ConversationModels.Choice? {
+        val choice = models.resolve(current.sessionId ?: return null)
+        val app = getApplication<Application>()
+        if (choice.unavailable || (choice.model == null && !choice.local && clientFactory == null)) {
+            val reason = if (choice.unavailable) R.string.chat_service_stale else R.string.chat_service_missing
+            mutableState.update { it.copy(modelName = choice.label, error = app.getString(reason)) }
+            return null
+        }
+        val capabilities = models.capabilities(choice)
+        val history = current.messages.asSequence().filter { through == null || it.id <= through }
+            .flatMap { it.attachments.asSequence() }
+        // Include prior turns in the request budget. On an edit only the retained prefix matters.
+        val combined = (files.asSequence() + history).take(AttachmentStore.MAX_COUNT + 1).toList()
+        if (combined.size > AttachmentStore.MAX_COUNT || combined.any { it.size !in 1..AttachmentStore.MAX_BYTES } ||
+            combined.sumOf { it.size } > AttachmentStore.MAX_BYTES) {
+            mutableState.update { it.copy(error = app.getString(R.string.chat_history_attachment_limit)) }
+            return null
+        }
+        val unsupported = combined.firstOrNull { !capabilities.supports(it.mimeType) }
+        if (unsupported != null) {
+            val reason = if (unsupported.mimeType.startsWith("image/")) R.string.chat_service_image else R.string.chat_service_file
+            mutableState.update { it.copy(error = app.getString(reason)) }
+            return null
+        }
+        return choice
     }
 
     fun send(
@@ -243,25 +286,9 @@ class ConversationViewModel(
         val clean = text.trim()
         val current = mutableState.value
         if ((clean.isEmpty() && attachment == null && attachments.isEmpty()) || current.loading || current.importing || current.sending || current.recoverableRun != null) return false
-        if (attachments.size > AttachmentStore.MAX_COUNT || attachments.any { it.size !in 1..AttachmentStore.MAX_BYTES } ||
-            attachments.sumOf { it.size } > AttachmentStore.MAX_BYTES) {
-            mutableState.update { it.copy(error = AttachmentStore.LIMIT_MESSAGE) }
-            return false
-        }
-        val prefs = getApplication<Application>().getSharedPreferences(AiOptionsActivity.PREFS_NAME, 0)
-        val selectedCapabilities = if (prefs.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)) {
-            com.example.qqaihelper.ai.ProviderCapabilities.TEXT_ONLY
-        } else {
-            com.example.qqaihelper.ai.ModelCapabilitiesStore(prefs).resolve()
-        }
-        val unsupported = attachments.firstOrNull { !selectedCapabilities.supports(it.mimeType) }
-        if (unsupported != null) {
-            val kind = if (unsupported.mimeType.startsWith("image/")) "图片" else "文件"
-            mutableState.update { it.copy(error = "当前主模型未明确启用 $kind 输入能力。请到模型端点设置核对服务商协议后再发送。附件仍保留在输入框。") }
-            return false
-        }
         val sessionId = current.sessionId ?: return false
-        launchSending { generateTurn(sessionId, clean, attachment, attachments, existingUserId = null) }
+        val model = prepareModel(current, attachments) ?: return false
+        launchSending { generateTurn(sessionId, clean, attachment, attachments, model, existingUserId = null) }
         return true
     }
 
@@ -295,7 +322,10 @@ class ConversationViewModel(
     /** Edits in place, removes dependent later turns, and regenerates against that same user turn. */
     fun editAndResend(messageId: Long, text: String) {
         val clean = text.trim()
-        if (clean.isEmpty() || state.value.sending || state.value.importing || state.value.recoverableRun != null) return
+        val current = state.value
+        if (clean.isEmpty() || current.sending || current.importing || current.recoverableRun != null) return
+        if (current.messages.none { it.id == messageId && it.role == ConversationStore.ROLE_USER }) return
+        val model = prepareModel(current, emptyList(), messageId) ?: return
         launchSending {
             val sessionId = withContext(Dispatchers.IO) { store.editUserAndTrim(messageId, clean) }
                 ?: return@launchSending
@@ -307,7 +337,7 @@ class ConversationViewModel(
             val attachment = editedMessage.attachmentName?.let { name ->
                 ConversationAttachment(name, editedMessage.attachmentContent.orEmpty())
             }
-            generateTurn(sessionId, clean, attachment, editedMessage.attachments, existingUserId = messageId)
+            generateTurn(sessionId, clean, attachment, editedMessage.attachments, model, existingUserId = messageId)
         }
     }
 
@@ -327,11 +357,46 @@ class ConversationViewModel(
         }
     }
 
+    /** ToolHistory.decode validates call/result pairing. Keep that pairing when a batch
+     * mixes schedule operations with private file, terminal or program tools. */
+    private fun historyReceipts(raw: String): List<LlmMessage> = buildList {
+        val rows = ToolHistory.decode(raw)
+        var cursor = 0
+        while (cursor < rows.size) {
+            val assistant = rows[cursor++]
+            val calls = mutableListOf<ToolCall>()
+            val receipts = mutableListOf<LlmMessage>()
+            for (call in assistant.toolCalls) {
+                val receipt = rows[cursor++]
+                when (ChatCapability.byName[call.name]) {
+                    ChatCapability.CREATE, ChatCapability.QUERY, ChatCapability.EDIT,
+                    ChatCapability.REMINDERS, ChatCapability.AVAILABILITY -> if (!toolPolicy.permits(call.name)) continue
+                    else -> continue
+                }
+                val result = runCatching { JSONObject(receipt.content) }.getOrNull() ?: continue
+                if (result.opt("status") !is String || result.opt("message") !is String) continue
+                // Never include query rows, previous model commentary or raw workspace data.
+                val create = call.name == CreateScheduleTool.NAME
+                result.keys().asSequence().filterNot { key ->
+                    key == "status" || key == "message" || (create && key in listOf("item_id", "draft_id"))
+                }.toList().forEach(result::remove)
+                calls += if (create && result.getString("status") in listOf("created", "draft")) call
+                    else call.copy(arguments = "{}")
+                receipts += receipt.copy(content = result.toString())
+            }
+            if (calls.isNotEmpty()) {
+                add(assistant.copy(content = "", toolCalls = calls))
+                addAll(receipts)
+            }
+        }
+    }
+
     private suspend fun generateTurn(
         sessionId: String,
         text: String,
         attachment: ConversationAttachment?,
         attachments: List<ConversationAttachmentRef>,
+        model: ConversationModels.Choice,
         existingUserId: Long?,
     ) {
         val historyBefore = withContext(Dispatchers.IO) { store.messages(sessionId) }
@@ -373,7 +438,7 @@ class ConversationViewModel(
         appendAgentEvent(AgentTranscriptStore.Kind.USER_MESSAGE, "本地用户消息已记录")
         appendAgentEvent(AgentTranscriptStore.Kind.ASSISTANT_MESSAGE, "Agent 对话轮次已开始")
 
-        val modelName = mutableState.value.modelName.ifBlank { "当前模型" }
+        val modelName = model.label.ifBlank { "当前模型" }
         val output = StringBuilder()
         val transcript = mutableListOf<LlmMessage>()
         val receipts = linkedSetOf<String>()
@@ -384,8 +449,7 @@ class ConversationViewModel(
         }
         try {
             val conversation = withContext(Dispatchers.IO) {
-                store.messages(sessionId).filter { it.id <= userId }.takeLast(MAX_HISTORY_MESSAGES)
-                    .dropWhile { it.role != ConversationStore.ROLE_USER }
+                (historyBefore.filter { it.id < userId } + userMessage)
                     .flatMap { message ->
                         val content = if (message.attachmentName == null) message.content else
                             "${message.content}\n\n[用户附加文件：${message.attachmentName}]\n${message.attachmentContent.orEmpty()}"
@@ -397,11 +461,8 @@ class ConversationViewModel(
                             }
                             LlmAttachment(reference.name, reference.mimeType, bytes)
                         }
-                        // Do not replay old files, generated code, program output or queries in later requests.
-                        val tools = if (!answerOnly && toolPolicy.creationEnabled) {
-                            ToolHistory.decode(message.toolHistory).takeIf { batch ->
-                                batch.all { row -> row.toolCalls.all { it.name == CreateScheduleTool.NAME } }
-                            }.orEmpty()
+                        val tools = if (message.role == ConversationStore.ROLE_ASSISTANT && message.toolHistory != "[]") {
+                            historyReceipts(message.toolHistory)
                         } else emptyList()
                         tools + LlmMessage(message.role, content, attachments = parts)
                     }
@@ -439,7 +500,11 @@ class ConversationViewModel(
                             }
                         }
                     }.firstOrNull() ?: false
-                ChatAgentLoop(clientFactory(), catalog, proposalPending).run(
+                val client = clientFactory?.invoke() ?: ModelProvider.from(
+                    getApplication<Application>(), "agent_chat", graph?.modelUsageReporter(),
+                    model.model, requireLocal = model.local,
+                )
+                ChatAgentLoop(client, catalog, proposalPending).run(
                     system, conversation, FIRST_CONTENT_TIMEOUT_MS,
                     onModelRequest = { round, tools ->
                         checkpointAgentRun(AgentRunStore.Status.WAITING_MODEL, "round=${round + 1}")
@@ -524,8 +589,12 @@ class ConversationViewModel(
         } catch (failure: Exception) {
             processEvents.add("模型请求失败")
             // Never replace a committed receipt with an ambiguous timeout or partial model answer.
-            val fallback = if (receipts.isEmpty()) scheduleFailureMessage(failure)
-                else receipts.joinToString("\n\n") + "\n\n模型未完成后续回答，以上为应用的实际执行结果。"
+            val fallback = when {
+                receipts.isEmpty() -> scheduleFailureMessage(failure)
+                failure is LlmException && failure.contextOverflow ->
+                    receipts.joinToString("\n\n") + "\n\n" + scheduleFailureMessage(failure)
+                else -> receipts.joinToString("\n\n") + "\n\n模型未完成后续回答，以上为应用的实际执行结果。"
+            }
             withContext(Dispatchers.IO) {
                 checkpoint(fallback, complete = true)
                 val runStatus = if (toolCallAwaitingResult) AgentRunStore.Status.RECOVERABLE else AgentRunStore.Status.FAILED
@@ -560,9 +629,11 @@ class ConversationViewModel(
     }
 
     private fun updateAssistantInMemory(id: Long, content: String, events: List<String>) {
-        mutableState.value = mutableState.value.copy(messages = mutableState.value.messages.map { message ->
-            if (message.id == id) message.copy(content = content, events = events.toList()) else message
-        })
+        mutableState.update { state ->
+            state.copy(messages = state.messages.map { message ->
+                if (message.id == id) message.copy(content = content, events = events.toList()) else message
+            })
+        }
     }
 
     private fun refreshOrCreateSession() {
@@ -582,7 +653,7 @@ class ConversationViewModel(
             sessions = sessions,
             sessionId = session.id,
             messages = messages,
-            modelName = savedModelName(),
+            modelName = models.resolve(session.id).label,
             loading = false,
             error = null,
             recoverableRun = recoverableRun, pendingFiles = pendingFiles,
@@ -593,9 +664,11 @@ class ConversationViewModel(
         val (messages, recoverableRun) = loadMessagesAndRecovery(sessionId)
         val sessions = withContext(Dispatchers.IO) { store.sessions() }
         val pendingFiles = withContext(Dispatchers.IO) { store.pending(sessionId) }
-        mutableState.value = mutableState.value.copy(
-            sessions = sessions, sessionId = sessionId, messages = messages, recoverableRun = recoverableRun, pendingFiles = pendingFiles,
-        )
+        mutableState.update { current ->
+            if (current.sessionId != sessionId) current else current.copy(
+                sessions = sessions, messages = messages, recoverableRun = recoverableRun, pendingFiles = pendingFiles,
+            )
+        }
     }
 
     private suspend fun loadMessagesAndRecovery(sessionId: String): Pair<List<ConversationMessage>, AgentRunStore.Run?> =
@@ -632,12 +705,6 @@ class ConversationViewModel(
             messages to interrupted
         }
 
-    private fun savedModelName(): String {
-        val prefs = getApplication<Application>().getSharedPreferences(AiOptionsActivity.PREFS_NAME, 0)
-        if (prefs.getBoolean(AiOptionsActivity.KEY_LOCAL_MODEL_ENABLED, false)) return "本地模型（仅文本）"
-        return prefs.getString(AiOptionsActivity.KEY_MODEL_NAME, "").orEmpty()
-    }
-
     override fun onCleared() {
         sendJob?.cancel()
         store.close()
@@ -648,7 +715,6 @@ class ConversationViewModel(
 
     companion object {
         const val FIRST_CONTENT_TIMEOUT_MS = 120_000L
-        const val MAX_HISTORY_MESSAGES = 24
         val SYSTEM_PROMPT = """
             你是 Notify 中的中文助手，擅长理解、归纳和整理日程与待办。
               由你决定是否发起真实的 function tool_calls。若已提供 create_schedule，用户直接陈述有明确日期的新安排、活动通知或要求添加时，即使没说“添加”，也应调用 create_schedule，不要只复述。用户补充缺失信息时结合上下文判断。find_free_slots 和 check_schedule_conflicts 只是只读查询。展示查询所得候选后，必须等用户明确选择并接受其中一项，再调用 confirm_schedule_proposal 请求对精确内容逐项确认。用户接受“查看时间”不等于同意创建。查询后不得直接调用 create_schedule。
@@ -682,7 +748,9 @@ internal fun scheduleFailureMessage(error: Exception): String = when (error) {
             LlmException.TimeoutStage.TOTAL -> "模型请求总时间超限，未写入日程。请缩短请求或切换模型。"
             LlmException.TimeoutStage.FIRST_OUTPUT, null -> "等待模型首个输出超时，未写入日程。请稍后重试或切换模型。"
         }
-        LlmException.Kind.LIMIT -> "模型请求或响应超过大小限制，未写入日程。请缩短对话或减小附件。"
+        LlmException.Kind.LIMIT -> if (error.contextOverflow) {
+            "当前模型无法容纳完整对话历史，本次请求未发送。请切换到上下文更长的模型，或新建对话。"
+        } else "模型请求或响应超过大小限制，未写入日程。请缩短对话或减小附件。"
         LlmException.Kind.ATTACHMENT -> error.message ?: "附件不可用，请移除后重新选择。"
         LlmException.Kind.NETWORK -> "模型连接失败，未写入日程。请检查网络和端点地址。"
         LlmException.Kind.RESPONSE -> when (val code = error.httpCode) {
