@@ -81,7 +81,7 @@ def commit_proposal(connection, transaction_id, lifecycle_id, operations, rows, 
                 "afterChildren": _children(connection, event_id),
             }
             affected.update(row[0] for row in connection.execute(
-                "SELECT id FROM item WHERE event_id=? AND type='task'", (event_id,)))
+                "SELECT id FROM item WHERE event_id=? AND type IN ('task','schedule')", (event_id,)))
         for seq, (operation, inverse) in enumerate(zip(decoded, inverses), 1):
             kind = operation["kind"]
             if kind in ("Attach", "SoftDelete"):

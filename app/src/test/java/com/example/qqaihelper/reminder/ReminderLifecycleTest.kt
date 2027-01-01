@@ -69,6 +69,23 @@ class ReminderLifecycleTest {
         )
     }
 
+    @Test fun organizerRecoveryResumesAnEligiblePausedReminderWithoutDuplicatingIt() {
+        val id = task()
+        val custom = ReminderStore.list(db, id).single { it.explicit }
+        db.beginTransaction()
+        try {
+            db.execSQL("UPDATE reminder SET status='paused' WHERE id=?", arrayOf(custom.id))
+            ReminderRecoveryStore.recordRestore(db, setOf(id))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        assertEquals(true, ReminderRecoveryWorker.drain(context, graph.helper))
+        assertEquals(custom, ReminderStore.list(db, id).single { it.explicit })
+        assertNotNull(alarm(custom))
+        assertEquals(false, ReminderRecoveryStore.hasPending(db))
+    }
+
     @Test fun deletingAndRestoringReconcilesBothKindsOfAlarm() {
         val itemId = task()
         val scheduler = ReminderScheduler(context)

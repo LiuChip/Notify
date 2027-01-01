@@ -139,10 +139,10 @@ internal class ScheduleItemAdapter(
             note.text = item.content?.trim()?.takeIf { it.isNotBlank() && it != item.title }
             note.visibility = if (note.text.isEmpty()) View.GONE else View.VISIBLE
             done.contentDescription = done.context.getString(R.string.schedule_task_done_named, item.title)
-            due.text = item.allDayLabel() ?: item.dueAt?.let { text ->
+            due.text = item.allDayLabel() ?: (item.nextOccurrence ?: item.dueAt)?.let { text ->
                 runCatching {
                     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                        .format(Date.from(Instant.parse(item.nextOccurrence ?: text)))
+                        .format(Date.from(Instant.parse(text)))
                 }.getOrDefault(text)
             }.orEmpty()
             due.visibility = if (due.text.isEmpty()) View.GONE else View.VISIBLE

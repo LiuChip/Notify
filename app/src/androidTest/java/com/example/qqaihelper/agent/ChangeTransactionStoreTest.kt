@@ -197,6 +197,7 @@ class ChangeTransactionStoreTest {
             put("title", title)
             put("type", "task")
             put("due", futureDue)
+            put("due_at", futureDue)
             put("created_at", createdAt)
             put("event_id", eventId)
         })

@@ -66,11 +66,17 @@ internal fun ChatCapabilities.scheduleTools(): List<AgentTool> {
                         .put("sort_order", child.sortOrder).put("deadline", child.dueAt ?: JSONObject.NULL)
                 }))
         },
-        function("update_schedule", "先查询 item_id。经用户确认后，仅修改指定字段。只改开始日期、钟点或全天活动结束日期时，其余时间字段保持不变。",
+        function("update_schedule", "先查询 item_id。经用户确认后仅修改指定字段。只改提醒时先查 list_reminders，传 reminder_at 和对应的 reminder_id，不传日程时间。",
             id("item_id"), field("title", required = false), field("content", required = false),
             field("done", required = false, type = "boolean"), field("start_date", "YYYY-MM-DD", false),
-            field("start_time", "HH:mm", false), field("end_date", "YYYY-MM-DD，含当天", false)) {
-            edit(it, zone, delete = false)
+            field("start_time", "HH:mm", false), field("end_date", "YYYY-MM-DD，含当天", false),
+            field("reminder_id", "原提醒编号，多条待触发提醒时必填", false, "integer"),
+            field("reminder_at", "只替换已有提醒的带时区 ISO-8601 时间，不与其他修改混用", false)) { args ->
+            if (args.has("reminder_at")) replaceScheduleReminder(args)
+            else {
+                require(!args.has("reminder_id"))
+                edit(args, zone, delete = false)
+            }
         },
         function("delete_schedule", "先查询 item_id。经用户确认后软删除这一条日程或待办，不能批量删除。", id("item_id")) {
             edit(it, zone, delete = true)
@@ -118,19 +124,41 @@ internal fun ChatCapabilities.reminderTools(): List<AgentTool> {
                 graph.items.get(row.itemId) == item && ReminderStore.get(db, reminderId) == row &&
                     ReminderStore.cancel(db, reminderId)
             }
-            if (canceled) ReminderScheduler(graph.appContextValue).reconcile(row.itemId)
+            if (canceled) ReminderScheduler(graph.appContextValue).reconcile(db, row.itemId)
             receipt(if (canceled) "canceled" else "unchanged", if (canceled) "提醒已取消。" else "提醒状态已变化，未操作。")
                 .put("reminder_id", reminderId)
         }
     )
 }
 
-private suspend fun ChatCapabilities.scheduleReminder(args: JSONObject, old: ReminderStore.Reminder?): JSONObject {
+private val REMINDER_TIME_FIELDS = setOf("item_id", "reminder_id", "reminder_at")
+
+/** Resolve an item-scoped update to the same approval and replacement path as update_reminder. */
+private suspend fun ChatCapabilities.replaceScheduleReminder(args: JSONObject): JSONObject {
+    policy.require("update_reminder", RunPhase.CHAT)
+    if (args.keys().asSequence().any { it !in REMINDER_TIME_FIELDS }) {
+        return receipt("invalid_arguments", "请将提醒时间与日程字段分开修改，本次未执行。")
+    }
+    val itemId = args.getLong("item_id")
+    val candidates = ReminderStore.list(graph.helper.readableDatabase, itemId).filter { it.status == "scheduled" }
+    val old = when {
+        args.has("reminder_id") -> candidates.singleOrNull { it.id == args.getLong("reminder_id") }
+        candidates.size > 1 -> return unavailable("此事项有多条提醒，请先用 list_reminders 查询并让用户指定 reminder_id。")
+        else -> candidates.singleOrNull()
+    } ?: return unavailable("未找到该事项对应的待触发提醒，请重新查询。")
+    return scheduleReminder(args, old, args.getString("reminder_at"))
+}
+
+private suspend fun ChatCapabilities.scheduleReminder(
+    args: JSONObject,
+    old: ReminderStore.Reminder?,
+    triggerAt: String = args.getString("trigger_at"),
+): JSONObject {
     val db = graph.helper.writableDatabase
     val itemId = old?.itemId ?: args.getLong("item_id")
     val item = graph.items.get(itemId)?.takeIf { ReminderStore.eligible(db, itemId) }
         ?: return unavailable("仅可为未完成且未归档的待办或日程设置提醒。")
-    val instant = java.time.OffsetDateTime.parse(args.getString("trigger_at")).toInstant()
+    val instant = java.time.OffsetDateTime.parse(triggerAt).toInstant()
     require(instant.toEpochMilli() > graph.clock.now())
     val local = instant.atZone(ZoneId.systemDefault())
     val recurrence = when (val rule = args.optional("recurrence")) {
@@ -141,9 +169,16 @@ private suspend fun ChatCapabilities.scheduleReminder(args: JSONObject, old: Rem
     val label = args.optional("label")?.also { require(it.length <= 256) } ?: old?.label
     val spec = ReminderStore.Spec(ScheduleTime.iso(instant.toEpochMilli()), label, recurrence,
         recurrence?.let { local.toLocalTime().toString() })
+    if (old != null && old.triggerAt == spec.triggerAt && old.label == label && old.recurrenceRule == recurrence) {
+        return receipt("unchanged", "提醒没有变化。").put("reminder_id", old.id)
+    }
     val summary = buildString {
         append(item.title)
-        if (old != null) append("\n原提醒 #${old.id}：${old.triggerAt}，替换后无法直接撤销。")
+        if (old != null) {
+            val previous = Instant.parse(old.triggerAt).atZone(local.zone)
+            append("\n原提醒 #${old.id}：$previous，替换后无法直接撤销。")
+            append("\n事项时间不变：${item.timeLabel(local.zone)}")
+        }
         append("\n新提醒：$local")
         label?.let { append("\n标签：$it") }
         recurrence?.let { append("\n循环：$it") }
@@ -163,13 +198,16 @@ private suspend fun ChatCapabilities.scheduleReminder(args: JSONObject, old: Rem
     val scheduler = ReminderScheduler(graph.appContextValue)
     val result = try {
         if (old != null) scheduler.cancelReminder(old)
-        scheduler.reconcileReminder(reminderId)
+        scheduler.reconcileReminder(db, reminderId)
     } catch (_: RuntimeException) {
         ReminderStore.markFailed(db, reminderId)
         return receipt("failed", if (old != null) "原提醒已取消，新提醒调度失败，请重新设置。" else "系统调度失败，请检查提醒权限。")
             .put("reminder_id", reminderId)
     }
-    if (result == ReminderScheduler.Result.NOT_SCHEDULED) return receipt("unchanged", "提醒状态已发生变化，未调度。")
+    if (result == ReminderScheduler.Result.NOT_SCHEDULED) {
+        return receipt("changed", "提醒已保存，但状态随后发生变化，未安排系统提醒。请重新查询。")
+            .put("reminder_id", reminderId)
+    }
     val exact = result == ReminderScheduler.Result.EXACT
     return receipt("scheduled", if (exact) "已设置提醒。" else "已设置近似提醒，系统未允许精确闹钟，可能延迟。")
         .put("precision", if (exact) "exact" else "inexact")
@@ -181,7 +219,9 @@ private suspend fun ChatCapabilities.scheduleReminder(args: JSONObject, old: Rem
 private fun ChatCapabilities.date(value: String): LocalDate = LocalDate.parse(value).also { require(it.year in 1..9998) }
 
 private fun date(value: String) = LocalDate.parse(value).also { require(it.year in 1..9998) }
-private fun Item.timeLabel(zone: ZoneId) = allDayLabel(zone) ?: dueAt?.let { Instant.parse(nextOccurrence ?: it).atZone(zone).toLocalDateTime().toString() } ?: "无截止时间"
+private fun Item.timeLabel(zone: ZoneId) = allDayLabel(zone)
+    ?: (nextOccurrence ?: dueAt)?.let { Instant.parse(it).atZone(zone).toLocalDateTime().toString() }
+    ?: "无截止时间"
 private fun Item.preview(zone: ZoneId) = "#$id $title\n${timeLabel(zone)} · ${if (done) "已完成" else "未完成"}\n${content.orEmpty()}"
 
 private suspend fun ChatCapabilities.edit(args: JSONObject, zone: ZoneId, delete: Boolean): JSONObject {

@@ -318,6 +318,23 @@ class ScheduleViewModelTest {
     }
 
     @Test
+    fun dateFilterAndResultOrderFollowTheNextOccurrence() {
+        val start = FUTURE + TimeUnit.DAYS.toMillis(7)
+        val later = ScheduleTime.iso(start + 1)
+        graph.items.create(item("Weekly", null).copy(
+            nextOccurrence = later, rrule = "FREQ=DAILY;INTERVAL=7"
+        ), NOW)
+        graph.items.create(item("First", null).copy(
+            due = ScheduleTime.iso(start), dueAt = ScheduleTime.iso(start)
+        ), NOW)
+
+        viewModel.filterDates(start, start + 2)
+        assertEquals(listOf("First", "Weekly"), awaitState().searchResults?.map { it.title })
+        viewModel.filterDates(FUTURE, start)
+        awaitCondition { viewModel.uiState.value?.searchResults?.isEmpty() == true }
+    }
+
+    @Test
     fun dateFilterUsesInclusiveStartAndExclusiveEnd() {
         val end = FUTURE + TimeUnit.DAYS.toMillis(1)
         graph.items.create(item("Before", null).copy(due = ScheduleTime.iso(FUTURE - 1), dueAt = ScheduleTime.iso(FUTURE - 1)), NOW)

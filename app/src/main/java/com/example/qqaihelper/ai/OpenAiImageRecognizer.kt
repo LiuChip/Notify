@@ -9,9 +9,9 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -97,6 +97,7 @@ class OpenAiImageRecognizer internal constructor(
     baseClient: OkHttpClient,
     private val firstOutputTimeoutMillis: Long = AnalysisCoordinator.FIRST_CONTENT_TIMEOUT_MS,
     private val onUsage: ((ModelUsageReport) -> Unit)? = null,
+    private val idleTimeoutMillis: Long = 120_000L,
 ) : ImageRecognizer {
     constructor(endpoint: ImageEndpoint) : this(endpoint, DEFAULT_CLIENT)
     constructor(endpoint: ImageEndpoint, onUsage: (ModelUsageReport) -> Unit) :
@@ -119,19 +120,29 @@ class OpenAiImageRecognizer internal constructor(
         }
         val usage = ModelUsageCapture(endpoint.requestModel, "image_recognition", false, onUsage)
         return usage.track {
-            // The deadline belongs to the first model output, not the whole transcription.
-            // On timeout structured cancellation reaches the same one-shot HTTP call as user cancel.
+            // Only model output renews the deadline. Timeout cancels the same HTTP call as user cancellation.
             coroutineScope {
-                val started = CompletableDeferred<Unit>()
-                val result = async { execute(request, usage) { started.complete(Unit) } }
-                withTimeoutOrNull(firstOutputTimeoutMillis) { started.await() }
-                    ?: throw ImageRecognitionException(Reason.TIMEOUT)
+                val progress = Channel<Unit>(Channel.CONFLATED)
+                val result = async {
+                    try {
+                        execute(request, usage) { progress.trySend(Unit) }
+                    } finally {
+                        progress.close()
+                    }
+                }
+                var timeout = firstOutputTimeoutMillis
+                while (true) {
+                    val signal = withTimeoutOrNull(timeout) { progress.receiveCatching() }
+                        ?: throw ImageRecognitionException(Reason.TIMEOUT)
+                    if (signal.isClosed) break
+                    timeout = idleTimeoutMillis
+                }
                 result.await()
             }
         }
     }
 
-    private suspend fun execute(request: Request, usage: ModelUsageCapture, firstOutput: () -> Unit): String =
+    private suspend fun execute(request: Request, usage: ModelUsageCapture, onProgress: () -> Unit): String =
         suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
@@ -143,7 +154,7 @@ class OpenAiImageRecognizer internal constructor(
 
                 override fun onResponse(call: Call, response: Response) {
                     val transcript = try {
-                        response.use { readTranscript(it, usage, firstOutput) }
+                        response.use { readTranscript(it, usage, onProgress) }
                     } catch (e: IOException) {
                         continuation.resumeWithException(sanitizedTransportError(e))
                         return
@@ -175,7 +186,7 @@ class OpenAiImageRecognizer internal constructor(
         }
     }
 
-    private fun readTranscript(response: Response, usage: ModelUsageCapture, firstOutput: () -> Unit): String {
+    private fun readTranscript(response: Response, usage: ModelUsageCapture, onProgress: () -> Unit): String {
         if (!response.isSuccessful) throw ImageRecognitionException(Reason.HTTP_ERROR, response.code)
         val body = response.body ?: invalidResponse()
         val streaming = body.contentType()?.subtype.equals("event-stream", ignoreCase = true)
@@ -187,21 +198,23 @@ class OpenAiImageRecognizer internal constructor(
             override fun read(sink: Buffer, byteCount: Long): Long {
                 val count = super.read(sink, minOf(byteCount, remaining + 1))
                 if (count > remaining) throw ImageRecognitionException(Reason.RESPONSE_TOO_LARGE)
-                if (count > 0) remaining -= count
+                if (count > 0) {
+                    remaining -= count
+                    // Plain JSON has no incremental model frames. Track incoming bytes instead.
+                    if (!streaming) onProgress()
+                }
                 return count
             }
         }.buffer()
         val parsed = if (streaming) {
-            readStream(source, usage, firstOutput)
+            readStream(source, usage, onProgress)
         } else {
-            if (!source.request(1)) invalidResponse()
-            firstOutput()
             parseFrame(source.readUtf8(), streaming = false, usage = usage).text
         }
         return parsed.takeIf { it.isNotBlank() } ?: invalidResponse()
     }
 
-    private fun readStream(source: BufferedSource, usage: ModelUsageCapture, firstOutput: () -> Unit): String {
+    private fun readStream(source: BufferedSource, usage: ModelUsageCapture, onProgress: () -> Unit): String {
         val output = StringBuilder()
         val event = StringBuilder()
         var outputBytes = 0L
@@ -229,7 +242,7 @@ class OpenAiImageRecognizer internal constructor(
                 if (data == "[DONE]") return output.toString()
                 val frame = parseFrame(data, streaming = true, usage = usage)
                 if (stopped && frame.text.isNotEmpty()) invalidResponse()
-                if (frame.thinking || frame.text.isNotEmpty()) firstOutput()
+                if (frame.thinking || frame.text.isNotEmpty()) onProgress()
                 outputBytes += frame.text.toByteArray(Charsets.UTF_8).size
                 if (outputBytes > MAX_RESPONSE_BYTES) throw ImageRecognitionException(Reason.RESPONSE_TOO_LARGE)
                 output.append(frame.text)

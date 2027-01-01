@@ -503,7 +503,7 @@ class SqliteBackup(
         private val EXPECTED_ENTRIES = setOf(MANIFEST_ENTRY, PREFERENCES_ENTRY, DATABASE_ENTRY)
         private val MANIFEST_KEYS = setOf("format", "formatVersion", "databaseVersion")
         internal fun supportsDatabaseVersion(version: Int) =
-            version in setOf(2, 3, 5, 6, 7, 8, 12, 13, ScheduleDbHelper.DATABASE_VERSION)
+            version in setOf(2, 3, 4, 5, 6, 7, 8, 12, 13, ScheduleDbHelper.DATABASE_VERSION)
         private val SAFE_PREFERENCE_KEYS = setOf("schedule_enabled", "schedule_start", "schedule_end")
         private val AUTOINCREMENT_TABLES = setOf(
             "event", "item", "draft", "profile", "tool", "change_transaction", "audit_log", "change_operation", "model_usage", "reminder", "item_change_history"

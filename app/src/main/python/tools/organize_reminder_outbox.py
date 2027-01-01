@@ -5,10 +5,12 @@ from uuid import uuid4
 
 _ELIGIBLE_ITEMS = """
     FROM item i LEFT JOIN event e ON e.id = i.event_id
-    WHERE i.id = ? AND i.type = 'task' AND i.done = 0 AND i.deleted_at IS NULL
+    WHERE i.id = ? AND i.type IN ('task', 'schedule') AND i.done = 0 AND i.deleted_at IS NULL
       AND i.merged_into IS NULL AND (e.status IS NULL OR e.status != 'archived')
 """
-_TRIGGER = "COALESCE(i.next_occurrence, i.due)"
+# Match ReminderStore.AUTO_TRIGGER. An undated task's legacy due is only an anchor.
+_TRIGGER = """COALESCE(i.next_occurrence, i.due_at,
+                       CASE WHEN i.type = 'schedule' AND i.due_inferred = 0 THEN i.due END)"""
 
 
 def _request_code(item_id):
@@ -25,20 +27,28 @@ def record_reminder_recovery(connection, item_ids, now):
         raise ValueError("Reminder recovery requires an open transaction")
     ordered_ids = sorted(item_ids)
     for item_id in ordered_ids:
-        # An inexact alarm can still be awaiting delivery after its trigger.
-        if connection.execute(
-            f"""SELECT 1 {_ELIGIBLE_ITEMS} AND EXISTS (
-                    SELECT 1 FROM reminder r WHERE r.item_id = i.id
-                      AND r.status = 'scheduled' AND r.trigger_at = {_TRIGGER}
-                )""",
-            (item_id,),
-        ).fetchone() is not None:
-            continue
-        connection.execute("DELETE FROM reminder WHERE item_id = ?", (item_id,))
+        item = connection.execute(f"SELECT {_TRIGGER} {_ELIGIBLE_ITEMS}", (item_id,)).fetchone()
+        if item is None:
+            connection.execute(
+                "UPDATE reminder SET status='paused' WHERE item_id=? AND explicit=1 AND status='scheduled'",
+                (item_id,),
+            )
+        # Never delete independent reminders or a user's cancellation of a particular deadline.
+        trigger = item[0] if item else None
         connection.execute(
-            f"""INSERT OR REPLACE INTO reminder (item_id, trigger_at, request_code, status)
-                SELECT i.id, {_TRIGGER}, ?, 'scheduled' {_ELIGIBLE_ITEMS} AND {_TRIGGER} >= ?""",
-            (_request_code(item_id), item_id, now),
+            "DELETE FROM reminder WHERE item_id=? AND explicit=0 AND status!='canceled' AND trigger_at IS NOT ?",
+            (item_id, trigger),
+        )
+        if trigger is None or trigger < now or connection.execute(
+            "SELECT 1 FROM reminder WHERE item_id=? AND explicit=0 AND trigger_at=?", (item_id, trigger)
+        ).fetchone():
+            continue
+        code = _request_code(item_id)
+        while connection.execute("SELECT 1 FROM reminder WHERE request_code=?", (code,)).fetchone():
+            code = code + 1 if code < 2147483647 else -2147483648
+        connection.execute(
+            "INSERT INTO reminder (item_id, trigger_at, request_code) VALUES (?, ?, ?)",
+            (item_id, trigger, code),
         )
     # Mirror ReminderRecoveryStore: no foreign key, since a removed task can
     # still have a platform alarm that the Android worker needs to cancel.

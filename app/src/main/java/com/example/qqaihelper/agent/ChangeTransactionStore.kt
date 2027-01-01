@@ -316,7 +316,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 EventArchiveRefresher.refresh(db,eventId,System.currentTimeMillis())
                 val after = rowJson(db,"event",eventId) ?: return@forEach
                 eventChanges.put(eventId.toString(),JSONObject().put("before",before).put("after",after).put("beforeChildren",JSONArray(touchedEventChildrenBefore[eventId].orEmpty().toList())).put("afterChildren",JSONArray(itemIdsForEvent(db,eventId).toList())))
-                affectedItems += taskIdsForEvent(db,eventId)
+                affectedItems += reminderItemIdsForEvent(db,eventId)
             }
             for ((seq, inv, op) in db.rawQuery("SELECT seq,inverse_args,forward_args FROM change_operation WHERE transaction_id=? ORDER BY seq", arrayOf(tid)).use { c -> buildList { while(c.moveToNext()) add(Triple(c.getInt(0),JSONObject(c.getString(1)),decode(c.getString(2)))) } }) {
                 when(op) {
@@ -449,7 +449,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
                 val id = eventIds.next().toLong()
                 if (id !in createdEventIds) {
                     replaceRow(db, "event", eventUndo.getJSONObject(id.toString()).getJSONObject("before"))
-                    affected += taskIdsForEvent(db, id)
+                    affected += reminderItemIdsForEvent(db, id)
                 }
             }
             refreshTouchedReminders(db,affected)
@@ -471,7 +471,15 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
             }
             is ChangeOperation.CreateItem -> {
                 val eventId = resolveEvent(op.eventRef, staged)
-                val id = db.insertOrThrow("item", null, ContentValues().apply { put("title", op.title); if (eventId == null) putNull("event_id") else put("event_id", eventId); put("type", "task"); put("due", op.due); put("created_at", op.createdAt); put("ai_created", 1) })
+                val id = db.insertOrThrow("item", null, ContentValues().apply {
+                    put("title", op.title)
+                    put("event_id", eventId)
+                    put("type", "task")
+                    put("due", op.due)
+                    put("due_at", op.due)
+                    put("created_at", op.createdAt)
+                    put("ai_created", 1)
+                })
                 affected += id; eventId?.let(touchedEvents::add); inverse.put("createdItemId", id).put("afterItem", rowJson(db, "item", id))
             }
             is ChangeOperation.Attach -> {
@@ -635,7 +643,7 @@ class ChangeTransactionStore(private val helper: SQLiteOpenHelper) : AutoCloseab
     private fun nullableString(j:JSONObject,key:String):String?=if(!j.has(key)||j.isNull(key))null else j.getString(key)
     private fun replaceRow(db:SQLiteDatabase,table:String,row:JSONObject){val values=ContentValues();val keys=row.keys();while(keys.hasNext()){val key=keys.next();val v=row.get(key);when(v){JSONObject.NULL->values.putNull(key);is Number->values.put(key,v.toLong());is Boolean->values.put(key,if(v)1 else 0);else->values.put(key,v.toString())}};check(db.update(table,values,"id=?",arrayOf(row.getLong("id").toString()))==1)}
     private fun itemIdsForEvent(db:SQLiteDatabase,eventId:Long):Set<Long> = db.rawQuery("SELECT id FROM item WHERE event_id=?",arrayOf(eventId.toString())).use{c->buildSet{while(c.moveToNext())add(c.getLong(0))}}
-    private fun taskIdsForEvent(db:SQLiteDatabase,eventId:Long):Set<Long> = db.rawQuery("SELECT id FROM item WHERE event_id=? AND type='task'",arrayOf(eventId.toString())).use{c->buildSet{while(c.moveToNext())add(c.getLong(0))}}
+    private fun reminderItemIdsForEvent(db:SQLiteDatabase,eventId:Long):Set<Long> = db.rawQuery("SELECT id FROM item WHERE event_id=? AND type IN ('task','schedule')",arrayOf(eventId.toString())).use{c->buildSet{while(c.moveToNext())add(c.getLong(0))}}
     private fun refreshTouchedReminders(db: SQLiteDatabase, ids: Set<Long>) {
         if (ids.isEmpty()) return
         check(db.inTransaction())

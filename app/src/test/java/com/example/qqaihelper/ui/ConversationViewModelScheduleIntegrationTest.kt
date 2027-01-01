@@ -18,6 +18,8 @@ import com.example.qqaihelper.data.AppGraph
 import com.example.qqaihelper.data.Clock
 import com.example.qqaihelper.data.ConversationStore
 import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.ScheduleTime
+import com.example.qqaihelper.reminder.ReminderStore
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -102,6 +104,43 @@ class ConversationViewModelScheduleIntegrationTest {
         send("谢谢")
         assertEquals(batch, client.calls.last().subList(1, 3))
         assertEquals(1, graph.items.queryEffective(now).size)
+    }
+
+    @Test fun reminderOnlyUpdateIsConfirmedAndReturnedToTheSameConversation() {
+        val policy = ChatToolPolicy(context)
+        for (group in listOf(ChatCapability.EDIT, ChatCapability.REMINDERS)) {
+            policy.setEnabled(group, true)
+            client.expectedTools += group.tools
+        }
+        shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        client.next = listOf(ToolCall("meeting", "create_schedule",
+            """{"title":"开会","start_date":"2099-12-20","start_time":"15:00"}"""))
+        send("2099 年 12 月 20 日 15:00 开会")
+        val meeting = graph.items.queryEffective(now).single()
+        val db = graph.helper.writableDatabase
+        val due = ScheduleTime.epoch(meeting.due)
+        val oldId = ReminderStore.create(db, meeting.id, ReminderStore.Spec(
+            ScheduleTime.iso(due - TimeUnit.MINUTES.toMillis(10)), "带材料"
+        ))
+        val newTime = ScheduleTime.iso(due - TimeUnit.MINUTES.toMillis(30))
+        val args = JSONObject().put("item_id", meeting.id).put("reminder_id", oldId).put("reminder_at", newTime)
+        client.next = listOf(ToolCall("replace", "update_schedule", args.toString()))
+        client.answer = "提醒已改为 14:30"
+        assertTrue(viewModel.send("只把开会前 14:50 的提醒改到 14:30"))
+        await { viewModel.approval.value != null }
+        val request = checkNotNull(viewModel.approval.value)
+        assertTrue(request.summary.contains("14:50") && request.summary.contains("14:30"))
+        assertEquals("scheduled", ReminderStore.get(db, oldId)?.status)
+        request.decision.complete(true)
+        await { !viewModel.state.value.sending }
+        val receipt = JSONObject(client.calls.last().last().content)
+        assertEquals(receipt.toString(), "scheduled", receipt.getString("status"))
+        assertEquals(newTime, receipt.getString("trigger_at"))
+        assertEquals("带材料", ReminderStore.get(db, receipt.getLong("reminder_id"))?.label)
+        assertEquals("canceled", ReminderStore.get(db, oldId)?.status)
+        assertEquals(meeting, graph.items.get(meeting.id))
+        assertEquals(client.answer, store.messages(checkNotNull(viewModel.state.value.sessionId)).last().content)
     }
 
     @Test fun interruptedRunShowsRecoveryNoticeAndRequiresReviewBeforeAnotherTurn() {

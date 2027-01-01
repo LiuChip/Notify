@@ -105,7 +105,7 @@ class ReminderRecoveryTest {
         SqliteBackup(context, helper).restore(ByteArrayInputStream(export()))
         assertEquals(false, ReminderRecoveryStore.drain(db) { error("First install failed") })
         val elapsed = com.example.qqaihelper.data.ScheduleTime.iso(System.currentTimeMillis() - 1000)
-        db.execSQL("UPDATE item SET due = ? WHERE id = ?", arrayOf<Any>(elapsed, id))
+        db.execSQL("UPDATE item SET due = ?, due_at = ? WHERE id = ?", arrayOf<Any>(elapsed, elapsed, id))
         db.execSQL("UPDATE reminder SET trigger_at = ? WHERE item_id = ?", arrayOf<Any>(elapsed, id))
 
         val alarmContext = object : ContextWrapper(context) {
@@ -135,6 +135,7 @@ class ReminderRecoveryTest {
             put("title", title)
             put("type", "task")
             put("due", FUTURE)
+            put("due_at", FUTURE)
             put("created_at", FUTURE)
         }
     )

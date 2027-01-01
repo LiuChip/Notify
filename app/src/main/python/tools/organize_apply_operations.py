@@ -110,8 +110,8 @@ def apply_operation(
     if kind == "CreateItem":
         event_id = _resolve_event(op.get("eventRef"), staged)
         item_id = conn.execute(
-            "INSERT INTO item(title,event_id,type,due,created_at,ai_created) VALUES(?,?,'task',?,?,1)",
-            (op["title"], event_id, op["due"], op["createdAt"]),
+            "INSERT INTO item(title,event_id,type,due,due_at,created_at,ai_created) VALUES(?,?,'task',?,?,?,1)",
+            (op["title"], event_id, op["due"], op["due"], op["createdAt"]),
         ).lastrowid
         inverse = {"createdItemId": item_id, "afterItem": _row(conn, _ITEM, item_id)}
         affected.add(item_id)

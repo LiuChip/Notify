@@ -8,6 +8,8 @@ import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.reminder.ReminderStore
 import com.example.qqaihelper.tools.ToolRepository
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -89,7 +91,7 @@ class ChatCapabilitiesTest {
         assertEquals(setOf("title", "type", "start_date", "start_time", "end_date", "reminder_at", "reminder_frequency", "content", "confidence"), createSchedule)
         val updateSchedule = JSONObject(described.single { it.name == "update_schedule" }.arguments)
             .getJSONObject("properties").keys().asSequence().toSet()
-        assertEquals(setOf("item_id", "title", "content", "done", "start_date", "start_time", "end_date"), updateSchedule)
+        assertEquals(setOf("item_id", "title", "content", "done", "start_date", "start_time", "end_date", "reminder_id", "reminder_at"), updateSchedule)
         val createReminder = JSONObject(described.single { it.name == "create_reminder" }.arguments)
             .getJSONObject("properties").keys().asSequence().toSet()
         assertEquals(setOf("item_id", "trigger_at", "label", "recurrence"), createReminder)
@@ -228,6 +230,121 @@ class ChatCapabilitiesTest {
         assertEquals("2099-12-14 至 2099-12-30", graph.items.get(id)?.dueRaw)
         assertEquals("invalid_arguments", call("update_schedule", "item_id" to id, "end_date" to "2099-12-01").getString("status"))
         assertEquals(1, prompts.size)
+    }
+
+    @Test fun scheduleQueryFiltersAndOrdersByTheDisplayedOccurrence() = runBlocking {
+        val create = CreateScheduleTool(graph.decisionApplier, graph.clock, "日程")
+        val recurringId = create.execute(JSONObject(
+            """{"title":"重复检查","start_date":"2099-12-10","start_time":"00:00"}"""
+        )).getLong("item_id")
+        val nextDate = LocalDate.parse("2099-12-17")
+        val next = nextDate.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val recurring = checkNotNull(graph.items.get(recurringId))
+        graph.items.update(
+            recurring.copy(nextOccurrence = ScheduleTime.iso(next), rrule = "FREQ=DAILY;INTERVAL=7"), graph.clock.now()
+        )
+        val earlierId = create.execute(JSONObject(
+            """{"title":"提前检查","start_date":"2099-12-16","start_time":"12:00"}"""
+        )).getLong("item_id")
+        val laterId = create.execute(JSONObject(
+            """{"title":"普通检查","start_date":"2099-12-17","start_time":"12:00"}"""
+        )).getLong("item_id")
+
+        val original = call("query_schedule", "start_date" to "2099-12-10", "end_date" to "2099-12-16").getJSONArray("items")
+        assertEquals(1, original.length())
+        assertEquals(earlierId, original.getJSONObject(0).getLong("item_id"))
+
+        val matching = call("query_schedule", "start_date" to nextDate.toString(), "end_date" to nextDate.toString())
+        val items = matching.getJSONArray("items")
+        assertEquals(2, items.length())
+        assertEquals(recurringId, items.getJSONObject(0).getLong("item_id"))
+        assertEquals("2099-12-17T00:00", items.getJSONObject(0).getString("time"))
+        assertEquals(laterId, items.getJSONObject(1).getLong("item_id"))
+
+        val sorted = call("query_schedule").getJSONArray("items")
+        assertEquals(listOf(earlierId, recurringId, laterId), (0 until sorted.length()).map {
+            sorted.getJSONObject(it).getLong("item_id")
+        })
+    }
+
+    @Test fun scheduleQueryFindsAllDayWindowWhenItsEndIsOutsideTheSelectedDates() = runBlocking {
+        val result = CreateScheduleTool(graph.decisionApplier, graph.clock, "假期").execute(
+            JSONObject("""{"title":"假期","start_date":"2099-12-14","end_date":"2099-12-31"}"""))
+        val matching = call("query_schedule", "start_date" to "2099-12-17", "end_date" to "2099-12-17")
+        val items = matching.getJSONArray("items")
+        assertEquals(1, items.length())
+        assertEquals(result.getLong("item_id"), items.getJSONObject(0).getLong("item_id"))
+        assertEquals("2099-12-14 至 2099-12-31", items.getJSONObject(0).getString("time"))
+    }
+
+    @Test fun updateScheduleCanReplaceOnlyTheReminder() = runBlocking {
+        org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val itemId = CreateScheduleTool(graph.decisionApplier, graph.clock, "开会").execute(
+            JSONObject("""{"title":"开会","start_date":"2099-12-20","start_time":"15:00"}""")
+        ).getLong("item_id")
+        val db = graph.helper.readableDatabase
+        val item = graph.items.get(itemId)
+        val old = ReminderStore.list(db, itemId).single()
+        val result = call("update_schedule", "item_id" to itemId, "reminder_at" to "2099-12-20T14:30:00+08:00")
+        assertEquals("scheduled", result.getString("status"))
+        assertEquals("canceled", ReminderStore.get(db, old.id)?.status)
+        assertEquals(item, graph.items.get(itemId))
+        val updated = ReminderStore.list(db, itemId).single { it.status == "scheduled" }
+        assertEquals("2099-12-20T06:30:00.000Z", updated.triggerAt)
+        assertEquals(1, prompts.size)
+    }
+
+    @Test fun scopedReminderUpdateRejectsAmbiguityAndRetainsTheSelectedRule() = runBlocking {
+        org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val itemId = CreateScheduleTool(graph.decisionApplier, graph.clock, "开会").execute(
+            JSONObject("""{"title":"开会","start_date":"2099-12-20","start_time":"15:00"}""")
+        ).getLong("item_id")
+        val db = graph.helper.writableDatabase
+        val auto = ReminderStore.list(db, itemId).single()
+        val custom = ReminderStore.create(db, itemId, ReminderStore.Spec(
+            "2099-12-20T14:50:00.000Z", "材料", "FREQ=DAILY", "14:50"
+        ))
+        val original = ReminderStore.list(db, itemId)
+        suspend fun change(vararg fields: Pair<String, Any>) = call(
+            "update_schedule", "item_id" to itemId, "reminder_at" to "2099-12-20T14:30:00Z", *fields
+        )
+        assertEquals("unavailable", change().getString("status"))
+        assertEquals("unavailable", change("reminder_id" to custom + 1).getString("status"))
+        assertEquals("invalid_arguments", change("reminder_id" to custom, "title" to "修改").getString("status"))
+        assertTrue(prompts.isEmpty())
+        assertEquals(original, ReminderStore.list(db, itemId))
+
+        val saved = change("reminder_id" to custom)
+        assertEquals("scheduled", saved.getString("status"))
+        val replacement = requireNotNull(ReminderStore.get(db, saved.getLong("reminder_id")))
+        assertEquals("unchanged", change("reminder_id" to replacement.id).getString("status"))
+        assertEquals(1, prompts.size)
+        assertEquals("材料", replacement.label)
+        assertEquals("FREQ=DAILY", replacement.recurrenceRule)
+        assertEquals(auto, ReminderStore.get(db, auto.id))
+        assertEquals("canceled", ReminderStore.get(db, custom)?.status)
+    }
+
+    @Test fun reminderPermissionIsRequiredBeforeAndAfterScheduleUpdateApproval() = runBlocking {
+        val id = CreateScheduleTool(graph.decisionApplier, graph.clock, "会议").execute(
+            JSONObject("""{"title":"会议","start_date":"2099-12-20","start_time":"15:00"}""")
+        ).getLong("item_id")
+        val db = graph.helper.readableDatabase
+        val original = ReminderStore.list(db, id)
+        suspend fun change() = call("update_schedule", "item_id" to id, "reminder_at" to "2099-12-20T14:30:00Z")
+        policy.setEnabled(ChatCapability.REMINDERS, false)
+        assertTrue(runCatching { change() }.exceptionOrNull() is AgentPermissionDenied)
+        assertTrue(prompts.isEmpty())
+        policy.setEnabled(ChatCapability.REMINDERS, true)
+        beforeApproval = { policy.setEnabled(ChatCapability.REMINDERS, false) }
+        assertTrue(runCatching { change() }.exceptionOrNull() is AgentPermissionDenied)
+        policy.setEnabled(ChatCapability.REMINDERS, true)
+        beforeApproval = {}
+        allow = false
+        assertEquals("declined", change().getString("status"))
+        assertEquals(original, ReminderStore.list(db, id))
     }
 
     @Test fun confirmedChangesHaveFreshnessChecksAndSoftDelete() = runBlocking {

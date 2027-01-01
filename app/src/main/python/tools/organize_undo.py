@@ -25,13 +25,11 @@ _RESTORE_EVENT = """UPDATE event SET title=?,category=?,status=?,start_at=?,end_
 
 _ITEM = "SELECT * FROM item WHERE id=?"
 _ITEM_COLUMNS = (
-    'event_id', 'type', 'title', 'due', 'due_inferred', 'due_raw', 'next_occurrence', 'rrule', 'done',
-    'content', 'source_items', 'merged_into', 'deleted_at', 'source_app', 'source_sender',
+    'event_id', 'type', 'title', 'due', 'due_at', 'due_inferred', 'due_raw', 'next_occurrence', 'rrule', 'done',
+    'content', 'source_items', 'merged_into', 'parent_id', 'sort_order', 'deleted_at', 'source_app', 'source_sender',
     'importance', 'ai_created', 'created_at', 'updated_at',
 )
-_RESTORE_ITEM = """UPDATE item SET event_id=?,type=?,title=?,due=?,due_inferred=?,due_raw=?,next_occurrence=?,
-                   rrule=?,done=?,content=?,source_items=?,merged_into=?,deleted_at=?,source_app=?,
-                   source_sender=?,importance=?,ai_created=?,created_at=?,updated_at=? WHERE id=?"""
+_RESTORE_ITEM = "UPDATE item SET " + ",".join(f"{column}=?" for column in _ITEM_COLUMNS) + " WHERE id=?"
 
 
 class _Stale(ValueError):
@@ -97,7 +95,7 @@ def _reverse(connection, operations, now):
         _require(_children(connection, event_id) == set(_ids(snapshot['afterChildren'])))
         _ids(snapshot['beforeChildren'])
         affected.update(row[0] for row in connection.execute(
-            "SELECT id FROM item WHERE event_id=? AND type='task'", (event_id,)))
+            "SELECT id FROM item WHERE event_id=? AND type IN ('task','schedule')", (event_id,)))
 
     # Both producers keep transaction-wide snapshots for Attach, SoftDelete and
     # MergeItem sources. Walking forward selects the final snapshot for each item.

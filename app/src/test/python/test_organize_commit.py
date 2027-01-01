@@ -24,11 +24,11 @@ class OrganizerCommitTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.executescript(';'.join(re.findall(
-            r'CREATE TABLE (?:event|item|reminder|audit_log|change_transaction|change_operation) \(.*?\n\s*\)',
+            r'CREATE TABLE (?:event|item|reminder|audit_log|change_transaction|change_operation) \(\n.*?\n\s*\)',
             re.sub(r'\$\{if \(version >= 3\) .*?\}', ', kind TEXT NOT NULL, undo_token_hash TEXT, lifecycle_id TEXT',
                    helper.read_text()), re.S)))
         self.db.execute("INSERT INTO event(id,title,created_at) VALUES(1,'old',?)", (NOW,))
-        self.db.execute("INSERT INTO item(id,event_id,title,type,due,created_at) VALUES(2,1,'task','task',?,?)", (NOW, NOW))
+        self.db.execute("INSERT INTO item(id,event_id,title,type,due,due_at,created_at) VALUES(2,1,'task','task',?1,?1,?)", (NOW, NOW))
         self.db.execute("INSERT INTO change_transaction(id,kind,lifecycle_id,status,created_at) VALUES('tx','organizer','owner','proposed',?)", (NOW,))
         self.rows = {'event:1': self.row('event', 1), 'item:2': self.row('item', 2)}
 
@@ -76,7 +76,8 @@ class OrganizerCommitTest(unittest.TestCase):
         operations = self.stage({'kind': 'Attach', 'itemId': 2, 'eventRef': None})
 
         self.assertEqual({2}, commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH))
-        self.assertEqual([(2, NOW, 2, 'scheduled')], self.db.execute('SELECT * FROM reminder').fetchall())
+        self.assertEqual([(2, NOW, 2, 'scheduled')], self.db.execute(
+            'SELECT item_id, trigger_at, request_code, status FROM reminder').fetchall())
         self.assertEqual([(2,)], self.db.execute('SELECT item_id FROM reminder_recovery').fetchall())
 
     def test_staged_event_membership_is_captured_for_undo(self):

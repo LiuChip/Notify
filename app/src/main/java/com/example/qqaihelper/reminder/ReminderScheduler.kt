@@ -57,8 +57,10 @@ class ReminderScheduler(private val context: Context) {
 
     enum class Result { EXACT, INEXACT, NOT_SCHEDULED }
 
-    fun reconcileReminder(reminderId: Long): Result = synchronized(RECONCILE_LOCK) {
-        val db = HomeActivity.graphFor(context).helper.readableDatabase
+    fun reconcileReminder(reminderId: Long): Result =
+        reconcileReminder(HomeActivity.graphFor(context).helper.readableDatabase, reminderId)
+
+    internal fun reconcileReminder(db: SQLiteDatabase, reminderId: Long): Result = synchronized(RECONCILE_LOCK) {
         val row = ReminderStore.get(db, reminderId) ?: return@synchronized Result.NOT_SCHEDULED
         val triggerAt = ReminderStore.currentReminderTrigger(db, reminderId)
             ?: return@synchronized Result.NOT_SCHEDULED

@@ -28,11 +28,11 @@ class OrganizerUndoTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.executescript(';'.join(re.findall(
-            r'CREATE TABLE (?:event|item|reminder|audit_log|change_transaction|change_operation) \(.*?\n\s*\)',
+            r'CREATE TABLE (?:event|item|reminder|audit_log|change_transaction|change_operation) \(\n.*?\n\s*\)',
             re.sub(r'\$\{if \(version >= 3\) .*?\}', ', kind TEXT NOT NULL, undo_token_hash TEXT, lifecycle_id TEXT',
                    helper.read_text()), re.S)))
         self.db.execute("INSERT INTO event(id,title,created_at) VALUES(1,'old event',?)", (APPLIED,))
-        self.db.execute("INSERT INTO item(id,event_id,title,type,due,created_at) VALUES(2,1,'task','task',?,?)", (UNDONE, APPLIED))
+        self.db.execute("INSERT INTO item(id,event_id,title,type,due,due_at,created_at) VALUES(2,1,'task','task',?1,?1,?)", (UNDONE, APPLIED))
         self.db.execute("INSERT INTO change_transaction(id,kind,lifecycle_id,status,created_at) VALUES('tx','organizer','owner','proposed',?)", (APPLIED,))
 
     def row(self, table, row_id):
@@ -90,7 +90,7 @@ class OrganizerUndoTest(unittest.TestCase):
     def test_undo_attach_keeps_reopened_task_visible(self):
         self.db.execute("UPDATE event SET status='archived' WHERE id=1")
         self.db.execute("UPDATE item SET done=1 WHERE id=2")
-        self.db.execute("INSERT INTO item(id,title,type,due,created_at) VALUES(3,'incoming','task',?,?)", (UNDONE, APPLIED))
+        self.db.execute("INSERT INTO item(id,title,type,due,due_at,created_at) VALUES(3,'incoming','task',?1,?1,?)", (UNDONE, APPLIED))
         self.commit({'kind': 'Attach', 'itemId': 3, 'eventRef': '1'})
         self.assertEqual('active', self.row('event', 1)['status'])
         # Reopening an untouched child leaves the already-active event row unchanged.
@@ -107,26 +107,29 @@ class OrganizerUndoTest(unittest.TestCase):
 
     def test_undo_recreates_restored_reminders_using_undo_timestamp(self):
         self.db.execute('UPDATE item SET event_id=NULL WHERE id=2')
-        self.db.execute("INSERT INTO item(id,title,type,due,created_at) VALUES(3,'overdue','task',?,?)", (APPLIED, APPLIED))
+        self.db.execute("INSERT INTO item(id,title,type,due,due_at,created_at) VALUES(3,'overdue','task',?1,?1,?)", (APPLIED, APPLIED))
         self.commit({'kind': 'SoftDelete', 'itemId': 2, 'deletedAt': APPLIED},
                     {'kind': 'SoftDelete', 'itemId': 3, 'deletedAt': APPLIED})
 
         self.assertEqual({2, 3}, self.undo())
-        self.assertEqual([(2, UNDONE, 2, 'scheduled')], self.db.execute('SELECT * FROM reminder').fetchall())
+        self.assertEqual([(2, UNDONE, 2, 'scheduled')], self.db.execute(
+            'SELECT item_id, trigger_at, request_code, status FROM reminder').fetchall())
         self.assertEqual([(2,), (3,)], self.db.execute('SELECT item_id FROM reminder_recovery ORDER BY item_id').fetchall())
 
     def test_undo_keeps_event_with_overdue_task_active(self):
-        self.db.execute('UPDATE item SET due=? WHERE id=2', (APPLIED,))
+        self.db.execute('UPDATE item SET due=?1, due_at=?1 WHERE id=2', (APPLIED,))
         self.commit({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new title'})
         self.assertEqual({2}, self.undo())
         self.assertEqual('active', self.row('event', 1)['status'])
 
     def test_undo_recomputes_archive_for_finished_schedule_at_undo_time(self):
-        self.db.execute("UPDATE item SET type='schedule', due=? WHERE id=2", (APPLIED,))
+        self.db.execute("UPDATE item SET type='schedule', due=?1, due_at=?1 WHERE id=2", (APPLIED,))
         self.commit({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new title'})
         self.assertEqual('active', self.row('event', 1)['status'])
 
-        self.assertEqual(set(), self.undo())  # No task reminders to reconcile.
+        # The schedule became ineligible. Cancel its old alarm as part of recovery.
+        self.assertEqual({2}, self.undo())
+        self.assertEqual([], self.db.execute("SELECT id FROM reminder WHERE item_id=2").fetchall())
         self.assertEqual('old event', self.row('event', 1)['title'])
         self.assertEqual('archived', self.row('event', 1)['status'])
 
@@ -166,7 +169,7 @@ class OrganizerUndoTest(unittest.TestCase):
 
     def test_undo_merge_event_restores_source_membership(self):
         self.db.execute("INSERT INTO event(id,title,created_at) VALUES(3,'second event',?)", (APPLIED,))
-        self.db.execute("INSERT INTO item(id,event_id,title,type,due,created_at) VALUES(5,3,'second task','task',?,?)", (UNDONE, APPLIED))
+        self.db.execute("INSERT INTO item(id,event_id,title,type,due,due_at,created_at) VALUES(5,3,'second task','task',?1,?1,?)", (UNDONE, APPLIED))
         before_events = {event_id: self.row('event', event_id) for event_id in (1, 3)}
         before_items = {item_id: self.row('item', item_id) for item_id in (2, 5)}
         self.commit({'kind': 'MergeEvent', 'sourceIds': [1, 3], 'title': 'merged event', 'createdAt': APPLIED})
@@ -178,7 +181,7 @@ class OrganizerUndoTest(unittest.TestCase):
 
     def test_undo_split_restores_merged_event_membership(self):
         self.db.execute("INSERT INTO event(id,title,created_at) VALUES(3,'second event',?)", (APPLIED,))
-        self.db.execute("INSERT INTO item(id,event_id,title,type,due,created_at) VALUES(5,3,'second task','task',?,?)", (APPLIED, APPLIED))
+        self.db.execute("INSERT INTO item(id,event_id,title,type,due,due_at,created_at) VALUES(5,3,'second task','task',?1,?1,?)", (APPLIED, APPLIED))
         self.commit({'kind': 'MergeEvent', 'sourceIds': [1, 3], 'title': 'merged event', 'createdAt': APPLIED})
         self.db.execute("DELETE FROM change_operation WHERE transaction_id='tx'")
         self.db.execute("UPDATE change_transaction SET status='proposed' WHERE id='tx'")
@@ -268,7 +271,7 @@ class OrganizerUndoTest(unittest.TestCase):
     def test_live_membership_change_blocks_entire_undo(self):
         self.commit({'kind': 'CreateEvent', 'title': 'new event', 'createdAt': APPLIED},
                     {'kind': 'Attach', 'itemId': 2, 'eventRef': 'tx:1'})
-        self.db.execute("INSERT INTO item(id,event_id,title,type,due,created_at) VALUES(5,2,'later','task',?,?)", (APPLIED, APPLIED))
+        self.db.execute("INSERT INTO item(id,event_id,title,type,due,due_at,created_at) VALUES(5,2,'later','task',?1,?1,?)", (APPLIED, APPLIED))
         applied = self.row('item', 2)
         outbox = self.db.execute('SELECT * FROM reminder_recovery').fetchall()
         self.assertIsNone(self.undo())
