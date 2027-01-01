@@ -1,258 +1,90 @@
-<?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<ScrollView xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settingsScroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?attr/colorSurface"
-    android:clipToPadding="false"
+    android:background="@color/notify_canvas"
     android:fillViewport="true">
 
     <LinearLayout
+        android:id="@+id/settingsGroups"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="@dimen/notify_page_inset"
-        android:paddingTop="@dimen/notify_space_2xl"
-        android:paddingBottom="@dimen/notify_space_2xl">
+        android:focusableInTouchMode="true"
+        android:paddingHorizontal="16dp"
+        android:paddingBottom="24dp">
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="设置"
+            android:paddingHorizontal="4dp"
+            android:paddingVertical="16dp"
+            android:text="@string/tab_settings"
             android:textAppearance="?attr/textAppearanceHeadlineMedium"
+            android:textColor="@color/notify_ink"
             android:textStyle="bold" />
 
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Notify.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="16dp"
+                android:paddingEnd="4dp">
+
+                <EditText
+                    android:id="@+id/settingsSearch"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@null"
+                    android:drawableStart="@drawable/ic_search"
+                    android:drawablePadding="10dp"
+                    android:drawableTint="@color/notify_muted"
+                    android:hint="@string/hub_search"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:minHeight="48dp"
+                    android:textColor="@color/notify_ink"
+                    android:textColorHint="@color/notify_muted"
+                    android:textSize="16sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    style="@style/Widget.Notify.SettingsAction"
+                    android:id="@+id/settingsSearchClear"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/hub_clear"
+                    android:minHeight="@dimen/notify_touch_target_min"
+                    android:minWidth="@dimen/notify_touch_target_min"
+                    android:gravity="center"
+                    android:padding="0dp"
+                    android:textAlignment="center"
+                    app:icon="@drawable/ic_quick_clear"
+                    app:iconGravity="textStart"
+                    app:iconTint="@color/notify_muted"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <TextView
+            android:id="@+id/settingsNoMatch"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:layout_marginBottom="20dp"
-            android:text="管理模型、个人资料和应用权限"
-            android:textAppearance="?attr/textAppearanceBodyMedium"
-            android:textColor="?attr/colorOnSurfaceVariant" />
-
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="@dimen/notify_card_gap"
-            style="@style/Widget.Notify.Card">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="@dimen/notify_card_padding">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingHorizontal="@dimen/notify_space_sm"
-                    android:paddingTop="@dimen/notify_space_xs"
-                    android:paddingBottom="@dimen/notify_space_sm"
-                    android:text="AI 模型"
-                    android:textAppearance="?attr/textAppearanceTitleSmall"
-                    android:textColor="?attr/colorPrimary"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/modelEndpointSettingsButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:minHeight="60dp"
-                    android:text="@string/model_services_title"
-                    app:icon="@drawable/ic_link"
-                    app:iconGravity="textStart"
-                    />
-
-                <TextView
-                    android:id="@+id/modelProviderSummary"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="56dp"
-                    android:layout_marginBottom="8dp"
-                    android:text="尚未配置模型"
-                    android:textAppearance="?attr/textAppearanceBodySmall"
-                    android:textColor="?attr/colorOnSurfaceVariant" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/localModelSettingsButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="本地模型与插件"
-                    app:icon="@drawable/ic_memory"
-                    app:iconGravity="textStart"
-                    />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/modelUsageSettingsButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/model_usage_title"
-                    app:icon="@drawable/ic_receipt"
-                    app:iconGravity="textStart"
-                    />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="@dimen/notify_card_gap"
-            style="@style/Widget.Notify.Card">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="@dimen/notify_card_padding">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingHorizontal="@dimen/notify_space_sm"
-                    android:paddingTop="@dimen/notify_space_xs"
-                    android:paddingBottom="@dimen/notify_space_sm"
-                    android:text="个人与数据"
-                    android:textAppearance="?attr/textAppearanceTitleSmall"
-                    android:textColor="?attr/colorPrimary"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/profileSettingsButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="个人画像"
-                    app:icon="@drawable/ic_person"
-                    app:iconGravity="textStart"
-                    />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/captureRulesSettingsButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="通知筛选规则"
-                    app:icon="@drawable/ic_filter"
-                    app:iconGravity="textStart"
-                    />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/notificationHistoryButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/notification_history_title"
-                    app:icon="@drawable/ic_receipt"
-                    app:iconGravity="textStart"
-                    />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/recycleBinSettingsButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/recycle_bin_title"
-                    app:icon="@android:drawable/ic_menu_delete"
-                    app:iconGravity="textStart"
-                    />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/logViewerButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="运行日志与诊断"
-                    app:icon="@drawable/ic_receipt"
-                    app:iconGravity="textStart"
-                    />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/applicationBackupButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/app_backup_title"
-                    app:icon="@drawable/ic_receipt"
-                    app:iconGravity="textStart"
-                    />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/legacyMemosButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings_import_legacy_memos"
-                    app:icon="@drawable/ic_receipt"
-                    app:iconGravity="textStart" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/storageUsageButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/storage_usage_title"
-                    app:icon="@drawable/ic_memory"
-                    app:iconGravity="textStart"
-                    />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/icalExchangeButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/ical_title"
-                    app:icon="@drawable/ic_calendar"
-                    app:iconGravity="textStart"
-                    />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            style="@style/Widget.Notify.Card">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="@dimen/notify_card_padding">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingHorizontal="@dimen/notify_space_sm"
-                    android:paddingTop="@dimen/notify_space_xs"
-                    android:paddingBottom="@dimen/notify_space_sm"
-                    android:text="安全"
-                    android:textAppearance="?attr/textAppearanceTitleSmall"
-                    android:textColor="?attr/colorPrimary"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/permissionCenterButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/permission_open_settings_button"
-                    app:icon="@drawable/ic_security"
-                    app:iconGravity="textStart"
-                    />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/securitySettingsButton"
-                    style="@style/Widget.Notify.SettingsAction"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="第三方工具与权限"
-                    app:icon="@drawable/ic_security"
-                    app:iconGravity="textStart"
-                    />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+            android:accessibilityLiveRegion="polite"
+            android:gravity="center"
+            android:paddingVertical="48dp"
+            android:text="@string/hub_empty"
+            android:textColor="@color/notify_muted"
+            android:textSize="16sp"
+            android:visibility="gone" />
     </LinearLayout>
 </ScrollView>

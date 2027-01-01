@@ -16,6 +16,10 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
+import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
@@ -153,11 +157,15 @@ class InputFragment : Fragment() {
         val input = view.findViewById<TextInputEditText>(R.id.inputEditText)
         val button = view.findViewById<MaterialButton>(R.id.analyzeButton)
         val result = view.findViewById<TextView>(R.id.analysisResult)
-        // The result lives below the picker buttons, often outside the initial viewport.
         result.doAfterTextChanged { text ->
-            if (!text.isNullOrBlank()) result.post {
-                result.requestRectangleOnScreen(android.graphics.Rect(0, 0, result.width, result.height))
+            result.isVisible = !text.isNullOrBlank()
+            // Keep the stop control on screen while recording.
+            if (result.isVisible && audioRecorder?.isRecording != true) result.doOnLayout {
+                result.requestRectangleOnScreen(android.graphics.Rect(0, 0, result.width, result.lineHeight * 2))
             }
+        }
+        view.findViewById<View>(R.id.manualInputSecurity).setOnClickListener {
+            startActivity(Intent(requireContext(), SecuritySettingsActivity::class.java))
         }
 
         val appContext = requireContext().applicationContext
@@ -242,7 +250,11 @@ class InputFragment : Fragment() {
             }
         }
         input.doAfterTextChanged { updateControls(view) }
-        button.setOnClickListener { viewModel.analyzeText(input.text?.toString().orEmpty()) }
+        button.setOnClickListener {
+            ViewCompat.getWindowInsetsController(input)?.hide(WindowInsetsCompat.Type.ime())
+            input.clearFocus()
+            viewModel.analyzeText(input.text?.toString().orEmpty())
+        }
         pickDocx.setOnClickListener {
             try {
                 documentPicker.launch(DocumentFormat.pickerMimeTypes())
@@ -266,13 +278,15 @@ class InputFragment : Fragment() {
             updateControls(view)
             result.text = when (state) {
                 is AnalysisState.Loading -> getString(R.string.input_analyzing)
-                is AnalysisState.Success -> "已创建 ${state.itemIds.size} 条"
-                is AnalysisState.Draft -> "已转入草稿"
+                is AnalysisState.Success -> getString(R.string.manual_input_created, state.itemIds.size)
+                is AnalysisState.Draft -> getString(R.string.manual_input_draft)
                 is AnalysisState.DocumentResult -> getString(
                     R.string.batch_analysis_result, state.itemIds.size, state.draftIds.size
                 )
-                is AnalysisState.Ignored -> "已忽略（仅记录审计）"
-                is AnalysisState.Error -> state.message
+                is AnalysisState.Ignored -> getString(R.string.manual_input_ignored)
+                is AnalysisState.Error -> state.message.takeUnless {
+                    it.isBlank() || it == getString(R.string.manual_input_failure_fallback)
+                } ?: getString(R.string.manual_input_failed)
                 else -> ""
             }
         }
@@ -718,13 +732,20 @@ class InputFragment : Fragment() {
     private fun isLoading() = documentJob?.isActive == true || learningJob?.isActive == true || audioJob?.isActive == true || audioRecorder?.isRecording == true ||
         viewModel.state.value is AnalysisState.Loading
 
+    override fun onResume() {
+        super.onResume()
+        view?.let(::updateControls)
+    }
+
     private fun updateControls(root: View) {
         val loading = isLoading()
+        val toolsAllowed = HomeActivity.graphFor(requireContext()).thirdPartyToolPolicy.isEnabled()
+        root.findViewById<View>(R.id.manualInputToolsHint).isVisible = !toolsAllowed
+        root.findViewById<View>(R.id.manualInputSecurity).isEnabled = !loading
         val cameraAvailable = !loading && cameraInput?.pendingName == null
         root.findViewById<MaterialButton>(R.id.pickImageButton).isEnabled = cameraAvailable
         root.findViewById<MaterialButton>(R.id.takeImageButton).isEnabled = cameraAvailable
-        root.findViewById<MaterialButton>(R.id.pickImageToolButton).isEnabled = !loading &&
-            HomeActivity.graphFor(requireContext()).thirdPartyToolPolicy.isEnabled()
+        root.findViewById<MaterialButton>(R.id.pickImageToolButton).isEnabled = !loading && toolsAllowed
         root.findViewById<ProgressBar>(R.id.analysisProgress).visibility = if (loading) View.VISIBLE else View.GONE
         root.findViewById<MaterialButton>(R.id.pickAudioButton).isEnabled = !loading
         root.findViewById<MaterialButton>(R.id.recordAudioButton).apply {
@@ -733,8 +754,9 @@ class InputFragment : Fragment() {
         }
         root.findViewById<MaterialButton>(R.id.importWhisperModelButton).isEnabled = !loading
         root.findViewById<MaterialButton>(R.id.pickDocxButton).isEnabled = !loading
-        root.findViewById<MaterialButton>(R.id.learnDocumentFormatButton).isEnabled =
-            !loading && HomeActivity.graphFor(requireContext()).thirdPartyToolPolicy.isEnabled()
+        root.findViewById<MaterialButton>(R.id.learnDocumentFormatButton).isEnabled = !loading && toolsAllowed
+        root.findViewById<MaterialButton>(R.id.learnDocumentFormatButton).alpha = if (toolsAllowed) 1f else 0.55f
+        root.findViewById<MaterialButton>(R.id.pickImageToolButton).alpha = if (toolsAllowed) 1f else 0.55f
         root.findViewById<MaterialButton>(R.id.analyzeButton).isEnabled = !loading &&
             !root.findViewById<TextInputEditText>(R.id.inputEditText).text.isNullOrBlank()
     }

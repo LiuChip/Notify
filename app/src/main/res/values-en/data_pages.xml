@@ -1,0 +1,26 @@
+<resources>
+    <string name="data_read_error">Could not load. Please try again.</string>
+    <string name="data_save_error">Could not save. Please try again.</string>
+    <string name="data_delete_profile">This fact will be permanently removed from your profile.\n\n%1$s</string>
+    <string name="data_draft_review">Review and edit</string>
+    <string name="data_draft_confirm">Dismiss this draft?</string>
+    <string name="data_draft_confirm_body">This draft will leave the inbox. Your schedule will stay unchanged.</string>
+    <string name="data_draft_details">Original\n%1$s\n\nProposal\n%2$s\n\nReason\n%3$s\n\nYour schedule changes only once you save your edits.</string>
+    <string name="data_draft_new">New</string>
+    <string name="data_draft_update">Update</string>
+    <string name="data_draft_reason">Needs review</string>
+    <string name="data_calendar_selected">Import selected (%1$d)</string>
+    <string name="data_calendar_commit">Import %1$d events, including %2$d with time conflicts?</string>
+    <string name="data_calendar_all_day">All day · %1$s</string>
+    <string name="data_calendar_refresh">Your schedule changed. Check this file for conflicts again.</string>
+    <string name="data_calendar_busy">Processing calendar file…</string>
+    <string name="data_calendar_reopen">Reload file</string>
+    <string name="data_calendar_retry_export">Choose another location</string>
+    <string name="data_calendar_unavailable">Could not open the file picker. Please try again.</string>
+    <string name="data_calendar_import_failed">Import failed. Your selection is still here. Please try again.</string>
+    <string name="data_calendar_export_failed">Could not save the calendar file. Choose a location to try again.</string>
+    <string name="data_calendar_export_expired">Start the export again and choose a destination.</string>
+    <string name="data_calendar_conflict">Time conflict · unchecked by default</string>
+    <string name="data_calendar_choose_another">Choose another file</string>
+    <string name="data_calendar_kept">Could not read the selected file. The previous preview is still shown below.</string>
+</resources>

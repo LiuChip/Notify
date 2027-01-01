@@ -7,16 +7,17 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:background="@drawable/dialog_bg"
-        android:padding="24dp">
+        android:background="@drawable/notify_card_surface"
+        android:padding="16dp">
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:id="@+id/optimizationHeading"
             android:text="@string/opt_dialog_title"
             android:textSize="20sp"
             android:textStyle="bold"
-            android:textColor="#212121"
+            android:textColor="@color/notify_ink"
             android:layout_marginBottom="16dp" />
 
         <Button
@@ -28,7 +29,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#E0E0E0"
+            android:background="@color/notify_divider"
             android:layout_marginTop="20dp"
             android:layout_marginBottom="16dp" />
 
@@ -50,19 +51,22 @@
                     android:text="@string/opt_dialog_keepalive"
                     android:textSize="16sp"
                     android:textStyle="bold"
-                    android:textColor="#212121" />
+                    android:textColor="@color/notify_ink" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="@string/opt_dialog_keepalive_desc"
-                    android:textSize="12sp"
-                    android:textColor="#757575" />
+                    android:textSize="14sp"
+                    android:textColor="@color/notify_muted" />
             </LinearLayout>
 
             <Switch
                 android:id="@+id/switchKeepAlive"
+                android:contentDescription="@string/opt_dialog_keepalive"
+                android:minHeight="48dp"
+                android:minWidth="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
@@ -86,19 +90,22 @@
                     android:text="@string/opt_dialog_pixel"
                     android:textSize="16sp"
                     android:textStyle="bold"
-                    android:textColor="#212121" />
+                    android:textColor="@color/notify_ink" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="@string/opt_dialog_pixel_desc"
-                    android:textSize="12sp"
-                    android:textColor="#757575" />
+                    android:textSize="14sp"
+                    android:textColor="@color/notify_muted" />
             </LinearLayout>
 
             <Switch
                 android:id="@+id/switchPixelWindow"
+                android:contentDescription="@string/opt_dialog_pixel"
+                android:minHeight="48dp"
+                android:minWidth="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
@@ -107,9 +114,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
+            android:id="@+id/optimizationInfo"
             android:text="@string/opt_dialog_hint"
-            android:textSize="12sp"
-            android:textColor="#9E9E9E" />
+            android:textSize="14sp"
+            android:textColor="@color/notify_muted" />
 
     </LinearLayout>
 </ScrollView>

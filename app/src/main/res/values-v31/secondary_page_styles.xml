@@ -1,0 +1,8 @@
+<resources>
+    <style name="NotifySecondaryCard" parent="NotifySecondaryCardBase">
+        <item name="android:clipToOutline">true</item>
+    </style>
+    <style name="ToolsGroup" parent="ToolsGroupBase">
+        <item name="android:clipToOutline">true</item>
+    </style>
+</resources>

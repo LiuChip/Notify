@@ -1,0 +1,11 @@
+<resources>
+    <style name="NotifySecondaryTitle" parent="NotifySecondaryTitleBase">
+        <item name="android:accessibilityHeading">true</item>
+    </style>
+    <style name="NotifySecondarySection" parent="NotifySecondarySectionBase">
+        <item name="android:accessibilityHeading">true</item>
+    </style>
+    <style name="ToolsHeading" parent="ToolsHeadingBase">
+        <item name="android:accessibilityHeading">true</item>
+    </style>
+</resources>

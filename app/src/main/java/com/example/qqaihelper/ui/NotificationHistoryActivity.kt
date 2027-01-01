@@ -2,103 +2,135 @@ package com.example.qqaihelper.ui
 
 import android.content.Intent
 import android.os.Bundle
-import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.RecyclerView
 import com.example.qqaihelper.BaseActivity
 import com.example.qqaihelper.DraftInboxActivity
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
+import com.example.qqaihelper.data.NotificationProcessingStore.Entry
+import com.example.qqaihelper.data.NotificationProcessingStore.Status
 import com.google.android.material.appbar.MaterialToolbar
-import com.example.qqaihelper.data.NotificationProcessingStore
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.FormatStyle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class NotificationHistoryActivity : BaseActivity() {
     private val graph by lazy { HomeActivity.graphFor(this) }
-    private lateinit var rows: LinearLayout
+    private val history = HistoryAdapter()
+    private val retrying = mutableSetOf<String>()
+    private var loadJob: Job? = null
+    private val timestamp by lazy {
+        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+            .withLocale(resources.configuration.locales[0])
+            .withZone(ZoneId.systemDefault())
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_notification_history)
         title = getString(R.string.notification_history_title)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(20))
-        }
-        root.addView(MaterialToolbar(this).apply {
-            title = getString(R.string.notification_history_title)
-            navigationIcon = androidx.appcompat.content.res.AppCompatResources.getDrawable(this@NotificationHistoryActivity, R.drawable.ic_arrow_back)
-            setNavigationOnClickListener { finish() }
-        })
-        root.addView(TextView(this).apply {
-            setText(R.string.notification_history_retention)
-            textSize = 14f
-            setTextColor(resolveColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
-            setPadding(dp(20), dp(4), dp(20), dp(12))
-        })
-        rows = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), 0, dp(20), 0)
-        }
-        root.addView(ScrollView(this).apply { addView(rows) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        findViewById<MaterialToolbar>(R.id.notificationHistoryToolbar).setNavigationOnClickListener { finish() }
+        findViewById<RecyclerView>(R.id.notificationHistoryRows).adapter = history
+    }
+
+    override fun onResume() {
+        super.onResume()
         refresh()
     }
 
     private fun refresh() {
-        rows.removeAllViews()
-        lifecycleScope.launch {
-            val entries = withContext(Dispatchers.IO) { graph.notificationProcessing.listRecent() }
-            if (entries.isEmpty()) {
-                rows.addView(TextView(this@NotificationHistoryActivity).apply {
-                    setText(R.string.notification_history_empty)
-                    setPadding(0, dp(24), 0, dp(12))
-                })
-                return@launch
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch {
+            val (entries, pending) = withContext(Dispatchers.IO) {
+                graph.notificationProcessing.listRecent() to graph.drafts.pendingCount()
             }
-            entries.forEach { entry ->
-                val card = MaterialCardView(this@NotificationHistoryActivity).apply {
-                    radius = dp(16).toFloat()
-                    cardElevation = 0f
-                    setCardBackgroundColor(resolveColor(com.google.android.material.R.attr.colorSurfaceContainerLow))
-                    setOnClickListener { showDetails(entry) }
-                }
-                val content = LinearLayout(this@NotificationHistoryActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(16), dp(12), dp(16), dp(12))
-                }
-                content.addView(TextView(this@NotificationHistoryActivity).apply {
-                    text = "${entry.request.sourceApp ?: getString(R.string.notification_history_title)} · ${statusLabel(entry.status)}"
-                    textSize = 16f
-                    setTextColor(resolveColor(com.google.android.material.R.attr.colorOnSurface))
-                })
-                content.addView(TextView(this@NotificationHistoryActivity).apply {
-                    text = entry.request.rawContent.replace(Regex("\\s+"), " ").take(150)
-                    maxLines = 2
-                    textSize = 14f
-                    setTextColor(resolveColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
-                })
-                content.addView(TextView(this@NotificationHistoryActivity).apply {
-                    text = entry.updatedAt
-                    textSize = 12f
-                    setTextColor(resolveColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
-                })
-                card.addView(content)
-                rows.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-            }
+            history.show(entries, pending)
         }
     }
 
-    private fun showDetails(entry: NotificationProcessingStore.Entry) {
+    private fun openDrafts() = startActivity(Intent(this, DraftInboxActivity::class.java))
+
+    private fun localTime(iso: String): String = try {
+        timestamp.format(Instant.parse(iso))
+    } catch (_: DateTimeParseException) {
+        iso
+    }
+
+    private class Row(view: View) : RecyclerView.ViewHolder(view)
+
+    /** Keep the inbox reachable even if no notification record exists for a manual or chat draft. */
+    private inner class HistoryAdapter : RecyclerView.Adapter<Row>() {
+        private var entries = emptyList<Entry>()
+        private var pendingCount: Int? = null
+
+        fun show(items: List<Entry>, pending: Int) {
+            if (pending == pendingCount && items == entries) return
+            entries = items
+            pendingCount = pending
+            notifyDataSetChanged()
+        }
+
+        override fun getItemCount() = entries.size + 1
+
+        override fun getItemViewType(position: Int) =
+            if (position == 0) R.layout.row_notification_history_header else R.layout.row_notification_history
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            Row(layoutInflater.inflate(viewType, parent, false))
+
+        override fun onBindViewHolder(holder: Row, position: Int) {
+            val row = holder.itemView
+            if (position == 0) {
+                row.findViewById<View>(R.id.notificationHistoryDrafts).setOnClickListener { openDrafts() }
+                row.findViewById<TextView>(R.id.notificationHistoryDraftCount).text = when (val count = pendingCount) {
+                    null -> ""
+                    0 -> getString(R.string.notification_history_no_pending)
+                    else -> getString(R.string.notification_history_pending, count)
+                }
+                row.findViewById<View>(R.id.notificationHistoryEmpty).isVisible = pendingCount != null && entries.isEmpty()
+                row.findViewById<View>(R.id.notificationHistoryInfo).setOnClickListener {
+                    MaterialAlertDialogBuilder(this@NotificationHistoryActivity)
+                        .setTitle(R.string.notification_history_help)
+                        .setMessage(R.string.notification_history_retention)
+                        .setPositiveButton(R.string.notification_history_close, null)
+                        .show()
+                }
+                return
+            }
+            val entry = entries[position - 1]
+            row.findViewById<TextView>(R.id.notificationHistorySource).text =
+                entry.request.sourceApp ?: getString(R.string.notification_history_title)
+            row.findViewById<TextView>(R.id.notificationHistoryPreview).apply {
+                text = entry.request.rawContent.take(150).trim().replace(Regex("\\s+"), " ")
+                isVisible = text.isNotEmpty()
+            }
+            row.findViewById<TextView>(R.id.notificationHistoryStatus).apply {
+                text = "${statusLabel(entry.status)} · ${localTime(entry.updatedAt)}"
+                setTextColor(getColor(if (entry.status == Status.WAITING_CONFIRMATION) R.color.notify_action else R.color.notify_muted))
+            }
+            row.setOnClickListener { showDetails(entry) }
+        }
+    }
+
+    private fun showDetails(entry: Entry) {
         val result = when {
-            entry.itemIds.isNotEmpty() -> entry.itemIds.joinToString(prefix = "事项 ") { "#$it" }
-            entry.draftId != null -> "草稿 #${entry.draftId}"
+            entry.itemIds.isNotEmpty() -> getString(R.string.notification_history_item_ids, entry.itemIds.joinToString { "#$it" })
+            entry.draftId != null -> getString(R.string.notification_history_draft_id, entry.draftId)
             else -> "—"
         }
         val message = getString(
@@ -106,59 +138,56 @@ class NotificationHistoryActivity : BaseActivity() {
             entry.request.sourceApp ?: "—",
             entry.request.sourceSender ?: "—",
             statusLabel(entry.status),
-            entry.updatedAt,
+            localTime(entry.updatedAt),
             result,
             entry.errorKind ?: "—",
             entry.request.rawContent.take(4_000)
         )
-        val retryable = entry.status in setOf(
-            NotificationProcessingStore.Status.FAILED,
-            NotificationProcessingStore.Status.RECOVERABLE,
-            NotificationProcessingStore.Status.WAITING_MODEL
-        )
         val builder = MaterialAlertDialogBuilder(this)
             .setTitle(statusLabel(entry.status))
             .setMessage(message)
-        if (retryable) builder.setPositiveButton(R.string.notification_history_retry) { _, _ -> retry(entry.id) }
-        else builder.setPositiveButton(R.string.notification_history_close, null)
-        if (entry.draftId != null) builder.setNeutralButton(R.string.notification_history_drafts) { _, _ ->
-            startActivity(Intent(this, DraftInboxActivity::class.java))
+        if (entry.status in setOf(Status.FAILED, Status.RECOVERABLE, Status.WAITING_MODEL)) {
+            builder.setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.notification_history_retry) { _, _ -> retry(entry.id) }
+        } else {
+            builder.setPositiveButton(R.string.notification_history_close, null)
+        }
+        if (entry.draftId != null || entry.status == Status.WAITING_CONFIRMATION) {
+            builder.setNeutralButton(R.string.notification_history_drafts) { _, _ -> openDrafts() }
         }
         builder.show()
     }
 
     private fun retry(id: String) {
+        Toast.makeText(this, R.string.notification_history_retrying, Toast.LENGTH_SHORT).show()
+        if (!retrying.add(id)) return
         lifecycleScope.launch {
             try {
-                graph.retryNotification(id, currentCoroutineContext()[kotlinx.coroutines.Job]!!).await()
+                graph.retryNotification(id, coroutineContext.job).await()
                 val status = withContext(Dispatchers.IO) { graph.notificationProcessing.get(id)?.status }
                 Toast.makeText(this@NotificationHistoryActivity, statusLabel(status), Toast.LENGTH_LONG).show()
-            } catch (error: Exception) {
-                Toast.makeText(this@NotificationHistoryActivity, getString(R.string.notification_status_failed), Toast.LENGTH_LONG).show()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(this@NotificationHistoryActivity, R.string.notification_status_failed, Toast.LENGTH_LONG).show()
             } finally {
+                retrying.remove(id)
                 refresh()
             }
         }
     }
 
-    private fun statusLabel(status: NotificationProcessingStore.Status?): String = getString(when (status) {
-        NotificationProcessingStore.Status.FILTERED -> R.string.notification_status_filtered
-        NotificationProcessingStore.Status.QUEUED -> R.string.notification_status_queued
-        NotificationProcessingStore.Status.RUNNING -> R.string.notification_status_running
-        NotificationProcessingStore.Status.WAITING_MODEL -> R.string.notification_status_waiting_model
-        NotificationProcessingStore.Status.WAITING_CONFIRMATION -> R.string.notification_status_waiting_confirmation
-        NotificationProcessingStore.Status.SUCCEEDED -> R.string.notification_status_succeeded
-        NotificationProcessingStore.Status.IGNORED -> R.string.notification_status_ignored
-        NotificationProcessingStore.Status.FAILED -> R.string.notification_status_failed
-        NotificationProcessingStore.Status.RECOVERABLE -> R.string.notification_status_recoverable
-        NotificationProcessingStore.Status.CANCELLED -> R.string.notification_status_cancelled
+    private fun statusLabel(status: Status?): String = getString(when (status) {
+        Status.FILTERED -> R.string.notification_status_filtered
+        Status.QUEUED -> R.string.notification_status_queued
+        Status.RUNNING -> R.string.notification_status_running
+        Status.WAITING_MODEL -> R.string.notification_status_waiting_model
+        Status.WAITING_CONFIRMATION -> R.string.notification_status_waiting_confirmation
+        Status.SUCCEEDED -> R.string.notification_status_succeeded
+        Status.IGNORED -> R.string.notification_status_ignored
+        Status.FAILED -> R.string.notification_status_failed
+        Status.RECOVERABLE -> R.string.notification_status_recoverable
+        Status.CANCELLED -> R.string.notification_status_cancelled
         null -> R.string.notification_status_failed
     })
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    private fun resolveColor(attribute: Int): Int {
-        val typed = obtainStyledAttributes(intArrayOf(attribute))
-        return try { typed.getColor(0, 0) } finally { typed.recycle() }
-    }
 }

@@ -19,6 +19,8 @@ class LogViewerActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_log_viewer)
+        findViewById<android.view.View>(R.id.hubPageBack).setOnClickListener { onBackPressedDispatcher.onBackPressed() }
+        findViewById<android.widget.TextView>(R.id.hubPageTitle).setText(R.string.hub_log_viewer)
         AppLogger.init(applicationContext)
 
         tvLogContent = findViewById(R.id.tvLogContent)
@@ -27,8 +29,14 @@ class LogViewerActivity : BaseActivity() {
         loadLogContent()
 
         findViewById<Button>(R.id.btnClearLog).setOnClickListener {
-            AppLogger.clearLog()
-            tvLogContent.text = getString(R.string.log_cleared)
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.hub_clear_logs)
+                .setMessage(R.string.hub_clear_confirm)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.hub_clear_action) { _, _ ->
+                    AppLogger.clearLog()
+                    tvLogContent.text = getString(R.string.log_cleared)
+                }.show()
         }
 
         findViewById<Button>(R.id.btnShareLog).setOnClickListener {

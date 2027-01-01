@@ -1,0 +1,70 @@
+<resources>
+    <style name="NotifySecondaryToolbar" parent="Widget.Material3.Toolbar">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:background">@color/notify_canvas</item>
+        <item name="navigationIcon">@drawable/ic_arrow_back</item>
+        <item name="navigationIconTint">@color/notify_ink</item>
+        <item name="navigationContentDescription">@string/notification_pages_back</item>
+    </style>
+
+    <style name="NotifySecondaryTitleBase" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_gravity">center_vertical</item>
+        <item name="android:layout_marginEnd">16dp</item>
+        <item name="android:paddingVertical">8dp</item>
+        <item name="android:textColor">@color/notify_ink</item>
+        <item name="android:textSize">20sp</item>
+    </style>
+    <style name="NotifySecondaryTitle" parent="NotifySecondaryTitleBase" />
+
+    <style name="NotifySecondaryCardBase">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:background">@drawable/notify_card_surface</item>
+    </style>
+    <style name="NotifySecondaryCard" parent="NotifySecondaryCardBase" />
+
+    <style name="NotifySecondaryRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="android:paddingVertical">8dp</item>
+        <item name="android:foreground">?attr/selectableItemBackground</item>
+    </style>
+
+    <style name="NotifySecondaryText">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/notify_ink</item>
+    </style>
+
+    <style name="NotifySecondaryHint" parent="NotifySecondaryText">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/notify_muted</item>
+    </style>
+
+    <style name="NotifySecondarySectionBase" parent="NotifySecondaryHint">
+        <item name="android:layout_marginHorizontal">12dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+    </style>
+    <style name="NotifySecondarySection" parent="NotifySecondarySectionBase" />
+
+    <style name="NotifySecondarySwitch">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minWidth">48dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:layout_marginStart">8dp</item>
+        <item name="android:saveEnabled">false</item>
+        <item name="android:thumbTint">@color/notify_switch_thumb</item>
+        <item name="android:trackTint">@color/notify_switch_track</item>
+    </style>
+</resources>

@@ -1,5 +1,6 @@
 package com.example.qqaihelper.ui
 
+import android.database.sqlite.SQLiteException
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
@@ -7,18 +8,31 @@ import androidx.lifecycle.viewModelScope
 import com.example.qqaihelper.data.DraftEntry
 import com.example.qqaihelper.data.DraftRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class DraftInboxViewModel(private val repository: DraftRepository) : ViewModel() {
-    private val _drafts = MutableLiveData<List<DraftEntry>>(emptyList())
+    private val _drafts = MutableLiveData<List<DraftEntry>>()
+    private var refreshJob: Job? = null
+    private val _loadFailed = MutableLiveData(false)
+    val loadFailed: LiveData<Boolean> = _loadFailed
+    private val _dismissFailed = MutableLiveData(false)
+    val dismissFailed: LiveData<Boolean> = _dismissFailed
     val drafts: LiveData<List<DraftEntry>> = _drafts
     private val pendingEdit = MutableLiveData<Long?>()
     val editDraftId: LiveData<Long?> = pendingEdit
 
     fun refresh() {
-        viewModelScope.launch {
-            _drafts.value = withContext(Dispatchers.IO) { repository.listPending() }
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            try {
+                val entries = withContext(Dispatchers.IO) { repository.listPending() }
+                _loadFailed.value = false
+                _drafts.value = entries
+            } catch (_: SQLiteException) {
+                _loadFailed.value = true
+            }
         }
     }
 
@@ -35,8 +49,16 @@ class DraftInboxViewModel(private val repository: DraftRepository) : ViewModel()
 
     fun dismiss(id: Long) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { repository.rejectPending(id) }
+            try {
+                withContext(Dispatchers.IO) { repository.rejectPending(id) }
+            } catch (_: SQLiteException) {
+                _dismissFailed.value = true
+            }
             refresh()
         }
+    }
+
+    fun dismissFailureShown() {
+        _dismissFailed.value = false
     }
 }

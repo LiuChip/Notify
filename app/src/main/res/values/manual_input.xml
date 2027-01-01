@@ -1,0 +1,32 @@
+<resources>
+    <string name="manual_input_title">录入内容</string>
+    <string name="manual_input_hint">输入或粘贴日程、待办或备忘…</string>
+    <string name="manual_input_analyze">分析文字</string>
+    <string name="manual_input_media">图片与文档</string>
+    <string name="manual_input_audio">语音</string>
+    <string name="manual_input_options">更多工具</string>
+    <string name="manual_input_created">已创建 %1$d 条事项</string>
+    <string name="manual_input_draft">已存入草稿箱，待确认</string>
+    <string name="manual_input_ignored">未创建事项，仅保留处理记录</string>
+    <string name="manual_input_failed">@string/manual_input_failure_fallback</string>
+    <!-- Legacy InputViewModel fallback. Match this value before showing the localized error. -->
+    <string name="manual_input_failure_fallback" translatable="false">分析失败，请重试</string>
+    <string name="manual_input_settings">管理第三方工具</string>
+    <string name="manual_input_tool_hint">图片工具和文档格式学习需要先在安全设置中允许第三方工具。</string>
+
+    <style name="ManualInputAction" parent="Widget.Material3.Button.TextButton">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="android:paddingVertical">12dp</item>
+        <item name="android:textAlignment">viewStart</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/notify_ink</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="cornerRadius">0dp</item>
+    </style>
+</resources>

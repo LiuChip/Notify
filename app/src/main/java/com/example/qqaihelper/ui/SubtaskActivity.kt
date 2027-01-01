@@ -2,18 +2,23 @@ package com.example.qqaihelper.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.setPadding
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import com.example.qqaihelper.BaseActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
@@ -25,7 +30,11 @@ import com.example.qqaihelper.data.inTransaction
 import com.example.qqaihelper.reminder.ReminderRecurrence
 import com.example.qqaihelper.reminder.ReminderScheduler
 import com.example.qqaihelper.reminder.ReminderStore
+import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import java.time.Instant
@@ -39,7 +48,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Reviews title-only AI suggestions, sets user-owned times, and persists only confirmed steps. */
-class SubtaskActivity : AppCompatActivity() {
+class SubtaskActivity : BaseActivity() {
     private val graph by lazy { HomeActivity.graphFor(this) }
     private val repository by lazy { SubtaskRepository(graph.helper) }
     private val scheduler by lazy { ReminderScheduler(this) }
@@ -84,7 +93,18 @@ class SubtaskActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         setContentView(R.layout.activity_subtasks)
+        findViewById<MaterialToolbar>(R.id.subtasksToolbar).setNavigationOnClickListener {
+            onBackPressedDispatcher.onBackPressed()
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.subtasksRoot)) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
         title = getString(R.string.subtasks_title)
         parentId = savedInstanceState?.getLong(STATE_PARENT) ?: intent.getLongExtra(EXTRA_PARENT_ID, 0)
         if (savedInstanceState != null) {
@@ -97,11 +117,25 @@ class SubtaskActivity : AppCompatActivity() {
             if (pending.size < MAX_CHILDREN) {
                 pending += PendingChild("", parent?.dueAt != null)
                 renderProposal()
-                (proposalView.getChildAt(pending.lastIndex) as? ViewGroup)?.getChildAt(0)?.requestFocus()
+                showDraft(pending.lastIndex, edit = true)
             }
         }
         findViewById<MaterialButton>(R.id.subtasksConfirm).setOnClickListener { confirmProposal() }
         if (parentId > 0) loadParent() else chooseParent()
+    }
+
+    private fun showDraft(index: Int, edit: Boolean = false) {
+        val row = proposalView.getChildAt(index) as? ViewGroup ?: return
+        val field = row.getChildAt(0) as? EditText ?: return
+        if (edit) field.requestFocus()
+        val scroll = findViewById<ScrollView>(R.id.subtasksProposalScroll)
+        scroll.post {
+            if (!field.isAttachedToWindow) return@post
+            scroll.smoothScrollTo(0, proposalView.top + row.top)
+            if (edit && field.hasFocus()) {
+                WindowCompat.getInsetsController(window, field).show(WindowInsetsCompat.Type.ime())
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -122,7 +156,7 @@ class SubtaskActivity : AppCompatActivity() {
     private fun chooseParent() {
         val candidates = repository.listParents()
         if (candidates.isEmpty()) {
-            status(getString(R.string.subtasks_no_parent))
+            unavailable(R.string.subtasks_no_parent)
             findViewById<MaterialButton>(R.id.subtasksSuggest).isEnabled = false
             findViewById<MaterialButton>(R.id.subtasksAdd).isEnabled = false
             return
@@ -137,18 +171,28 @@ class SubtaskActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun unavailable(message: Int) {
+        findViewById<View>(R.id.subtasksProposalScroll).isVisible = false
+        findViewById<View>(R.id.subtasksActions).isVisible = false
+        statusView.setBackgroundResource(R.drawable.notify_card_surface)
+        statusView.setPadding(dp(16), dp(24), dp(16), dp(24))
+        statusView.gravity = android.view.Gravity.CENTER
+        status(getString(message))
+    }
+
     private fun loadParent(renderProposal: Boolean = true) {
         val current = graph.items.get(parentId)?.takeIf {
             it.type == ItemType.TASK && it.parentId == null && it.deletedAt == null &&
                 it.mergedInto == null && !it.done
         }
         if (current == null) {
-            status(getString(R.string.subtasks_parent_missing))
+            unavailable(R.string.subtasks_parent_missing)
             findViewById<MaterialButton>(R.id.subtasksSuggest).isEnabled = false
             findViewById<MaterialButton>(R.id.subtasksAdd).isEnabled = false
             findViewById<MaterialButton>(R.id.subtasksConfirm).isEnabled = false
             return
         }
+        findViewById<View>(R.id.subtasksInfo).isVisible = true
         parent = current
         parentReminderSpecs = ReminderStore.list(graph.helper.readableDatabase, parentId)
             .filter { row ->
@@ -167,13 +211,15 @@ class SubtaskActivity : AppCompatActivity() {
             text = getString(R.string.subtasks_progress) + " $complete / $total"
             contentDescription = text
         }
+        findViewById<LinearProgressIndicator>(R.id.subtasksProgressBar).apply {
+            isVisible = total > 0
+            max = maxOf(1, total)
+            progress = complete
+        }
+        findViewById<View>(R.id.subtasksChildrenLabel).isVisible = children.isNotEmpty()
         childrenView.removeAllViews()
         children.forEachIndexed { index, child ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(8))
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            }
+            val row = stepCard()
             val header = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
@@ -181,6 +227,10 @@ class SubtaskActivity : AppCompatActivity() {
             header.addView(TextView(this).apply {
                 text = child.title
                 textSize = 16f
+                setTextColor(getColor(if (child.done) R.color.notify_muted else R.color.notify_ink))
+                if (child.done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                minHeight = dp(48)
+                gravity = android.view.Gravity.CENTER_VERTICAL
                 isClickable = true
                 isFocusable = true
                 contentDescription = getString(R.string.subtasks_edit) + " " + (index + 1) + ": " + child.title
@@ -189,7 +239,7 @@ class SubtaskActivity : AppCompatActivity() {
                     editChildLauncher.launch(ItemEditActivity.createIntent(this@SubtaskActivity, child.id))
                 }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            header.addView(CheckBox(this).apply {
+            header.addView(stepCheckbox().apply {
                 text = getString(R.string.subtasks_done)
                 contentDescription = "$text: ${child.title}"
                 isChecked = child.done
@@ -200,8 +250,7 @@ class SubtaskActivity : AppCompatActivity() {
                 }
             })
             row.addView(header)
-            row.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
+            row.addView(stepActions().apply {
                 addView(action(getString(R.string.subtasks_move_up), child.title, index > 0) {
                     reorderExisting(children, index, -1)
                 })
@@ -316,11 +365,13 @@ class SubtaskActivity : AppCompatActivity() {
                     status(getString(R.string.subtasks_ai_empty))
                     return@launch
                 }
+                val firstNew = pending.size
                 pending.addAll(titles.map {
                     PendingChild(it, current.dueAt != null)
                 })
                 status("")
                 renderProposal()
+                showDraft(firstNew)
             } catch (_: Exception) {
                 status(getString(R.string.subtasks_ai_empty))
             }
@@ -328,15 +379,18 @@ class SubtaskActivity : AppCompatActivity() {
     }
 
     private fun renderProposal() {
+        findViewById<View>(R.id.subtasksProposalLabel).isVisible = pending.isNotEmpty()
         proposalView.removeAllViews()
         pending.forEachIndexed { index, draft ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(8))
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            }
+            val card = stepCard()
             card.addView(EditText(this).apply {
                 hint = getString(R.string.item_edit_title)
+                textSize = 16f
+                minHeight = dp(48)
+                setTextColor(getColor(R.color.notify_ink))
+                setHintTextColor(getColor(R.color.notify_muted))
+                backgroundTintList = ColorStateList.valueOf(getColor(R.color.notify_action))
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
                 setSingleLine(true)
                 setText(draft.title)
                 contentDescription = getString(R.string.subtasks_proposal) + " " + (index + 1)
@@ -350,10 +404,13 @@ class SubtaskActivity : AppCompatActivity() {
             })
             val summary = TextView(this).apply {
                 text = describeTimes(draft)
+                textSize = 14f
+                setTextColor(getColor(R.color.notify_muted))
+                setPadding(dp(4), dp(6), dp(4), dp(8))
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             }
             card.addView(summary)
-            card.addView(CheckBox(this).apply {
+            card.addView(stepCheckbox().apply {
                 text = getString(R.string.subtasks_inherit_deadline)
                 isChecked = draft.inheritDeadline
                 isEnabled = this@SubtaskActivity.parent?.dueAt != null
@@ -376,7 +433,7 @@ class SubtaskActivity : AppCompatActivity() {
                     renderProposal()
                 })
             }
-            card.addView(CheckBox(this).apply {
+            card.addView(stepCheckbox().apply {
                 text = getString(R.string.subtasks_inherit_reminders)
                 isChecked = draft.inheritReminders
                 isEnabled = parentReminderSpecs.isNotEmpty()
@@ -395,7 +452,7 @@ class SubtaskActivity : AppCompatActivity() {
                     renderProposal()
                 })
             }
-            val ordering = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val ordering = stepActions()
             ordering.addView(action(getString(R.string.subtasks_move_up), draft.title, index > 0) {
                 pending.add(index - 1, pending.removeAt(index))
                 renderProposal()
@@ -470,9 +527,10 @@ class SubtaskActivity : AppCompatActivity() {
         }
         val now = graph.clock.now()
         val drafts = mutableListOf<SubtaskRepository.NewChild>()
-        for (proposal in pending) {
+        for ((index, proposal) in pending.withIndex()) {
             val title = proposal.title.trim()
             if (!SubtaskProposalParser.isValidTitle(title)) {
+                showDraft(index, edit = true)
                 status(getString(R.string.subtasks_invalid_title))
                 return
             }
@@ -481,10 +539,12 @@ class SubtaskActivity : AppCompatActivity() {
             if ((due != null && due <= now) || reminders.any {
                     runCatching { ScheduleTime.epoch(it.triggerAt) <= now }.getOrDefault(true)
                 }) {
+                showDraft(index)
                 status(getString(R.string.subtasks_invalid_time))
                 return
             }
             if (due == null && reminders.isEmpty()) {
+                showDraft(index)
                 status(getString(R.string.subtasks_missing_reminder))
                 return
             }
@@ -533,12 +593,49 @@ class SubtaskActivity : AppCompatActivity() {
         ).show()
     }
 
+    private fun stepCard() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundResource(R.drawable.notify_card_surface)
+        setPadding(dp(16), dp(12), dp(16), dp(8))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+    }
+
+    private fun stepCheckbox() = MaterialCheckBox(this).apply {
+        minHeight = dp(48)
+        textSize = 14f
+        setTextColor(getColor(R.color.notify_ink))
+    }
+
+    private val stackActions: Boolean get() {
+        val config = resources.configuration
+        return config.fontScale > 1.25f || config.screenWidthDp < 340 ||
+            (config.locales[0].language != "zh" && config.screenWidthDp < 460)
+    }
+
+    private fun stepActions() = LinearLayout(this).apply {
+        orientation = if (stackActions) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        setPadding(0, dp(4), 0, 0)
+    }
+
     private fun action(label: String, subject: String, enabled: Boolean, click: () -> Unit) =
         MaterialButton(this).apply {
             text = label
             isEnabled = enabled
             minHeight = dp(48)
-            contentDescription = "$label: $subject"
+            minWidth = 0
+            textSize = 14f
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+            val deletion = label == getString(R.string.subtasks_delete)
+            val ordering = deletion || label == getString(R.string.subtasks_move_up) ||
+                label == getString(R.string.subtasks_move_down)
+            if (ordering && !stackActions) layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            setTextColor(when {
+                !enabled -> getColor(R.color.notify_muted)
+                deletion -> MaterialColors.getColor(this, androidx.appcompat.R.attr.colorError)
+                else -> getColor(R.color.notify_action)
+            })
+            contentDescription = if (subject.isBlank() || label == subject) label else "$label: $subject"
             setOnClickListener { click() }
         }
 

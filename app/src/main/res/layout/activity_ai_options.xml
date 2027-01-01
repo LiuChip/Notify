@@ -1,17 +1,17 @@
-<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:fitsSystemWindows="true"
-    android:paddingTop="60dp"
-    android:background="?attr/colorSurface">
+    android:background="@color/notify_canvas">
+
+    <include layout="@layout/hub_page_header" />
 
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_marginLeft="20dp"
-        android:layout_marginRight="20dp"
+        android:layout_marginLeft="16dp"
+        android:layout_marginRight="16dp"
         android:scrollbars="none">
 
         <LinearLayout
@@ -19,15 +19,6 @@
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:paddingBottom="24dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/ai_title"
-                android:textSize="26sp"
-                android:textStyle="bold"
-                android:textColor="?attr/colorOnSurface"
-                android:layout_marginBottom="20dp"/>
 
             <!-- ================= 卡片 1：模型运行位置 ================= -->
             <com.google.android.material.card.MaterialCardView
@@ -40,15 +31,15 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="20dp">
+                    android:padding="16dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="@string/ai_card_model"
+                        android:text="@string/hub_model_source"
                         android:textSize="16sp"
                         android:textStyle="bold"
-                        android:textColor="?attr/colorPrimary"
+                        android:textColor="@color/notify_ink"
                         android:layout_marginBottom="12dp"/>
 
                     <RadioGroup
@@ -62,16 +53,16 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:paddingVertical="8dp"
-                            android:text="@string/ai_model_cloud"
-                            android:textSize="15sp"
+                            android:text="@string/hub_ai_model_cloud"
+                            android:textSize="16sp"
                             android:textColor="?attr/colorOnSurface"/>
 
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="32dp"
-                            android:text="@string/ai_model_cloud_desc"
-                            android:textSize="12sp"
+                            android:text="@string/hub_ai_model_cloud_desc"
+                            android:textSize="14sp"
                             android:textColor="?attr/colorOnSurfaceVariant"
                             android:layout_marginBottom="8dp"/>
 
@@ -80,16 +71,16 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:paddingVertical="8dp"
-                            android:text="@string/ai_model_local"
-                            android:textSize="15sp"
+                            android:text="@string/hub_ai_model_local"
+                            android:textSize="16sp"
                             android:textColor="?attr/colorOnSurface"/>
 
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="32dp"
-                            android:text="@string/ai_model_local_desc"
-                            android:textSize="12sp"
+                            android:text="@string/hub_ai_model_local_desc"
+                            android:textSize="14sp"
                             android:textColor="?attr/colorOnSurfaceVariant"/>
                     </RadioGroup>
 
@@ -116,7 +107,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="14dp"
-                            android:text="@string/ai_plugin_section"
+                            android:text="@string/hub_ai_plugin_section"
                             android:textSize="13sp"
                             android:textStyle="bold"
                             android:textColor="?attr/colorPrimary"/>
@@ -142,8 +133,8 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
-                            android:text="@string/ai_plugin_none"
-                            android:textSize="12sp"
+                            android:text="@string/hub_ai_plugin_none"
+                            android:textSize="14sp"
                             android:textColor="?attr/colorOnSurfaceVariant"/>
 
                         <Button
@@ -152,7 +143,7 @@
                             android:layout_height="wrap_content"
                             android:minHeight="46dp"
                             android:layout_marginTop="12dp"
-                            android:text="@string/ai_download_button"
+                            android:text="@string/hub_ai_download_button"
                             android:textColor="?attr/colorOnPrimary"
                             android:textSize="13sp"
                             android:textStyle="bold"
@@ -179,7 +170,7 @@
                                     android:layout_width="0dp"
                                     android:layout_height="wrap_content"
                                     android:layout_weight="1"
-                                    android:textSize="12sp"
+                                    android:textSize="14sp"
                                     android:textColor="?attr/colorOnSurfaceVariant"/>
 
                                 <TextView
@@ -190,7 +181,7 @@
                                     android:padding="4dp"
                                     android:text="@string/ai_download_background"
                                     android:textColor="?attr/colorPrimary"
-                                    android:textSize="12sp"
+                                    android:textSize="14sp"
                                     android:textStyle="bold"
                                     android:background="?attr/selectableItemBackground"/>
                             </LinearLayout>
@@ -218,10 +209,10 @@
                                     android:minHeight="42dp"
                                     android:layout_marginEnd="4dp"
                                     android:text="@string/ai_download_pause"
-                                    android:textSize="12sp"
+                                    android:textSize="14sp"
                                     android:textAllCaps="false"
-                                    android:background="@drawable/notify_secondary_selector"
-                                    android:textColor="?attr/colorOnSecondary"/>
+                                    style="@style/Widget.Material3.Button.TonalButton"
+                                    android:textColor="@color/notify_ink"/>
 
                                 <Button
                                     android:id="@+id/btnDownloadCancel"
@@ -231,10 +222,10 @@
                                     android:minHeight="42dp"
                                     android:layout_marginStart="4dp"
                                     android:text="@string/ai_download_cancel"
-                                    android:textSize="12sp"
+                                    android:textSize="14sp"
                                     android:textAllCaps="false"
-                                    android:background="@drawable/notify_secondary_selector"
-                                    android:textColor="?attr/colorOnSecondary"/>
+                                    style="@style/Widget.Material3.Button.TonalButton"
+                                    android:textColor="@color/notify_ink"/>
                             </LinearLayout>
                         </LinearLayout>
 
@@ -244,12 +235,12 @@
                             android:layout_height="wrap_content"
                             android:minHeight="46dp"
                             android:layout_marginTop="12dp"
-                            android:text="@string/ai_scan_button"
+                            android:text="@string/hub_ai_scan_button"
                             android:textColor="?attr/colorOnSecondary"
                             android:textSize="13sp"
                             android:textStyle="bold"
                             android:textAllCaps="false"
-                            android:background="@drawable/notify_secondary_selector"/>
+                            android:backgroundTint="?attr/colorSecondary"/>
 
                         <!-- 自动搜寻结果列表（动态填充） -->
                         <LinearLayout
@@ -272,7 +263,7 @@
                                 android:layout_height="wrap_content"
                                 android:minHeight="46dp"
                                 android:layout_marginEnd="6dp"
-                                android:text="@string/ai_plugin_import"
+                                android:text="@string/hub_ai_plugin_import"
                                 android:textColor="?attr/colorOnPrimary"
                                 android:textSize="13sp"
                                 android:textStyle="bold"
@@ -286,12 +277,12 @@
                                 android:layout_height="wrap_content"
                                 android:minHeight="46dp"
                                 android:layout_marginStart="6dp"
-                                android:text="@string/ai_plugin_load"
-                                android:textColor="?attr/colorOnSecondary"
+                                android:text="@string/hub_ai_plugin_load"
+                                android:textColor="@color/notify_ink"
                                 android:textSize="13sp"
                                 android:textStyle="bold"
                                 android:textAllCaps="false"
-                                android:background="@drawable/notify_secondary_selector"/>
+                                style="@style/Widget.Material3.Button.TonalButton"/>
                         </LinearLayout>
 
                         <LinearLayout
@@ -341,10 +332,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="16dp"
-                android:background="@drawable/notify_secondary_selector"
+                style="@style/Widget.Material3.Button.TonalButton"
                 android:text="@string/ai_image_model_title"
                 android:textAllCaps="false"
-                android:textColor="?attr/colorOnSecondary"/>
+                android:textColor="@color/notify_ink"/>
 
             <Button
                 android:id="@+id/btnSaveAiOptions"

@@ -1,48 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:clipToPadding="false"
-    android:paddingHorizontal="24dp"
-    android:paddingVertical="12dp">
+    android:orientation="vertical">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
-
+    <LinearLayout style="@style/ToolsGroup" android:padding="16dp">
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/pip_info"
-            android:textAppearance="?attr/textAppearanceBodyMedium" />
-
+            style="@style/ToolsNote"
+            android:text="@string/pip_info" />
         <EditText
             android:id="@+id/pipRequirement"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            style="@style/ToolsInput"
             android:layout_marginTop="12dp"
             android:hint="@string/pip_hint"
-            android:importantForAutofill="no"
             android:inputType="textNoSuggestions"
-            android:maxLength="512"
-            android:minHeight="48dp"
-            android:textSize="15sp" />
-
+            android:maxLength="512" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/toolsInstall"
+            style="@style/ToolsButton"
+            android:layout_marginTop="12dp"
+            android:text="@string/pip_install" />
         <TextView
             android:id="@+id/pipStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:accessibilityLiveRegion="polite"
-            android:textAppearance="?attr/textAppearanceBodyMedium" />
+            style="@style/ToolsNote"
+            android:accessibilityLiveRegion="polite" />
+    </LinearLayout>
 
+    <TextView
+        style="@style/ToolsHeading"
+        android:text="@string/tools_packages_installed" />
+
+    <LinearLayout style="@style/ToolsGroup">
         <TextView
             android:id="@+id/pipVersions"
+            style="@style/ToolsNote"
+            android:fontFamily="monospace"
+            android:padding="16dp"
+            android:textIsSelectable="true" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/toolsClear"
+            style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:fontFamily="monospace"
-            android:textAppearance="?attr/textAppearanceBodyMedium"
-            android:textIsSelectable="true" />
+            android:minHeight="52dp"
+            android:text="@string/pip_clear"
+            android:textColor="?attr/colorError"
+            android:textSize="16sp"
+            android:visibility="gone" />
     </LinearLayout>
-</ScrollView>
+</LinearLayout>

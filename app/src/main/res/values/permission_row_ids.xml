@@ -1,0 +1,14 @@
+<resources>
+    <item type="id" name="notificationPermissionStatus" />
+    <item type="id" name="notificationListenerStatus" />
+    <item type="id" name="exactAlarmStatus" />
+    <item type="id" name="microphonePermissionStatus" />
+    <item type="id" name="calendarPermissionStatus" />
+    <item type="id" name="overlayPermissionStatus" />
+    <item type="id" name="requestNotificationPermission" />
+    <item type="id" name="openNotificationListenerSettings" />
+    <item type="id" name="openExactAlarmSettings" />
+    <item type="id" name="requestMicrophonePermission" />
+    <item type="id" name="requestCalendarPermission" />
+    <item type="id" name="openOverlaySettings" />
+</resources>

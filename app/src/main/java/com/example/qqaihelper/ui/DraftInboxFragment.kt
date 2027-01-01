@@ -1,11 +1,13 @@
 package com.example.qqaihelper.ui
 
+import android.database.sqlite.SQLiteException
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -40,15 +42,38 @@ class DraftInboxFragment : Fragment() {
                     Toast.makeText(requireContext(), R.string.draft_proposal_invalid, Toast.LENGTH_LONG).show()
                 }
             },
-            onDismiss = { viewModel.dismiss(it.id) }
+            onDismiss = { draft ->
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.data_draft_confirm)
+                    .setMessage(R.string.data_draft_confirm_body)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.draft_dismiss) { _, _ -> viewModel.dismiss(draft.id) }
+                    .show()
+            }
         )
-        view.findViewById<RecyclerView>(R.id.draftInboxList).apply {
+        val list = view.findViewById<RecyclerView>(R.id.draftInboxList).apply {
             layoutManager = LinearLayoutManager(requireContext())
             this.adapter = adapter
         }
+        val retry = view.findViewById<View>(R.id.draftInboxRetry)
+        retry.setOnClickListener { viewModel.refresh() }
+        fun showState() {
+            val failed = viewModel.loadFailed.value == true
+            empty.isVisible = failed || viewModel.drafts.value?.isEmpty() == true
+            empty.setText(if (failed) R.string.data_read_error else R.string.draft_inbox_empty)
+            list.isVisible = !empty.isVisible
+            retry.isVisible = failed
+        }
         viewModel.drafts.observe(viewLifecycleOwner) { entries ->
             adapter.submitList(entries)
-            empty.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
+            showState()
+        }
+        viewModel.loadFailed.observe(viewLifecycleOwner) { showState() }
+        viewModel.dismissFailed.observe(viewLifecycleOwner) { failed ->
+            if (failed) {
+                Toast.makeText(requireContext(), R.string.data_save_error, Toast.LENGTH_LONG).show()
+                viewModel.dismissFailureShown()
+            }
         }
         viewModel.editDraftId.observe(viewLifecycleOwner) { id ->
             if (id != null) {
@@ -63,13 +88,19 @@ class DraftInboxFragment : Fragment() {
     private fun chooseTarget(id: Long) {
         val graph = HomeActivity.graphFor(requireContext())
         viewLifecycleOwner.lifecycleScope.launch {
-            val items = withContext(Dispatchers.IO) { graph.items.queryEffective(graph.clock.now()) }
+            val items = try {
+                withContext(Dispatchers.IO) { graph.items.queryEffective(graph.clock.now()) }
+            } catch (_: SQLiteException) {
+                Toast.makeText(requireContext(), R.string.data_read_error, Toast.LENGTH_LONG).show()
+                return@launch
+            }
             if (items.isEmpty()) {
                 Toast.makeText(requireContext(), R.string.item_edit_unavailable, Toast.LENGTH_LONG).show()
                 return@launch
             }
             val labels = items.map { item ->
-                listOfNotNull(item.title, item.dueAt, item.sourceApp, item.sourceSender).joinToString(" · ")
+                val due = item.dueAt?.let { formatDataTime(it, resources.configuration.locales[0]) }
+                listOfNotNull(item.title, due, item.sourceApp, item.sourceSender).joinToString(" · ")
             }
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.item_edit_choose_target)

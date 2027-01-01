@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/NotifySecondaryRow"
+    android:paddingEnd="8dp">
+
+    <LinearLayout
+        android:id="@+id/permissionText"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:paddingVertical="4dp">
+
+        <TextView
+            android:id="@+id/permissionStatus"
+            style="@style/NotifySecondaryText" />
+
+        <TextView
+            android:id="@+id/permissionPurpose"
+            style="@style/NotifySecondaryHint"
+            android:layout_marginTop="4dp" />
+    </LinearLayout>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/permissionAction"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:maxWidth="116dp"
+        android:minHeight="48dp"
+        android:textColor="@color/notify_action"
+        android:textSize="14sp" />
+</LinearLayout>

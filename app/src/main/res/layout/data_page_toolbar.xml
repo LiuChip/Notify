@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.appbar.MaterialToolbar xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@id/dataPageToolbar"
+    style="@style/NotifySecondaryToolbar">
+
+    <TextView
+        android:id="@+id/dataPageTitle"
+        style="@style/NotifySecondaryTitle" />
+</com.google.android.material.appbar.MaterialToolbar>
