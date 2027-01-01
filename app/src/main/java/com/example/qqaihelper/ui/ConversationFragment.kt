@@ -120,6 +120,7 @@ class ConversationFragment : Fragment() {
         inflater.inflate(R.layout.fragment_conversation, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        bindOrganizer(view)
         parentFragmentManager.setFragmentResultListener(HomeActivity.SHARE_RESULT, viewLifecycleOwner) { _, result ->
             val session = viewModel.state.value.sessionId
             bindDraft(session)
@@ -189,6 +190,7 @@ class ConversationFragment : Fragment() {
                 R.id.attachFiles -> pickAttachment()
                 R.id.attachInput -> startActivity(Intent(requireContext(), ManualInputActivity::class.java))
                 R.id.attachWorkspace -> showWorkspace()
+                R.id.attachOrganize -> OrganizeDialogFragment.show(childFragmentManager, viewModel.state.value.sessionId)
             }
         }
         attachmentButton?.setOnClickListener {

@@ -5,6 +5,11 @@ import re
 import sqlite3
 from typing import Any, Mapping, MutableMapping, MutableSet
 
+if __package__:
+    from .organize_refresh_event import is_manually_archived
+else:
+    from organize_refresh_event import is_manually_archived
+
 _ITEM = "SELECT * FROM item WHERE id=?"
 _EVENT = "SELECT * FROM event WHERE id=?"
 
@@ -44,6 +49,32 @@ def _touch(touched_events, *event_ids):
 def _archive_event(conn, event_id):
     if conn.execute("UPDATE event SET status='archived' WHERE id=?", (event_id,)).rowcount != 1:
         raise ValueError("Missing or concurrently changed event")
+
+
+def _destination(conn, event_id):
+    if event_id is None:
+        return None
+    event = _row(conn, _EVENT, event_id)
+    # An automatically archived group can reopen when it gets an active task.
+    if event.get("status") == "archived" and is_manually_archived(conn, event_id):
+        raise ValueError("Cannot add items to a manually archived event")
+    return event
+
+
+def _check_item_move(conn, item, destination=None):
+    # Check the live relationship in the write transaction. A child added after
+    # review does not change its parent's own row or the displayed snapshot.
+    if "parent_id" in item and (item["parent_id"] is not None or conn.execute(
+            "SELECT 1 FROM item WHERE parent_id=? LIMIT 1", (item["id"],)).fetchone() is not None):
+        raise ValueError("Cannot move a task separately from its parent or children")
+    source = _row(conn, _EVENT, item["event_id"]) if item["event_id"] is not None else None
+    for event in (source, destination):
+        if not event:
+            continue
+        start, end = event.get("start_at"), event.get("end_at")
+        if (start is not None and end is not None and start < end
+                and (item.get("due_at") in (start, end) or item.get("due") in (start, end))):
+            raise ValueError("Cannot change an item's calendar interval by moving it")
 
 
 def split_membership(event: Mapping[str, Any]) -> tuple[set[int], dict[int, int]]:
@@ -109,6 +140,7 @@ def apply_operation(
         return inverse
     if kind == "CreateItem":
         event_id = _resolve_event(op.get("eventRef"), staged)
+        _destination(conn, event_id)
         item_id = conn.execute(
             "INSERT INTO item(title,event_id,type,due,due_at,created_at,ai_created) VALUES(?,?,'task',?,?,?,1)",
             (op["title"], event_id, op["due"], op["due"], op["createdAt"]),
@@ -121,6 +153,8 @@ def apply_operation(
         item_id = op["itemId"]
         before = _row(conn, _ITEM, item_id)
         event_id = _resolve_event(op.get("eventRef"), staged)
+        if event_id != before["event_id"]:
+            _check_item_move(conn, before, _destination(conn, event_id))
         if conn.execute(
             "UPDATE item SET event_id=? WHERE id=? AND deleted_at IS NULL AND merged_into IS NULL AND event_id IS ?",
             (event_id, item_id, before["event_id"]),
@@ -157,6 +191,8 @@ def apply_operation(
         if not ids:
             raise ValueError("Missing merge sources")
         before = [_row(conn, _ITEM, item_id) for item_id in ids]
+        for item in before:
+            _check_item_move(conn, item)
         merged_id = conn.execute(
             "INSERT INTO item(title,type,due,created_at,source_items) VALUES(?,'memo',?,?,?)",
             (op["title"], op["due"], op["createdAt"], _json({"source_ids": ids})),
@@ -177,6 +213,9 @@ def apply_operation(
         return inverse
     if kind == "MergeEvent":
         sources = [_row(conn, _EVENT, event_id) for event_id in op["sourceIds"]]
+        if any(source.get("status") == "archived" or source.get("start_at") is not None
+               or source.get("end_at") is not None for source in sources):
+            raise ValueError("Cannot merge archived or dated events")
         provenance = []
         before = []
         for source in sources:
@@ -203,8 +242,16 @@ def apply_operation(
         return inverse
     if kind == "SplitEvent":
         event_id = op["eventId"]
-        sources, destinations = split_membership(_row(conn, _EVENT, event_id))
+        merged = _row(conn, _EVENT, event_id)
+        if merged.get("start_at") is not None or merged.get("end_at") is not None:
+            raise ValueError("Cannot split a dated event")
+        sources, destinations = split_membership(merged)
+        for destination in set(destinations.values()):
+            _destination(conn, destination)
         before = [_row(conn, _ITEM, item_id) for item_id in destinations]
+        if any(item.get("parent_id") is not None and destinations.get(item["parent_id"]) != destinations[item["id"]]
+               for item in before):
+            raise ValueError("Cannot split a task from its parent")
         for item_id, source_id in destinations.items():
             if conn.execute(
                 "UPDATE item SET event_id=? WHERE id=? AND event_id=?", (source_id, item_id, event_id),

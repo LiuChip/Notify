@@ -73,6 +73,8 @@
             app:iconSize="22dp" />
     </LinearLayout>
 
+    <include layout="@layout/organize_pending" />
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"

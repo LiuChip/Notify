@@ -3,11 +3,10 @@ package com.example.qqaihelper.agent
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.DialogInterface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import androidx.fragment.app.DialogFragment
 import androidx.test.core.app.ActivityScenario
 import com.example.qqaihelper.AiOptionsActivity
@@ -193,18 +192,20 @@ class OrganizeProductionIntegrationTest {
                 val graph = HomeActivity.graphFor(context)
                 graph.ensureColdStart()
                 ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
-                    fun dialogIn(activity: HomeActivity): AlertDialog? {
+                    fun dialogIn(activity: HomeActivity): BottomSheetDialog? {
                         val schedule = activity.supportFragmentManager.findFragmentById(R.id.fragmentContainer)
                         return (schedule?.childFragmentManager?.findFragmentByTag("organizeCalendar")
-                            as? DialogFragment)?.dialog as? AlertDialog
+                            as? DialogFragment)?.dialog as? BottomSheetDialog
                     }
                     suspend fun awaitConfirmation(phase: String) {
                         val ready = kotlinx.coroutines.withTimeoutOrNull(30_000) {
                             var visible = false
                             while (!visible) {
                                 scenario.onActivity { activity ->
-                                    val button = dialogIn(activity)?.getButton(DialogInterface.BUTTON_NEGATIVE)
-                                    visible = button?.visibility == View.VISIBLE && button.isEnabled
+                                    val sheet = dialogIn(activity)
+                                    val button = sheet?.findViewById<View>(R.id.organizePrimary)
+                                    visible = sheet?.findViewById<View>(R.id.organizeChanges)?.visibility == View.VISIBLE &&
+                                        button?.visibility == View.VISIBLE && button.isEnabled
                                 }
                                 if (!visible) delay(25)
                             }
@@ -227,7 +228,7 @@ class OrganizeProductionIntegrationTest {
                         val dialog = requireNotNull(dialogIn(activity))
                         val editor = requireNotNull((dialog.window!!.decorView as ViewGroup).findPrompt())
                         editor.setText("Create one event")
-                        dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                        requireNotNull(dialog.findViewById<View>(R.id.organizePrimary)).performClick()
                     }
                     awaitConfirmation("before recreation")
                     val id = graph.helper.readableDatabase.rawQuery(
@@ -239,7 +240,7 @@ class OrganizeProductionIntegrationTest {
                     assertEquals(ChangeTransactionStore.Status.PROPOSED, graph.changeTransactions.status(id))
                     assertTrue(graph.events.listWithSummary().isEmpty())
                     scenario.onActivity { activity ->
-                        requireNotNull(dialogIn(activity)).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                        requireNotNull(dialogIn(activity)?.findViewById<View>(R.id.organizePrimary)).performClick()
                     }
                     withTimeout(10_000) {
                         while (graph.changeTransactions.status(id) != ChangeTransactionStore.Status.APPLIED) {

@@ -200,3 +200,10 @@ Release 签名不是普通 Debug 构建的前置条件。构建脚本只会在�
 - 循环事项和循环提醒分别指定 `scope`。只改本次用 `this`，本次及后续用 `future`，清除循环规则用 `recurrence: "NONE"`。无法安全拆分时应显示原因并保留原记录。
 - 只改提醒时使用提醒权限。联合修改需同时具备事项编辑和提醒权限。确认后在同一事务内复验、写入和登记调度任务。`sync_pending` 表示写入已经提交，请到日程页核对或重试系统调度，不要再次提交原请求。
 - 用 `ScheduleUpdateToolTest`、`ScheduleItemPatchTest` 和 `ReminderLifecycleTest` 验证边界。在独立 automation 安装上运行 `ScheduleUpdateDeviceTest` 与 `SchedulePatchConversationDeviceTest`，核对通知、批准前后数据库状态及模型实际收到的回执。
+
+### 整理日程的选择与冲突
+
+- 从日程更多菜单或对话的加号打开整理。收起后可切换页面与会话，点顶部的整理提示回到同一个任务。停止生成和放弃建议会撤销暂存。进程终止后丢弃未确认的暂存，重新打开不会自动应用。
+- `ScheduleRevision` 在运行库中跟踪有效变更。只写时间戳、暂存和失败回滚不会引起重试。旧备份继续使用原有数据格式，导出快照不带运行期触发器。整理生成时遇到变更会清理原暂存、重读事项并附加「日程已经更新」，连续变化最多重新生成三次。
+- 进入预览后只在本地复核。选择以原始操作序号为准，关联的新分组由所选事项带入。确认时在写事务内复核并重新编号，只对实际写入的内容创建撤销记录。若冲突，取消勾选标记的行后可继续。Kotlin 和 Python 需要同步验证。
+- JVM 覆盖 `AgentLoopTest`、`ScheduleRevisionTest`、`SqliteBackupCompatibilityTest` 和 `OrganizerSelectionTest`。独立 automation 安装覆盖 `OrganizeConcurrencyTest`、`OrganizeReviewDeviceTest`、`OrganizerGroupingGuardTest`、`ChangeTransactionStoreTest` 和 `OrganizeProductionIntegrationTest`。可选 Python 运行时缺失时，记录假设不满足的项目，另跑 Kotlin 的延迟响应取消用例。

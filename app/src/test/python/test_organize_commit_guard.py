@@ -38,6 +38,40 @@ class CommitGuardTest(unittest.TestCase):
         self.check_guard()
         self.assertEqual('旧标题', self.db.execute('SELECT title FROM event WHERE id=1').fetchone()[0])
 
+    def test_explicit_selection_cannot_fall_back_to_the_whole_proposal(self):
+        operations = [{'kind': 'SoftDelete'}, {'kind': 'CreateItem'}]
+        for invalid in (None, [], True, [True], [1.0], ['1'], [0], [-1], [3], [1, 1], [2, 1]):
+            with self.subTest(selection=invalid), self.assertRaises(ValueError):
+                self.guard.selected_operations(TX, operations, invalid)
+        self.assertEqual([operations[1]], self.guard.selected_operations(TX, operations, [2]))
+
+    def test_selection_rejects_missing_aliased_and_orphaned_group_dependencies(self):
+        operations = [{'kind': 'CreateEvent'}, {'kind': 'CreateEvent'},
+                      {'kind': 'Attach', 'eventRef': f'{TX}:1'},
+                      {'kind': 'CreateItem', 'eventRef': f'{TX}:2'}]
+        for invalid in ([1], [1, 2, 3], [3], [2, 3, 4]):
+            with self.subTest(selection=invalid), self.assertRaises(ValueError):
+                self.guard.selected_operations(TX, operations, invalid)
+        self.assertEqual([operations[1], {'kind': 'CreateItem', 'eventRef': f'{TX}:1'}],
+                         self.guard.selected_operations(TX, operations, [2, 4]))
+        self.assertEqual(f'{TX}:2', operations[3]['eventRef'])
+        self.assertEqual([operations[0]], self.guard.selected_operations(TX, operations[:1], [1]))
+
+    def test_selection_cannot_bypass_standalone_merge_or_split(self):
+        for kind in ('MergeEvent', 'SplitEvent'):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                self.guard.selected_operations(TX, [{'kind': kind}, {'kind': 'SoftDelete'}], [1])
+
+    def test_optional_reminder_snapshot_accepts_an_absent_table_only_as_empty(self):
+        self.rows['reminders:4'] = []
+        self.guard.require_confirmed_snapshot(self.db, TX, OWNER, [OP], self.rows, selection=True)
+        self.check_guard()
+        self.rows['reminders:4'] = [[1, '2035-01-01', None, None, None]]
+        with self.assertRaises(ValueError):
+            self.check_guard()
+        with self.assertRaises(ValueError):
+            self.guard.require_confirmed_snapshot(self.db, TX, OWNER, [OP], self.rows, selection=True)
+
     def test_rejects_changed_operation_or_sequence(self):
         with self.assertRaises(ValueError):
             self.check_guard([OP.replace('新标题', 'other')])

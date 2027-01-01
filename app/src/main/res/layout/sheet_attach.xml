@@ -44,5 +44,11 @@
             style="@style/Widget.Notify.SheetAction"
             android:text="@string/attach_workspace"
             app:icon="@drawable/ic_workspace" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/attachOrganize"
+            style="@style/Widget.Notify.SheetAction"
+            android:text="@string/schedule_organize"
+            app:icon="@drawable/ic_auto_awesome" />
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

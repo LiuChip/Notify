@@ -50,21 +50,24 @@ class SqliteBackup(
         val databaseName = "sqlite-backup-${UUID.randomUUID()}.db"
         val databaseFile = appContext.getDatabasePath(databaseName)
         try {
-            val snapshotHelper = ScheduleDbHelper(appContext, databaseName)
-            try {
-                val snapshot = snapshotHelper.writableDatabase
+            // As in ApplicationBackup, export only the portable schema. The live database
+            // also has revision triggers, which must never be accepted in an archive.
+            SQLiteDatabase.openOrCreateDatabase(databaseFile, null).use { snapshot ->
+                snapshot.setForeignKeyConstraintsEnabled(true)
+                helper.createSchema(snapshot, ScheduleDbHelper.DATABASE_VERSION)
+                snapshot.version = ScheduleDbHelper.DATABASE_VERSION
                 val source = helper.readableDatabase
                 source.beginTransactionNonExclusive()
                 try {
-                    copyRows(source, snapshot)
-                    copySequences(source, snapshot)
-                    assertNoForeignKeyViolations(snapshot)
+                    snapshot.inTransaction {
+                        copyRows(source, snapshot)
+                        copySequences(source, snapshot)
+                        assertNoForeignKeyViolations(snapshot)
+                    }
                     source.setTransactionSuccessful()
                 } finally {
                     source.endTransaction()
                 }
-            } finally {
-                snapshotHelper.close()
             }
 
             ZipOutputStream(NonClosingOutputStream(output)).use { archive ->

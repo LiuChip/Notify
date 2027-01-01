@@ -61,6 +61,53 @@ class OrganizerUndoTest(unittest.TestCase):
     def undo(self, token=TOKEN):
         return undo_applied(self.db, 'tx', token, UNDONE)
 
+    def test_selected_move_compacts_refs_and_only_undoes_the_confirmed_rows(self):
+        self.db.execute("INSERT INTO item(id,title,type,due,created_at) VALUES(3,'other','task',?1,?1)", (UNDONE,))
+        operations = self.stage(
+            {'kind': 'CreateEvent', 'title': 'unused', 'createdAt': APPLIED},
+            {'kind': 'Attach', 'itemId': 3, 'eventRef': 'tx:1'},
+            {'kind': 'CreateEvent', 'title': '课程设计', 'createdAt': APPLIED},
+            {'kind': 'Attach', 'itemId': 2, 'eventRef': 'tx:3'},
+            {'kind': 'CreateItem', 'title': '答辩', 'eventRef': 'tx:3', 'createdAt': APPLIED, 'due': UNDONE},
+        )
+        rows = {'item:2': self.row('item', 2), 'event:1': self.row('event', 1)}
+        self.db.execute('UPDATE item SET updated_at=? WHERE id=2', (APPLIED,))
+        self.db.execute('UPDATE event SET updated_at=? WHERE id=1', (APPLIED,))
+        before = self.row('item', 2)
+        affected = commit_proposal(self.db, 'tx', 'owner', operations, rows, APPLIED, TOKEN_HASH,
+                                   selected_indices=[3, 4, 5])
+        self.assertEqual({2, 4}, affected)
+        self.assertIsNone(rows['item:2']['updated_at'])
+        self.assertEqual([(1, 'old event'), (2, '课程设计')],
+                         self.db.execute('SELECT id,title FROM event ORDER BY id').fetchall())
+        self.assertEqual([(2, 2), (3, None), (4, 2)],
+                         self.db.execute('SELECT id,event_id FROM item ORDER BY id').fetchall())
+        log = [(seq, json.loads(raw).get('eventRef'), json.loads(inverse))
+               for seq, raw, inverse in self.db.execute(
+                   'SELECT seq,forward_args,inverse_args FROM change_operation ORDER BY seq')]
+        self.assertEqual([(1, None), (2, 'tx:1'), (3, 'tx:1')], [(seq, ref) for seq, ref, _ in log])
+        self.assertEqual(APPLIED, log[0][2]['eventUndo']['1']['before']['updated_at'])
+        self.assertEqual(before, log[1][2]['beforeItem'])
+        self.db.execute("UPDATE item SET title='another conversation' WHERE id=3")
+        self.assertEqual({2, 4}, self.undo())
+        self.assertEqual(before, self.row('item', 2))
+        self.assertEqual('another conversation', self.row('item', 3)['title'])
+        self.assertIsNone(self.row('item', 4))
+        self.assertIsNone(self.row('event', 2))
+        self.assertIsNone(self.undo())
+
+    def test_selected_undo_cannot_overwrite_a_later_edit(self):
+        operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'skipped'},
+                                {'kind': 'Attach', 'itemId': 2, 'eventRef': None})
+        rows = {'item:2': self.row('item', 2), 'event:1': self.row('event', 1)}
+        commit_proposal(self.db, 'tx', 'owner', operations, rows, APPLIED, TOKEN_HASH, selected_indices=[2])
+        self.db.execute("UPDATE item SET title='edited after approval' WHERE id=2")
+        self.assertIsNone(self.undo())
+        self.assertEqual('applied', self.transaction()[0])
+        self.assertEqual('edited after approval', self.row('item', 2)['title'])
+        self.assertIsNone(self.row('item', 2)['event_id'])
+        self.assertEqual('old event', self.row('event', 1)['title'])
+
     def test_cli_uses_private_request_and_reports_applied_and_stale(self):
         self.commit({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new title'})
         with tempfile.TemporaryDirectory() as root:

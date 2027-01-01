@@ -1,146 +1,212 @@
 package com.example.qqaihelper.ui
 
-import android.app.Dialog
 import android.os.Bundle
+import android.view.View
+import android.widget.Button
 import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import androidx.core.os.bundleOf
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
-import androidx.fragment.app.DialogFragment
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
+import androidx.core.widget.NestedScrollView
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.lifecycle.Lifecycle
-import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.example.qqaihelper.agent.ChangeOperation
+import com.example.qqaihelper.ui.OrganizeViewModel.Notice
+import com.example.qqaihelper.ui.OrganizeViewModel.Stage
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-/** Progress → review diff → explicit confirm; cancellation only discards staged work. */
-internal class OrganizeDialogFragment : DialogFragment() {
-    private lateinit var vm: OrganizeViewModel
-    private lateinit var prompt: EditText
-    private lateinit var progress: ProgressBar
-    private lateinit var status: TextView
-    private lateinit var review: TextView
-    private lateinit var startButton: android.widget.Button
-    private lateinit var confirmButton: android.widget.Button
-    private var exitHandled = false
+/** Back and swipe minimize pending work. Only explicit actions commit or discard it. */
+internal class OrganizeDialogFragment : BottomSheetDialogFragment(R.layout.sheet_organize) {
+    private val vm by lazy { OrganizeViewModel.shared(requireActivity()) }
 
-    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val graph = HomeActivity.graphFor(requireContext().applicationContext)
-        vm = ViewModelProvider(this, object : ViewModelProvider.Factory {
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                @Suppress("UNCHECKED_CAST")
-                return OrganizeViewModel(graph.organizer) as T
+    override fun onStart() {
+        super.onStart()
+        (dialog as? BottomSheetDialog)?.behavior?.apply {
+            maxHeight = (resources.displayMetrics.heightPixels * .9f).toInt()
+            skipCollapsed = true
+            state = BottomSheetBehavior.STATE_EXPANDED
+        }
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        val header = view.findViewById<TextView>(R.id.organizeHeader)
+        val status = view.findViewById<TextView>(R.id.organizeStatus)
+        val hint = view.findViewById<TextView>(R.id.organizeHint)
+        val prompt = view.findViewById<EditText>(R.id.organizeRequest)
+        val primary = view.findViewById<Button>(R.id.organizePrimary)
+        val secondary = view.findViewById<Button>(R.id.organizeSecondary)
+        val undo = view.findViewById<Button>(R.id.organizeUndo)
+        val progress = view.findViewById<View>(R.id.organizeProgress)
+        val scroll = view.findViewById<NestedScrollView>(R.id.organizeScroll)
+        val changes = view.findViewById<android.widget.LinearLayout>(R.id.organizeChanges)
+        val rows = OrganizeRows(changes, vm::toggle)
+        val session = arguments?.getString(SESSION)
+        val choice = session?.let { ConversationModels(requireContext()).resolve(it) }
+        ViewCompat.setAccessibilityHeading(header, true)
+        ViewCompat.setAccessibilityPaneTitle(view, getString(R.string.organize_title))
+        vm.loadUndo()
+        prompt.doAfterTextChanged {
+            if (vm.state.value.stage == Stage.READY) primary.isEnabled = !it.isNullOrBlank()
+        }
+        primary.setOnClickListener {
+            if (vm.state.value.complete) {
+                dismiss()
+                return@setOnClickListener
             }
-        })[OrganizeViewModel::class.java]
-        val content = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 16, 48, 0)
-        }
-        prompt = EditText(requireContext()).apply {
-            hint = getString(R.string.organize_prompt_hint)
-            minLines = 2
-        }
-        progress = ProgressBar(requireContext()).apply { isIndeterminate = true; visibility = android.view.View.GONE }
-        status = TextView(requireContext())
-        review = TextView(requireContext())
-        content.addView(prompt)
-        content.addView(progress)
-        content.addView(status)
-        content.addView(review)
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.organize_title)
-            .setView(content)
-            .setNegativeButton(R.string.dialog_cancel, null)
-            .setNeutralButton(R.string.organize_undo, null)
-            .setPositiveButton(R.string.organize_propose, null)
-            .create()
-        dialog.setCancelable(true)
-        dialog.setCanceledOnTouchOutside(true)
-        dialog.setOnShowListener {
-            startButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            confirmButton = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { vm.undo() }
-            startButton.setOnClickListener { vm.propose(prompt.text?.toString().orEmpty()) }
-            confirmButton.setOnClickListener { vm.confirm() }
-            confirmButton.visibility = android.view.View.GONE
-            prompt.doAfterTextChanged {
-                startButton.isEnabled = vm.state.value.stage == OrganizeViewModel.Stage.READY && !it.isNullOrBlank()
-            }
-            render(vm.state.value)
-        }
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                vm.state.collect(::render)
+            when (vm.state.value.stage) {
+                Stage.READY -> {
+                    prompt.clearFocus()
+                    ViewCompat.getWindowInsetsController(view)?.hide(WindowInsetsCompat.Type.ime())
+                    vm.propose(prompt.text.toString().trim(), choice)
+                }
+                Stage.PROPOSING -> dismiss()
+                Stage.REVIEW -> vm.confirm()
+                Stage.WORKING -> Unit
             }
         }
-        return dialog
-    }
-
-    private fun render(state: OrganizeViewModel.State) {
-        if (!::startButton.isInitialized) return
-        updateDismissalPolicy(state.stage)
-        progress.visibility = if (state.stage == OrganizeViewModel.Stage.PROPOSING || state.stage == OrganizeViewModel.Stage.WORKING) android.view.View.VISIBLE else android.view.View.GONE
-        prompt.isEnabled = state.stage == OrganizeViewModel.Stage.READY
-        startButton.isEnabled = state.stage == OrganizeViewModel.Stage.READY && prompt.text?.isNotBlank() == true
-        startButton.visibility = if (state.stage == OrganizeViewModel.Stage.REVIEW) android.view.View.GONE else android.view.View.VISIBLE
-        confirmButton.visibility = if (state.stage == OrganizeViewModel.Stage.REVIEW) android.view.View.VISIBLE else android.view.View.GONE
-        confirmButton.isEnabled = state.stage == OrganizeViewModel.Stage.REVIEW
-        val undo = (dialog as? AlertDialog)?.getButton(AlertDialog.BUTTON_NEUTRAL)
-        undo?.isEnabled = state.stage == OrganizeViewModel.Stage.READY && state.undoId != null
-        status.text = when (state.stage) {
-            OrganizeViewModel.Stage.READY -> getString(when (state.notice) {
-                OrganizeViewModel.Notice.EMPTY -> R.string.organize_empty
-                OrganizeViewModel.Notice.NO_PROGRESS -> R.string.organize_no_progress
-                OrganizeViewModel.Notice.TIMEOUT -> R.string.organize_timeout
-                OrganizeViewModel.Notice.FAILED -> R.string.organize_failed
-                OrganizeViewModel.Notice.APPLIED -> R.string.organize_applied
-                OrganizeViewModel.Notice.UNDONE -> R.string.organize_undone
-                OrganizeViewModel.Notice.STALE -> R.string.organize_stale
-                else -> R.string.organize_enter_prompt
-            })
-            OrganizeViewModel.Stage.PROPOSING -> getString(R.string.organize_progress, state.count ?: 0, state.round)
-            OrganizeViewModel.Stage.REVIEW -> getString(R.string.organize_review_prompt)
-            OrganizeViewModel.Stage.WORKING -> getString(R.string.organize_working)
+        secondary.setOnClickListener {
+            when (vm.state.value.stage) {
+                Stage.READY -> dismiss()
+                Stage.PROPOSING, Stage.REVIEW -> {
+                    vm.abandon()
+                    dismiss()
+                }
+                Stage.WORKING -> Unit
+            }
         }
-        review.text = state.review?.changes?.joinToString("\n") { "${it.index}. ${it.description}" }.orEmpty()
-        confirmButton.setText(R.string.organize_confirm)
-    }
-
-    /** Keep explicit apply/undo visible while running; dismissal would otherwise clear its ViewModel. */
-    private fun updateDismissalPolicy(stage: OrganizeViewModel.Stage) {
-        val allowDismiss = stage != OrganizeViewModel.Stage.WORKING
-        isCancelable = allowDismiss
-        (dialog as? AlertDialog)?.let {
-            it.setCancelable(allowDismiss)
-            it.setCanceledOnTouchOutside(allowDismiss)
+        undo.setOnClickListener { vm.undo() }
+        var previous: Stage? = null
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    vm.state.collect { state ->
+                        val stage = state.stage
+                        val ready = stage == Stage.READY
+                        val review = stage == Stage.REVIEW
+                        val working = stage == Stage.WORKING
+                        val proposing = stage == Stage.PROPOSING
+                        val blocked = state.selected.any(state.conflicts::contains)
+                        isCancelable = !working
+                        (dialog as? BottomSheetDialog)?.behavior?.isDraggable = !working
+                        if (previous != stage) scroll.scrollTo(0, 0)
+                        previous = stage
+                        header.setText(if (review) R.string.organize_suggestions else R.string.organize_title)
+                        prompt.isVisible = ready && !state.complete
+                        undo.isVisible = ready && state.undoId != null
+                        changes.isVisible = review
+                        progress.isVisible = proposing || working
+                        status.text = when (stage) {
+                            Stage.READY -> getString(state.notice.message())
+                            Stage.PROPOSING -> getString(R.string.organize_progress, state.count ?: 0, state.round)
+                            Stage.REVIEW -> getString(R.string.organize_total, state.selected.size, state.review?.indices?.size ?: 0)
+                            Stage.WORKING -> getString(R.string.organize_working)
+                        }
+                        hint.isVisible = !working && !state.complete && (!review || blocked)
+                        hint.setTextColor(requireContext().getColor(if (blocked) R.color.notify_overdue else R.color.notify_muted))
+                        hint.text = when {
+                            review -> getString(R.string.organize_resolve)
+                            proposing -> getString(R.string.organize_later)
+                            else -> listOfNotNull(choice?.label?.takeIf(String::isNotBlank)?.let {
+                                getString(R.string.organize_model, it)
+                            }, getString(R.string.organize_private)).joinToString("\n")
+                        }
+                        rows.render(state)
+                        secondary.setText(when (stage) {
+                            Stage.PROPOSING -> R.string.organize_stop
+                            Stage.REVIEW -> R.string.organize_discard
+                            else -> R.string.organize_quit
+                        })
+                        secondary.isVisible = !working && !state.complete
+                        primary.isVisible = !working
+                        primary.isEnabled = proposing || state.complete || ready && prompt.text.isNotBlank() || state.canApply
+                        primary.text = when (stage) {
+                            Stage.READY -> getString(if (state.complete) R.string.organize_done else R.string.organize_propose)
+                            Stage.PROPOSING -> getString(R.string.organize_collapse)
+                            Stage.REVIEW -> {
+                                val moves = state.review?.let { data ->
+                                    data.indices.all { data.operations[it - 1] is ChangeOperation.Attach }
+                                } == true
+                                val count = state.selected.size
+                                resources.getQuantityString(if (moves) R.plurals.organize_move_count
+                                    else R.plurals.organize_selected_count, count, count)
+                            }
+                            Stage.WORKING -> ""
+                        }
+                    }
+                }
+                launch {
+                    vm.state.collectLatest { state ->
+                        if (state.stage == Stage.REVIEW) {
+                            while (true) {
+                                vm.refreshConflicts()
+                                delay(1500)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    override fun onCancel(dialog: android.content.DialogInterface) {
-        super.onCancel(dialog)
-        abandonOnce()
-    }
-
-    // DialogFragment also dismisses its window during recreation. Explicit cancellation
-    // is handled above, and permanent removal is handled by the ViewModel's onCleared.
-    private fun abandonOnce() {
-        if (!exitHandled && ::vm.isInitialized) {
-            exitHandled = true
-            vm.abandon()
-        }
+    override fun onDismiss(dialog: android.content.DialogInterface) {
+        if (isAdded && activity?.isChangingConfigurations == false) vm.acknowledge()
+        super.onDismiss(dialog)
     }
 
     companion object {
+        private const val SESSION = "organizer_session"
         const val TAG = "organizeCalendar"
-        fun show(manager: androidx.fragment.app.FragmentManager) {
+        fun show(manager: FragmentManager, session: String? = null) {
             if (manager.isStateSaved || manager.findFragmentByTag(TAG) != null) return
-            OrganizeDialogFragment().show(manager, TAG)
+            OrganizeDialogFragment().apply { arguments = bundleOf(SESSION to session) }.show(manager, TAG)
+        }
+    }
+}
+
+private fun Notice.message() = when (this) {
+    Notice.EMPTY -> R.string.organize_empty
+    Notice.NO_PROGRESS -> R.string.organize_no_progress
+    Notice.TIMEOUT -> R.string.organize_timeout
+    Notice.FAILED -> R.string.organize_failed
+    Notice.APPLIED -> R.string.organize_applied
+    Notice.UNDONE -> R.string.organize_undone
+    Notice.STALE -> R.string.organize_stale
+    Notice.CHANGING -> R.string.organize_busy
+    Notice.NONE -> R.string.organize_start_desc
+}
+
+internal fun Fragment.bindOrganizer(view: View, onSaved: () -> Unit = {}) {
+    val vm = OrganizeViewModel.shared(requireActivity())
+    val button = view.findViewById<Button>(R.id.organizePending)
+    button.setOnClickListener { OrganizeDialogFragment.show(childFragmentManager) }
+    var revision = vm.state.value.revision
+    viewLifecycleOwner.lifecycleScope.launch {
+        viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            vm.state.collect { state ->
+                if (revision != state.revision) {
+                    revision = state.revision
+                    onSaved()
+                }
+                button.isVisible = state.stage == Stage.REVIEW || state.stage == Stage.PROPOSING ||
+                    state.stage == Stage.READY && state.notice != Notice.NONE
+                if (button.isVisible) button.setText(when (state.stage) {
+                    Stage.REVIEW -> R.string.organize_resume
+                    Stage.PROPOSING -> R.string.organize_wait
+                    else -> R.string.organize_result
+                })
+            }
         }
     }
 }

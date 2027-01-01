@@ -24,6 +24,7 @@ class OrganizeApplyOperationsTest(unittest.TestCase):
         self.addCleanup(self.conn.close)
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(";".join(schema))
+        self.conn.execute("CREATE TABLE audit_log(id INTEGER PRIMARY KEY, action TEXT, reason TEXT)")
         self.conn.execute("BEGIN IMMEDIATE")
         self.staged = {}
         self.affected = set()
@@ -106,6 +107,62 @@ class OrganizeApplyOperationsTest(unittest.TestCase):
         self.assertEqual(inverse["afterItems"], [{**row, "merged_into": merged_id} for row in [second, first]])
         self.assertEqual(self.affected, {*ordered, merged_id})
         self.assertEqual(self.touched, {event_id})
+
+    def test_child_cannot_move_or_merge_without_parent(self):
+        parent = self.apply("CreateItem", title="Parent", due=STAMP, createdAt=STAMP)["createdItemId"]
+        child = self.apply("CreateItem", 2, title="Sub", due=STAMP, createdAt=STAMP)["createdItemId"]
+        self.conn.execute("UPDATE item SET parent_id=? WHERE id=?", (parent, child))
+        self.apply("CreateEvent", 3, title="Group", createdAt=STAMP)
+        with self.assertRaisesRegex(ValueError, "parent"):
+            self.apply("Attach", 4, itemId=child, eventRef="tid:3")
+        with self.assertRaisesRegex(ValueError, "parent"):
+            self.apply("MergeItem", 4, sourceIds=[child, parent], title="Merged", due=STAMP, createdAt=STAMP)
+        self.assertEqual([(None,), (None,)], self.conn.execute("SELECT event_id FROM item").fetchall())
+
+    def test_move_cannot_inherit_target_calendar_interval(self):
+        target = self.apply("CreateEvent", title="Interval", createdAt=STAMP)["createdEventId"]
+        self.conn.execute("UPDATE event SET start_at=?, end_at='2026-12-08T12:00:00Z'", (STAMP,))
+        item = self.apply("CreateItem", 2, title="Task", due=STAMP, createdAt=STAMP)["createdItemId"]
+        with self.assertRaisesRegex(ValueError, "calendar interval"):
+            self.apply("Attach", 3, itemId=item, eventRef=str(target))
+        self.assertIsNone(self.conn.execute("SELECT event_id FROM item").fetchone()[0])
+
+    def test_merging_archived_or_dated_events_is_rejected(self):
+        a = self.apply("CreateEvent", title="First", createdAt=STAMP)["createdEventId"]
+        b = self.apply("CreateEvent", 2, title="Second", createdAt=STAMP)["createdEventId"]
+        for status, start, end in [("archived", None, None), ("active", STAMP, None), ("active", None, STAMP)]:
+            self.conn.execute("UPDATE event SET status=?, start_at=?, end_at=? WHERE id=?", (status, start, end, a))
+            with self.assertRaisesRegex(ValueError, "merge"):
+                self.apply("MergeEvent", 3, sourceIds=[a, b], title="Combined", createdAt=STAMP)
+        self.assertEqual(2, self.conn.execute("SELECT COUNT(*) FROM event").fetchone()[0])
+
+    def test_split_keeps_new_dates_and_parent_relationships_intact(self):
+        a = self.apply("CreateEvent", title="First", createdAt=STAMP)["createdEventId"]
+        b = self.apply("CreateEvent", 2, title="Second", createdAt=STAMP)["createdEventId"]
+        parent = self.apply("CreateItem", 3, title="Parent", due=STAMP, createdAt=STAMP, eventRef="tid:1")["createdItemId"]
+        child = self.apply("CreateItem", 4, title="Child", due=STAMP, createdAt=STAMP, eventRef="tid:2")["createdItemId"]
+        group = self.apply("MergeEvent", 5, sourceIds=[a, b], title="Combined", createdAt=STAMP)["createdEventId"]
+        self.conn.execute("UPDATE event SET start_at=? WHERE id=?", (STAMP, group))
+        with self.assertRaisesRegex(ValueError, "dated"):
+            self.apply("SplitEvent", 6, eventId=group)
+        self.conn.execute("UPDATE event SET start_at=NULL WHERE id=?", (group,))
+        self.conn.execute("UPDATE item SET parent_id=? WHERE id=?", (parent, child))
+        with self.assertRaisesRegex(ValueError, "parent"):
+            self.apply("SplitEvent", 6, eventId=group)
+        self.assertEqual([(group,), (group,)], self.conn.execute("SELECT event_id FROM item").fetchall())
+
+    def test_split_can_revive_auto_archive_but_not_a_manually_archived_destination(self):
+        first = self.apply("CreateEvent", title="First", createdAt=STAMP)["createdEventId"]
+        second = self.apply("CreateEvent", 2, title="Second", createdAt=STAMP)["createdEventId"]
+        self.apply("CreateItem", 3, title="Task", due=STAMP, createdAt=STAMP, eventRef="tid:1")
+        group = self.apply("MergeEvent", 4, sourceIds=[first, second], title="Combined", createdAt=STAMP)["createdEventId"]
+        self.conn.execute("INSERT INTO audit_log(action,reason) VALUES('event_archive',?)", (f"event_id={first}",))
+        with self.assertRaisesRegex(ValueError, "manually archived"):
+            self.apply("SplitEvent", 5, eventId=group)
+        self.assertEqual(group, self.conn.execute("SELECT event_id FROM item").fetchone()[0])
+        self.conn.execute("INSERT INTO audit_log(action,reason) VALUES('event_unarchive',?)", (f"event_id={first}",))
+        self.apply("SplitEvent", 5, eventId=group)
+        self.assertEqual(first, self.conn.execute("SELECT event_id FROM item").fetchone()[0])
 
     def test_merge_events_moves_all_children_in_provenance_order(self):
         first = self.apply("CreateEvent", title="α", createdAt=STAMP)["createdEventId"]

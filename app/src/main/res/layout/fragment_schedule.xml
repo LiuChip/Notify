@@ -46,6 +46,8 @@
             app:icon="@drawable/ic_home_options" />
     </LinearLayout>
 
+    <include layout="@layout/organize_pending" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

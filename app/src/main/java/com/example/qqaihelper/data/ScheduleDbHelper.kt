@@ -17,6 +17,12 @@ class ScheduleDbHelper(
 
     override fun onCreate(db: SQLiteDatabase) = createSchema(db, DATABASE_VERSION)
 
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        // Keep the local change counter out of the portable schema and old backup files.
+        if (!db.isReadOnly) ScheduleRevision.install(db)
+    }
+
     internal fun createSchema(db: SQLiteDatabase, version: Int) {
         val hasCoreSchema = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='item'", null).use { it.moveToFirst() }
         if (!hasCoreSchema) createCoreTables(db)

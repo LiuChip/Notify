@@ -4,6 +4,7 @@ import com.example.qqaihelper.agent.AgentLoop
 import com.example.qqaihelper.agent.ApplyResult
 import com.example.qqaihelper.agent.Change
 import com.example.qqaihelper.agent.ChangeTransactionStore
+import com.example.qqaihelper.agent.SelectionConflict
 import com.example.qqaihelper.agent.DefaultAgentPermission
 import com.example.qqaihelper.agent.ProposalLifecycle
 import com.example.qqaihelper.agent.PythonCreateEventTool
@@ -16,7 +17,9 @@ import org.json.JSONObject
 import com.example.qqaihelper.agent.RunPhase
 import com.example.qqaihelper.agent.RunStateStore
 import com.example.qqaihelper.ai.LlmClient
+import com.example.qqaihelper.ai.ModelProvider
 import com.example.qqaihelper.data.AppGraph
+import com.example.qqaihelper.data.ScheduleRevision
 import androidx.work.await
 import com.example.qqaihelper.reminder.ReminderRecoveryWorker
 import com.example.qqaihelper.reminder.recoverOrganizerReminders
@@ -30,7 +33,7 @@ import kotlinx.coroutines.withContext
 /** UI-only workflow. A model tool can stage changes but cannot receive a review or authorize apply. */
 internal class OrganizeController(
     private val graph: AppGraph,
-    model: LlmClient,
+    private val model: LlmClient?,
     private val vault: OrganizeUndoVault,
     pythonCreateEvent: PythonCreateEventTool? = null,
     pythonEventReader: PythonEventReader? = null,
@@ -62,8 +65,15 @@ internal class OrganizeController(
             packaged?.stage
         )
     }
-    private val loop by lazy {
-        AgentLoop(model, tools.catalog, runState, object : ProposalLifecycle {
+    private fun newLoop(
+        choice: ConversationModels.Choice?,
+        published: (ChangeTransactionStore.Preview) -> Unit
+    ): AgentLoop {
+        check(choice == null || (!choice.unavailable && (choice.model != null || choice.local)))
+        // Resolve the provider once, even when a calendar write causes another round.
+        val bound = model ?: ModelProvider.from(graph.appContextValue, "organizer", graph.modelUsageReporter(),
+            selected = choice?.model, requireLocal = choice?.local == true)
+        return AgentLoop(bound, tools.catalog, runState, object : ProposalLifecycle {
             override suspend fun begin(): String {
                 val transactions = transactionTools ?: loadTransactions().also { transactionTools = it }
                 val request = store.newBeginRequest(graph.isoNow())
@@ -94,15 +104,20 @@ internal class OrganizeController(
                     rollbackProposal(transactionId)
                 } finally { tools.finish(transactionId) }
             }
-        }, tools::dispatch, preflightContext = {
-            tools.readEffectiveItems()
-        })
+        }, tools::dispatch,
+            preflightContext = { tools.readEffectiveItems() },
+            scheduleVersion = { ScheduleRevision.read(graph.helper.readableDatabase) },
+            publishPreview = { tid, version, publish ->
+                store.previewIfCurrent(tid, version, publish)?.also(published) != null
+            })
     }
 
     class Review internal constructor(
         val id: String,
         internal val snapshot: ChangeTransactionStore.Preview,
-        internal val runId: Long
+        internal val runId: Long,
+        val indices: Set<Int>,
+        val operations: List<com.example.qqaihelper.agent.ChangeOperation>,
     ) {
         val changes: List<Change> get() = snapshot.changes
     }
@@ -110,7 +125,8 @@ internal class OrganizeController(
     suspend fun propose(
         request: String,
         onRead: (Int) -> Unit = {},
-        onRound: (Int) -> Unit = {}
+        onRound: (Int) -> Unit = {},
+        choice: ConversationModels.Choice? = null,
     ): Review {
         var id: String? = null
         var runId: Long? = null
@@ -119,12 +135,15 @@ internal class OrganizeController(
                 operationLock.withLock {
                     graph.ensureColdStart()
                     check(runState.state.value.status != com.example.qqaihelper.agent.RunStatus.PREVIEW)
+                    var snapshot: ChangeTransactionStore.Preview? = null
+                    val loop = newLoop(choice) { snapshot = it }
                     val proposal = loop.propose(request, onProgress = { onRound(it.round) }, onRead = onRead)
                     id = proposal
                     tools.finish(proposal)
                     val generation = runState.state.value.runId
                     runId = generation
-                    Review(proposal, store.preview(proposal), generation)
+                    val preview = checkNotNull(snapshot)
+                    Review(proposal, preview, generation, store.selectableIndices(preview), store.previewOperations(preview))
                 }
             }
         } catch (failure: Throwable) {
@@ -171,14 +190,35 @@ internal class OrganizeController(
             }
         }
 
-    suspend fun apply(review: Review): ApplyResult = withContext(Dispatchers.IO) {
+    data class ConflictCheck(val version: Long, val indices: Set<Int>, val deleted: Set<Int>)
+
+    suspend fun conflicts(review: Review, knownVersion: Long?): ConflictCheck? = withContext(Dispatchers.IO) {
+        operationLock.withLock {
+            val version = ScheduleRevision.read(graph.helper.readableDatabase)
+            if (version == knownVersion) return@withLock null
+            val rows = store.conflictingIndices(review.snapshot)
+            val deleted = rows.filterTo(mutableSetOf()) { index ->
+                val id = when (val op = review.operations[index - 1]) {
+                    is com.example.qqaihelper.agent.ChangeOperation.Attach -> op.itemId
+                    is com.example.qqaihelper.agent.ChangeOperation.SoftDelete -> op.itemId
+                    else -> 0L
+                }
+                id > 0 && graph.items.get(id)?.let { it.deletedAt == null && it.mergedInto == null } != true
+            }
+            ConflictCheck(version, rows, deleted)
+        }
+    }
+
+    suspend fun apply(review: Review, selected: Set<Int>? = null): ApplyResult = withContext(Dispatchers.IO) {
         operationLock.withLock {
             permission.require("commit_transaction", RunPhase.APPLY)
             check(review.changes.isNotEmpty())
+            require(selected == null || selected.isNotEmpty() && review.indices.containsAll(selected))
             check(runState.apply(review.runId)) { "This organizer preview is no longer current" }
             val result = try {
                 vault.prepare()
-                val authorization = store.confirmPreview(review.id, review.snapshot.snapshot)
+                val authorization = if (selected == null) store.confirmPreview(review.id, review.snapshot.snapshot)
+                    else store.confirmPreview(review.id, review.snapshot.snapshot, selected)
                 val writer = writers?.commit
                 if (writer == null) {
                     store.apply(review.id, authorization, vault::save).also { store.consumeUndoAuthorization() }
@@ -190,6 +230,16 @@ internal class OrganizeController(
                     ApplyResult(ChangeTransactionStore.Status.APPLIED, ids)
                 }
             } catch (failure: Exception) {
+                if (selected != null && failure !is CancellationException &&
+                    store.status(review.id) == ChangeTransactionStore.Status.PROPOSED) {
+                    val conflicts = if (failure is SelectionConflict) failure.indices
+                        else runCatching { store.conflictingIndices(review.snapshot) }.getOrDefault(emptySet())
+                    if (conflicts.any(selected::contains)) {
+                        vault.remove(review.id)
+                        check(runState.resumeReview(review.runId))
+                        throw SelectionConflict(conflicts)
+                    }
+                }
                 store.rollback(review.id)
                 runState.fail(review.runId, "Could not apply calendar proposal")
                 throw failure

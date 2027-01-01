@@ -61,6 +61,7 @@ internal class OrganizeProposalTools(
 
     private suspend fun record(id: String, operation: ChangeOperation): EventRef? {
         val store = graph.changeTransactions
+        store.requireSafeGrouping(operation)
         val stage = pythonStage ?: return store.record(id, operation)
         val request = store.prepareStage(id, operation)
         stage.append(graph.databaseFile, request.transactionId, request.lifecycleId, request.sequence, request.payload)

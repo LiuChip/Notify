@@ -45,6 +45,75 @@ class OrganizerCommitTest(unittest.TestCase):
     def transaction(self):
         return self.db.execute("SELECT status, applied_at, undo_token_hash FROM change_transaction WHERE id='tx'").fetchone()
 
+    def test_only_final_move_and_rename_enter_the_compacted_operation_log(self):
+        operations = self.stage(
+            {'kind': 'CreateEvent', 'title': 'skipped', 'createdAt': NOW},
+            {'kind': 'Attach', 'itemId': 2, 'eventRef': 'tx:1'},
+            {'kind': 'RenameEvent', 'eventId': 1, 'title': 'intermediate'},
+            {'kind': 'CreateEvent', 'title': 'final', 'createdAt': NOW},
+            {'kind': 'Attach', 'itemId': 2, 'eventRef': 'tx:4'},
+            {'kind': 'RenameEvent', 'eventId': 1, 'title': 'renamed'},
+        )
+        for selection in ([1, 2], [3], [1, 2, 4, 5], [3, 6], [1, 4, 5]):
+            with self.subTest(selection=selection), self.assertRaises(ValueError):
+                commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=selection)
+            self.assertEqual(('proposed', None, None), self.transaction())
+        commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=[4, 5, 6])
+        self.assertEqual([(1, 'renamed'), (2, 'final')], self.db.execute('SELECT id,title FROM event ORDER BY id').fetchall())
+        self.assertEqual(2, self.row('item', 2)['event_id'])
+        records = [json.loads(row[0]) for row in self.db.execute('SELECT forward_args FROM change_operation ORDER BY seq')]
+        self.assertEqual(3, len(records))
+        self.assertEqual('tx:1', records[1]['eventRef'])
+
+    def test_hidden_no_op_move_and_rename_cannot_be_applied(self):
+        operations = self.stage({'kind': 'Attach', 'itemId': 2, 'eventRef': '1'},
+                                {'kind': 'RenameEvent', 'eventId': 1, 'title': 'old'})
+        for selection in ([1], [2]):
+            with self.subTest(selection=selection), self.assertRaises(ValueError):
+                commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=selection)
+        self.assertEqual(('proposed', None, None), self.transaction())
+
+    def test_manual_archive_stops_both_moves_and_new_items_but_auto_archive_can_reopen(self):
+        self.db.execute("INSERT INTO event(id,title,status,created_at) VALUES(3,'target','archived',?)", (NOW,))
+        self.rows['event:3'] = self.row('event', 3)
+        operations = self.stage({'kind': 'CreateItem', 'title': 'new', 'eventRef': '3', 'createdAt': NOW, 'due': NOW},
+                                {'kind': 'Attach', 'itemId': 2, 'eventRef': '3'})
+        audit = "INSERT INTO audit_log(action,reason,created_at) VALUES(?,'event_id=3',?)"
+        self.db.execute(audit, ('event_archive', NOW))
+        for selection in ([1], [2]):
+            with self.subTest(selection=selection), self.assertRaises(ValueError):
+                commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=selection)
+        self.assertEqual(('proposed', None, None), self.transaction())
+        self.assertEqual([(2, 1)], self.db.execute("SELECT id,event_id FROM item").fetchall())
+        self.db.execute(audit, ('event_unarchive', NOW))
+        commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=[1, 2])
+        self.assertEqual('active', self.row('event', 3)['status'])
+
+    def test_new_subtask_after_preview_prevents_moving_parent_even_if_parent_snapshot_matches(self):
+        operations = self.stage({'kind': 'CreateEvent', 'title': 'new', 'createdAt': NOW},
+                                {'kind': 'Attach', 'itemId': 2, 'eventRef': 'tx:1'})
+        self.db.execute("INSERT INTO item(id,event_id,parent_id,title,type,due,created_at) "
+                        "VALUES(3,1,2,'subtask','task',?1,?1)", (NOW,))
+        with self.assertRaisesRegex(ValueError, 'parent'):
+            commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=[1, 2])
+        self.assertEqual(('proposed', None, None), self.transaction())
+        self.assertEqual([(1,)], self.db.execute("SELECT id FROM event").fetchall())
+        self.assertEqual(1, self.row('item', 2)['event_id'])
+
+    def test_calendar_start_and_end_stay_attached_to_their_source(self):
+        self.db.execute("UPDATE event SET start_at=?, end_at='2035-01-03T00:00:00.000Z'", (NOW,))
+        self.db.execute("UPDATE item SET source_app='iCalendar', type='schedule', due_at='2035-01-03T00:00:00.000Z'")
+        self.rows.update({'item:2': self.row('item', 2), 'event:1': self.row('event', 1)})
+        operations = self.stage({'kind': 'Attach', 'itemId': 2},
+                                {'kind': 'RenameEvent', 'eventId': 1, 'title': 'valid edit'})
+        with self.assertRaisesRegex(ValueError, 'calendar interval'):
+            commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=[1, 2])
+        self.assertEqual(('proposed', None, None), self.transaction())
+        commit_proposal(self.db, 'tx', 'owner', operations, {'event:1': self.rows['event:1']}, NOW, HASH,
+                        selected_indices=[2])
+        self.assertEqual(self.rows['item:2'], self.row('item', 2))
+        self.assertEqual('valid edit', self.row('event', 1)['title'])
+
     def test_commits_repeated_edits_with_final_inverse_and_reminder_outbox(self):
         operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'middle'},
                                 {'kind': 'RenameEvent', 'eventId': 1, 'title': 'final'},
@@ -152,3 +221,118 @@ class OrganizerCommitTest(unittest.TestCase):
             commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH)
         self.assertEqual('user edited', self.row('event', 1)['title'])
         self.assertEqual(('proposed', None, None), self.transaction())
+
+    def test_selection_verifies_all_staging_and_only_selected_schedule_rows(self):
+        self.db.execute("INSERT INTO event(id,title,created_at) VALUES(3,'new group',?)", (NOW,))
+        self.db.execute("INSERT INTO item(id,title,type,due,created_at) VALUES(4,'unselected','task',?1,?1)", (NOW,))
+        operations = self.stage({'kind': 'SoftDelete', 'itemId': 4, 'deletedAt': NOW},
+                                {'kind': 'Attach', 'itemId': 2, 'eventRef': '3'})
+        self.rows['event:3'] = self.row('event', 3)
+        all_rows = {**self.rows, 'item:4': self.row('item', 4)}
+        self.db.execute("UPDATE item SET title='edited elsewhere' WHERE id=4")
+
+        def commit(rows, indices):
+            return commit_proposal(self.db, 'tx', 'owner', operations, rows, NOW, HASH, selected_indices=indices)
+
+        with self.assertRaises(ValueError):
+            commit(all_rows, [1, 2])
+        for omitted in self.rows:
+            with self.subTest(omitted=omitted), self.assertRaises(ValueError):
+                commit({key: value for key, value in self.rows.items() if key != omitted}, [2])
+        self.db.execute("UPDATE event SET title='changed target' WHERE id=3")
+        with self.assertRaises(ValueError):
+            commit(self.rows, [2])
+        self.db.execute("UPDATE event SET title='new group' WHERE id=3")
+        self.db.execute("UPDATE change_operation SET forward_args='{}' WHERE seq=1")
+        with self.assertRaises(ValueError):
+            commit(self.rows, [2])
+        self.db.execute("UPDATE change_operation SET forward_args=? WHERE seq=1", (operations[0],))
+        self.assertEqual(('proposed', None, None), self.transaction())
+        self.assertEqual(1, self.row('item', 2)['event_id'])
+        self.assertEqual({2}, commit(self.rows, [2]))
+        self.assertEqual(3, self.row('item', 2)['event_id'])
+        self.assertEqual('edited elsewhere', self.row('item', 4)['title'])
+        self.assertIsNone(self.row('item', 4)['deleted_at'])
+        with self.assertRaises(ValueError):
+            commit(self.rows, [2])
+
+    def test_late_failure_rolls_back_selected_writes_and_compaction(self):
+        operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'skipped'},
+                                {'kind': 'CreateEvent', 'title': 'new', 'createdAt': NOW},
+                                {'kind': 'Attach', 'itemId': 2, 'eventRef': 'tx:2'})
+        self.db.execute("""CREATE TRIGGER reject_commit BEFORE UPDATE OF status ON change_transaction
+                           BEGIN SELECT RAISE(ABORT,'late failure'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=[2, 3])
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(('proposed', None, None), self.transaction())
+        self.assertEqual(1, self.row('item', 2)['event_id'])
+        self.assertEqual([(1, 'old')], self.db.execute('SELECT id,title FROM event').fetchall())
+        self.assertEqual([(i, raw, None) for i, raw in enumerate(operations, 1)],
+                         self.db.execute('SELECT seq,forward_args,inverse_args FROM change_operation ORDER BY seq').fetchall())
+
+    def test_explicit_null_is_rejected_and_legacy_call_remains_strict(self):
+        operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'new'})
+        with self.assertRaises(ValueError):
+            commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=None)
+        self.db.execute("UPDATE event SET updated_at=? WHERE id=1", (NOW,))
+        with self.assertRaises(ValueError):
+            commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH)
+        self.assertEqual(('proposed', None, None), self.transaction())
+
+    def test_changed_independent_reminders_block_delete_until_selection_is_revised(self):
+        self.db.executemany(
+            "INSERT INTO reminder(id,item_id,trigger_at,request_code,status,explicit,label) VALUES(?,2,?,?,?,?,?)",
+            [(7, NOW, 7, 'scheduled', 1, 'materials'), (8, NOW, 8, 'scheduled', 0, None),
+             (9, NOW, 9, 'canceled', 1, 'canceled')],
+        )
+        operations = self.stage({'kind': 'Attach', 'itemId': 2},
+                                {'kind': 'SoftDelete', 'itemId': 2, 'deletedAt': NOW})
+        rows = {**self.rows, 'reminders:2': [[7, NOW, 'materials', None, None]]}
+        self.db.execute("UPDATE reminder SET label='changed' WHERE id=7")
+        with self.assertRaises(ValueError):
+            commit_proposal(self.db, 'tx', 'owner', operations, rows, NOW, HASH, selected_indices=[1, 2])
+        self.assertEqual(('proposed', None, None), self.transaction())
+        self.assertIsNone(self.row('item', 2)['deleted_at'])
+        self.assertEqual({2}, commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH,
+                                              selected_indices=[1]))
+        self.assertEqual('changed', self.row('reminder', 7)['label'])
+        self.assertEqual('scheduled', self.row('reminder', 7)['status'])
+
+    def test_delete_snapshot_excludes_automatic_and_canceled_reminders(self):
+        self.db.executemany(
+            "INSERT INTO reminder(id,item_id,trigger_at,request_code,status,explicit) VALUES(?,2,?,?,?,?)",
+            [(7, NOW, 7, 'scheduled', 1), (8, NOW, 8, 'scheduled', 0), (9, NOW, 9, 'canceled', 1)],
+        )
+        operations = self.stage({'kind': 'SoftDelete', 'itemId': 2, 'deletedAt': NOW})
+        self.rows['reminders:2'] = [[7, NOW, None, None, None]]
+        commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=[1])
+        self.assertEqual(NOW, self.row('item', 2)['deleted_at'])
+        self.assertEqual('paused', self.row('reminder', 7)['status'])
+
+    def test_incomplete_selected_undo_log_prevents_commit(self):
+        self.rows['reminders:2'] = []
+        operations = self.stage({'kind': 'RenameEvent', 'eventId': 1, 'title': 'skipped'},
+                                {'kind': 'SoftDelete', 'itemId': 2, 'deletedAt': NOW})
+        for operation in ('INSERT', 'UPDATE OF inverse_args'):
+            with self.subTest(operation=operation):
+                self.db.execute(f"""CREATE TRIGGER skip_row BEFORE {operation} ON change_operation
+                                   BEGIN SELECT RAISE(IGNORE); END""")
+                with self.assertRaises(ValueError):
+                    commit_proposal(self.db, 'tx', 'owner', operations, self.rows, NOW, HASH, selected_indices=[2])
+                self.assertEqual(('proposed', None, None), self.transaction())
+                self.assertIsNone(self.row('item', 2)['deleted_at'])
+                self.assertEqual(operations, [r[0] for r in self.db.execute(
+                    'SELECT forward_args FROM change_operation ORDER BY seq')])
+                self.db.execute('DROP TRIGGER skip_row')
+
+    def test_selected_delete_or_merge_cannot_omit_the_confirmation_reminder_snapshot(self):
+        self.db.execute("INSERT INTO item(id,title,type,due,created_at) VALUES(3,'second','memo',?1,?1)", (NOW,))
+        operations = self.stage({'kind': 'SoftDelete', 'itemId': 2, 'deletedAt': NOW},
+                                {'kind': 'MergeItem', 'sourceIds': [2, 3], 'title': 'merged', 'due': NOW, 'createdAt': NOW})
+        rows = {**self.rows, 'item:3': self.row('item', 3), 'reminders:3': []}
+        for index in (1, 2):
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, 'confirmed reminders'):
+                commit_proposal(self.db, 'tx', 'owner', operations, rows, NOW, HASH, selected_indices=[index])
+        self.assertEqual(('proposed', None, None), self.transaction())
+        self.assertEqual(self.rows['item:2'], self.row('item', 2))

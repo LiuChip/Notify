@@ -9,12 +9,12 @@ import sys
 
 if __package__:
     from .organize_apply_operations import apply_operation, split_membership
-    from .organize_commit_guard import require_confirmed_snapshot
+    from .organize_commit_guard import require_confirmed_snapshot, selected_operations
     from .organize_refresh_event import refresh_event
     from .organize_reminder_outbox import record_reminder_recovery
 else:
     from organize_apply_operations import apply_operation, split_membership
-    from organize_commit_guard import require_confirmed_snapshot
+    from organize_commit_guard import require_confirmed_snapshot, selected_operations
     from organize_refresh_event import refresh_event
     from organize_reminder_outbox import record_reminder_recovery
 
@@ -32,19 +32,40 @@ def _children(connection, event_id):
     return [row[0] for row in connection.execute("SELECT id FROM item WHERE event_id=? ORDER BY id", (event_id,))]
 
 
-def commit_proposal(connection, transaction_id, lifecycle_id, operations, rows, now, undo_hash):
+_LEGACY_ALL = object()  # Explicit null or an empty selection must never apply the whole proposal.
+
+
+def commit_proposal(connection, transaction_id, lifecycle_id, operations, rows, now, undo_hash,
+                    selected_indices=_LEGACY_ALL):
     if connection.in_transaction or not re.fullmatch(r"[0-9a-f]{64}", undo_hash):
         raise ValueError("Invalid organizer commit context")
     connection.execute("BEGIN IMMEDIATE")
     try:
-        require_confirmed_snapshot(connection, transaction_id, lifecycle_id, operations, rows)
+        rows = require_confirmed_snapshot(
+            connection, transaction_id, lifecycle_id, operations, rows,
+            selection=selected_indices is not _LEGACY_ALL,
+        )
         decoded = [json.loads(payload) for payload in operations]
+        if selected_indices is not _LEGACY_ALL:
+            decoded = selected_operations(transaction_id, decoded, selected_indices, rows)
         for operation in decoded:
             kind = operation["kind"]
             item_ids = ([operation["itemId"]] if kind in ("Attach", "SoftDelete") else
                         operation["sourceIds"] if kind == "MergeItem" else [])
             if any(rows.get(f"item:{item_id}") is None for item_id in item_ids):
                 raise ValueError("Organizer operation requires existing confirmed items")
+            if (selected_indices is not _LEGACY_ALL and kind in ("SoftDelete", "MergeItem")
+                    and any(f"reminders:{item_id}" not in rows for item_id in item_ids)):
+                raise ValueError("Selected operation requires confirmed reminders")
+            events = {rows[f"item:{item_id}"]["event_id"] for item_id in item_ids}
+            if kind == "RenameEvent":
+                events.add(operation["eventId"])
+            if kind in ("Attach", "CreateItem"):
+                ref = operation.get("eventRef")
+                if ref and ":" not in ref:
+                    events.add(int(ref))
+            if any(rows.get(f"event:{event_id}") is None for event_id in events if event_id is not None):
+                raise ValueError("Organizer operation requires existing confirmed events")
             if kind not in ("MergeEvent", "SplitEvent"):
                 continue
             if len(decoded) != 1:
@@ -63,6 +84,20 @@ def commit_proposal(connection, transaction_id, lifecycle_id, operations, rows, 
                 if (rows.get(f"event:{event_id}") is None or children is None
                         or any(rows.get(f"item:{item_id}") is None for item_id in children)):
                     raise ValueError("Event membership snapshot is incomplete")
+        if len(decoded) != len(operations):
+            # Keep the transaction identity and only the selected inverses. A
+            # failed apply rolls back this compaction with the schedule changes.
+            deleted = connection.execute(
+                "DELETE FROM change_operation WHERE transaction_id=?", (transaction_id,)
+            ).rowcount
+            inserted = connection.executemany(
+                "INSERT INTO change_operation(transaction_id,seq,forward_sql,inverse_sql,forward_args) "
+                "VALUES(?,?,'','',?)",
+                ((transaction_id, seq, json.dumps(op, ensure_ascii=False, separators=(",", ":")))
+                 for seq, op in enumerate(decoded, 1)),
+            ).rowcount
+            if deleted != len(operations) or inserted != len(decoded):
+                raise ValueError("Incomplete organizer operation log")
         before_children = {key: _children(connection, snapshot["id"])
                            for key, snapshot in rows.items() if key.startswith("event:") and snapshot is not None}
         staged, affected, touched = {}, set(), set()
@@ -99,8 +134,12 @@ def commit_proposal(connection, transaction_id, lifecycle_id, operations, rows, 
                 inverse.update(afterEvent=event["after"], afterChildren=event["afterChildren"])
             if seq == 1 and event_undo:
                 inverse["eventUndo"] = event_undo
-            connection.execute("UPDATE change_operation SET inverse_args=? WHERE transaction_id=? AND seq=?",
-                               (json.dumps(inverse, ensure_ascii=False, separators=(",", ":")), transaction_id, seq))
+            saved = connection.execute(
+                "UPDATE change_operation SET inverse_args=? WHERE transaction_id=? AND seq=?",
+                (json.dumps(inverse, ensure_ascii=False, separators=(",", ":")), transaction_id, seq),
+            ).rowcount
+            if saved != 1:
+                raise ValueError("Missing organizer undo record")
         record_reminder_recovery(connection, affected, now)
         changed = connection.execute(
             "UPDATE change_transaction SET status='applied', applied_at=?, undo_token_hash=? "
