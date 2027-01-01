@@ -1,0 +1,23 @@
+<resources>
+    <string name="chat_history_clear_all">Clear all</string>
+    <string name="chat_history_close">Close chat history</string>
+    <string name="chat_history_search">Search chat titles</string>
+    <string name="chat_history_loading">Loading chats…</string>
+    <string name="chat_history_busy">Wait for the reply to finish or stop it before switching or deleting chats.</string>
+    <string name="chat_history_importing">Wait until the attachment import finishes before switching or deleting chats.</string>
+    <string name="chat_history_none">No matching chats</string>
+    <string name="chat_history_empty">No chats yet</string>
+    <string name="chat_history_today">Today</string>
+    <string name="chat_history_yesterday">Yesterday</string>
+    <string name="chat_history_active">Current chat · %1$s</string>
+    <string name="chat_history_delete_item">Delete chat “%1$s”</string>
+    <string name="chat_history_delete_title">Delete this chat?</string>
+    <string name="chat_history_delete_body">This permanently deletes messages and workspace files for “%1$s”. Changes already made to your schedule will remain.</string>
+    <string name="chat_history_delete">Delete</string>
+    <string name="chat_history_clear_title">Clear all chats?</string>
+    <string name="chat_history_changed">Chat history changed. Please choose again.</string>
+    <plurals name="chat_history_clear_body">
+        <item quantity="one">This permanently deletes %1$d chat, its messages and workspace files. Changes already made to your schedule will remain.</item>
+        <item quantity="other">This permanently deletes all %1$d chats, including messages and workspace files. Changes already made to your schedule will remain.</item>
+    </plurals>
+</resources>

@@ -75,6 +75,28 @@ class ConversationStoreTest {
         }
     }
 
+    @Test fun failedPlaceholderWriteRestoresPendingFilesAndChatTitle() {
+        val session = store.createSession()
+        val refs = listOf(
+            ConversationAttachmentRef("00000000-0000-0000-0000-000000000001", "draft.png", "image/png", 12, "a".repeat(64)),
+        )
+        store.savePending(session.id, refs)
+        context.openOrCreateDatabase("agent_conversations.db", Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("""CREATE TRIGGER block_reply BEFORE INSERT ON chat_message
+                WHEN NEW.role='assistant' BEGIN SELECT RAISE(ABORT, 'reply failed'); END""")
+            org.junit.Assert.assertThrows(android.database.sqlite.SQLiteException::class.java) {
+                store.recordTurn {
+                    store.addMessage(session.id, "user", "Review these", attachments = refs)
+                    store.addMessage(session.id, "assistant", "", complete = false)
+                }
+            }
+        }
+        assertEquals(session, store.sessions().single())
+        assertEquals(refs, store.pending(session.id))
+        assertTrue(store.messages(session.id).isEmpty())
+        assertEquals(setOf(refs.single().id), store.referencedAttachmentIds())
+    }
+
     @Test fun persistsOrderedAttachmentReferencesAndCanFindOrphansAfterMessageRemoval() {
         val session = store.createSession()
         val attachments = listOf(

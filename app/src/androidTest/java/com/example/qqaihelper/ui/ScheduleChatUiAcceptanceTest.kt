@@ -102,6 +102,8 @@ class ScheduleChatUiAcceptanceTest {
             onView(withId(R.id.chat)).perform(click())
             onView(withId(R.id.chatComposer)).check(matches(isDisplayed()))
                 .perform(replaceText("2099年12月16日晚上5点开会"))
+            // The composer accepts a draft before the session has finished loading.
+            awaitUi { onView(withId(R.id.chatSendButton)).check(matches(isEnabled())) }
             onView(withId(R.id.chatSendButton)).perform(click())
             awaitUi {
                 onView(withText(containsString("已添加到日程：UI 验收会议"))).check(matches(isDisplayed()))
@@ -135,8 +137,11 @@ class ScheduleChatUiAcceptanceTest {
         ActivityScenario.launch(HomeActivity::class.java).use {
             onView(withId(R.id.chat)).perform(click())
             onView(withId(R.id.chatComposer)).perform(replaceText("明天17:00开会"))
+            // The composer accepts a draft before the session has finished loading.
+            awaitUi { onView(withId(R.id.chatSendButton)).check(matches(isEnabled())) }
             onView(withId(R.id.chatSendButton)).perform(click())
             awaitUi { onView(withText(containsString("HTTP 404"))).check(matches(isDisplayed())) }
+            assertEquals(1, server.requestCount)
             val store = com.example.qqaihelper.data.ConversationStore(context)
             try {
                 val reply = store.messages(checkNotNull(store.latestSession()).id).last()

@@ -39,6 +39,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -61,6 +63,7 @@ class ConversationViewModel(
 ) : AndroidViewModel(application) {
     private val attachmentStore = AttachmentStore(application)
     private val models = ConversationModels(application)
+    private val drafts = ConversationDrafts(application)
     data class State(
         val sessions: List<ConversationSession> = emptyList(),
         val sessionId: String? = null,
@@ -68,8 +71,10 @@ class ConversationViewModel(
         val modelName: String = "",
         val loading: Boolean = true,
         val sending: Boolean = false,
+        val backgroundLimited: Boolean = false,
         val importing: Boolean = false,
         val pendingFiles: List<ConversationAttachmentRef> = emptyList(),
+        val draftRevision: Long = 0L,
         val error: String? = null,
         val recoverableRun: AgentRunStore.Run? = null,
     )
@@ -110,6 +115,7 @@ class ConversationViewModel(
     private val mutableState = MutableStateFlow(State())
     val state = mutableState.asStateFlow()
     private var sendJob: Job? = null
+    private var taskId: String? = null
     private var activeRunId: String? = null
     private var activeTranscriptSequence = 0
 
@@ -117,10 +123,11 @@ class ConversationViewModel(
 
     private val imports = Mutex()
 
-    fun attach(uris: List<Uri>, fromShare: Boolean = false) {
+    fun attach(uris: List<Uri>, fromShare: Boolean = false, expectedSession: String? = null) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             val session = state.first { !it.loading }.sessionId ?: return@launch
+            if (expectedSession != null && expectedSession != session) return@launch
             imports.withLock {
                 if (state.value.sessionId != session) return@withLock
                 mutableState.update { it.copy(importing = true, error = null) }
@@ -183,27 +190,37 @@ class ConversationViewModel(
         }
     }
 
-    fun newConversation() {
-        if (mutableState.value.sending || mutableState.value.importing) return
+    /** Block send, edit and a second switch while a session change is waiting on storage. */
+    private fun changeSession(action: () -> ConversationSession?) {
+        val current = mutableState.value
+        if (current.sending || current.importing || current.loading) return
+        mutableState.update { it.copy(loading = true) }
         viewModelScope.launch(Dispatchers.IO) {
-            val session = store.createSession()
-            publish(session)
+            try {
+                val next = action()
+                if (next == null) mutableState.update { it.copy(loading = false) } else publish(next)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableState.update { it.copy(loading = false, error = "无法更新对话，请稍后重试") }
+            }
         }
+    }
+
+    fun newConversation() {
+        changeSession { store.createSession() }
     }
 
     fun selectConversation(id: String) {
-        if (mutableState.value.sending || mutableState.value.importing || mutableState.value.sessionId == id) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val session = store.sessions().firstOrNull { it.id == id } ?: return@launch
-            publish(session)
-        }
+        if (mutableState.value.sessionId == id) return
+        changeSession { store.sessions().firstOrNull { it.id == id } }
     }
 
     fun deleteConversation(id: String) {
-        if (mutableState.value.sending || mutableState.value.importing) return
-        viewModelScope.launch(Dispatchers.IO) {
+        changeSession {
             if (store.deleteSession(id)) {
                 models.forget(id)
+                drafts.forget(id)
                 workspace(id).clear()
             }
             attachmentStore.clearOrphans(store.referencedAttachmentIds())
@@ -212,21 +229,21 @@ class ConversationViewModel(
             val next = sessions.firstOrNull { it.id == currentId }
                 ?: sessions.firstOrNull()
                 ?: store.createSession()
-            publish(next)
+            next
         }
     }
 
     fun clearHistory() {
-        if (mutableState.value.sending || mutableState.value.importing) return
-        viewModelScope.launch(Dispatchers.IO) {
+        changeSession {
             val expired = store.sessions()
             val next = store.clearAllAndCreateSession()
             expired.forEach {
                 models.forget(it.id)
+                drafts.forget(it.id)
                 workspace(it.id).clear()
             }
             attachmentStore.clearOrphans(store.referencedAttachmentIds())
-            publish(next)
+            next
         }
     }
 
@@ -239,7 +256,7 @@ class ConversationViewModel(
     internal fun currentModel(session: String) = models.resolve(session)
 
     internal fun selectModel(session: String, model: ServiceModel?) {
-        if (session != state.value.sessionId) return
+        if (state.value.loading || session != state.value.sessionId) return
         val accepted = models.select(session, model)
         val label = models.resolve(session).label
         mutableState.update {
@@ -288,7 +305,7 @@ class ConversationViewModel(
         if ((clean.isEmpty() && attachment == null && attachments.isEmpty()) || current.loading || current.importing || current.sending || current.recoverableRun != null) return false
         val sessionId = current.sessionId ?: return false
         val model = prepareModel(current, attachments) ?: return false
-        launchSending { generateTurn(sessionId, clean, attachment, attachments, model, existingUserId = null) }
+        launchSending(model) { generateTurn(sessionId, text, attachment, attachments, model, existingUserId = null) }
         return true
     }
 
@@ -311,7 +328,7 @@ class ConversationViewModel(
     }
 
     fun retract(messageId: Long) {
-        if (mutableState.value.sending || mutableState.value.importing) return
+        if (mutableState.value.loading || mutableState.value.sending || mutableState.value.importing) return
         viewModelScope.launch(Dispatchers.IO) {
             val sessionId = store.retractFrom(messageId) ?: return@launch
             attachmentStore.clearOrphans(store.referencedAttachmentIds())
@@ -323,17 +340,20 @@ class ConversationViewModel(
     fun editAndResend(messageId: Long, text: String) {
         val clean = text.trim()
         val current = state.value
-        if (clean.isEmpty() || current.sending || current.importing || current.recoverableRun != null) return
+        if (clean.isEmpty() || current.loading || current.sending || current.importing || current.recoverableRun != null) return
         if (current.messages.none { it.id == messageId && it.role == ConversationStore.ROLE_USER }) return
         val model = prepareModel(current, emptyList(), messageId) ?: return
-        launchSending {
-            val sessionId = withContext(Dispatchers.IO) { store.editUserAndTrim(messageId, clean) }
-                ?: return@launchSending
-            withContext(Dispatchers.IO) { attachmentStore.clearOrphans(store.referencedAttachmentIds()) }
-            val editedMessage = withContext(Dispatchers.IO) {
-                store.messages(sessionId).firstOrNull { it.id == messageId }
+        launchSending(model) {
+            // Once the edit commits, the UI must reflect the trimmed history even if Stop
+            // arrived during the transaction. Never start a new request in this block.
+            val sessionId = withContext(NonCancellable + Dispatchers.IO) {
+                val id = store.editUserAndTrim(messageId, clean) ?: return@withContext null
+                reload(id)
+                attachmentStore.clearOrphans(store.referencedAttachmentIds())
+                id
             } ?: return@launchSending
-            reload(sessionId)
+            currentCoroutineContext().ensureActive()
+            val editedMessage = state.value.messages.firstOrNull { it.id == messageId } ?: return@launchSending
             val attachment = editedMessage.attachmentName?.let { name ->
                 ConversationAttachment(name, editedMessage.attachmentContent.orEmpty())
             }
@@ -341,18 +361,29 @@ class ConversationViewModel(
         }
     }
 
-    private fun launchSending(block: suspend () -> Unit) {
-        if (mutableState.value.sending || mutableState.value.importing) return
-        mutableState.value = mutableState.value.copy(sending = true, error = null)
+    internal fun markBackgroundLimited() {
+        mutableState.update { if (it.sending) it.copy(backgroundLimited = true) else it }
+    }
+
+    private fun launchSending(model: ConversationModels.Choice, block: suspend () -> Unit) {
+        val current = mutableState.value
+        val sessionId = current.sessionId ?: return
+        if (current.sending || current.importing) return
+        mutableState.value = current.copy(sending = true, backgroundLimited = false, error = null)
+        taskId = ChatRuntime.begin(this, sessionId, model.local)
         sendJob = viewModelScope.launch {
             try {
                 block()
             } catch (_: CancellationException) {
                 // generateTurn persists a stopped marker for an in-flight assistant response.
+            } catch (_: android.database.sqlite.SQLiteException) {
+                mutableState.update { it.copy(error = getApplication<Application>().getString(R.string.chat_storage_failure)) }
             } catch (failure: Exception) {
                 mutableState.value = mutableState.value.copy(error = "模型请求失败")
             } finally {
-                mutableState.value = mutableState.value.copy(sending = false)
+                ChatRuntime.finish(this@ConversationViewModel, taskId)
+                taskId = null
+                mutableState.update { it.copy(sending = false, backgroundLimited = false) }
             }
         }
     }
@@ -391,52 +422,72 @@ class ConversationViewModel(
         }
     }
 
+    private data class StartedTurn(
+        val history: List<ConversationMessage>,
+        val userId: Long,
+        val user: ConversationMessage,
+        val answerOnly: Boolean,
+        val events: MutableList<String>,
+        val assistantId: Long,
+    )
+
     private suspend fun generateTurn(
         sessionId: String,
-        text: String,
+        input: String,
         attachment: ConversationAttachment?,
         attachments: List<ConversationAttachmentRef>,
         model: ConversationModels.Choice,
         existingUserId: Long?,
     ) {
-        val historyBefore = withContext(Dispatchers.IO) { store.messages(sessionId) }
-        val userId = existingUserId ?: withContext(Dispatchers.IO) {
-            store.addMessage(
-                sessionId,
-                ConversationStore.ROLE_USER,
-                text,
-                attachmentName = attachment?.name,
-                attachmentContent = attachment?.content,
-                attachments = attachments,
-            )
+        val text = input.trim()
+        // Finish only local bookkeeping if Stop races the first database write. No model or
+        // tool is invoked in this section. Cancellation is handled as soon as a receipt exists.
+        val (started, runId) = withContext(NonCancellable) {
+            val turn = withContext(Dispatchers.IO) {
+                store.recordTurn {
+                    val history = store.messages(sessionId)
+                    val id = existingUserId ?: store.addMessage(
+                        sessionId, ConversationStore.ROLE_USER, text,
+                        attachmentName = attachment?.name, attachmentContent = attachment?.content,
+                        attachments = attachments,
+                    )
+                    val user = store.messages(sessionId).firstOrNull { it.id == id }
+                        ?: throw IllegalStateException("对话消息已不存在")
+                    val answerOnly = existingUserId != null && ConversationStore.needsAnswerOnlyEdit(user)
+                    val events = buildList {
+                        if (answerOnly) add("编辑后仅重新生成回答，本轮已停用工具。")
+                        add("已读取本地对话上下文（${history.size} 条消息）")
+                        user.attachmentName?.let { add("已读取附件：$it（${user.attachmentContent.orEmpty().length} 个字符）") }
+                        if (user.attachments.isNotEmpty()) add("已准备 ${user.attachments.size} 个附件，等待本轮发送")
+                    }.toMutableList()
+                    val reply = store.addMessage(
+                        sessionId, ConversationStore.ROLE_ASSISTANT, "",
+                        events + "正在等待模型思考或首个输出", complete = false,
+                    )
+                    StartedTurn(history, id, user, answerOnly, events, reply)
+                }
+            }
+            // Only consume the exact draft whose message and pending files were committed.
+            // The screen may have rotated, or another share may have arrived during the write.
+            if (existingUserId == null && input.isNotEmpty() && drafts.read(sessionId) == input) {
+                drafts.forget(sessionId)
+                mutableState.update { it.copy(draftRevision = it.draftRevision + 1) }
+            }
+            turn to withContext(Dispatchers.IO) {
+                try {
+                    graph?.agentRuns?.start(sessionId, clock.now(), messageId = turn.userId, taskId = taskId)
+                } catch (failure: android.database.sqlite.SQLiteException) {
+                    // The run journal is in the schedule DB. No request has been sent.
+                    val notice = getApplication<Application>().getString(R.string.chat_run_not_started)
+                    store.updateAssistant(turn.assistantId, notice, turn.events, complete = true)
+                    reload(sessionId)
+                    throw failure
+                }
+            }
         }
-        val userMessage = withContext(Dispatchers.IO) {
-            store.messages(sessionId).firstOrNull { it.id == userId }
-        } ?: throw IllegalStateException("对话消息已不存在")
-        val answerOnly = existingUserId != null && ConversationStore.needsAnswerOnlyEdit(userMessage)
-        val processEvents = buildList {
-            if (answerOnly) add("编辑后仅重新生成回答，本轮已停用工具。")
-            add("已读取本地对话上下文（${historyBefore.size} 条消息）")
-            userMessage.attachmentName?.let { add("已读取附件：$it（${userMessage.attachmentContent.orEmpty().length} 个字符）") }
-            if (userMessage.attachments.isNotEmpty()) add("已准备 ${userMessage.attachments.size} 个附件，等待本轮发送")
-        }.toMutableList()
-        val assistantId = withContext(Dispatchers.IO) {
-            store.addMessage(
-                sessionId,
-                ConversationStore.ROLE_ASSISTANT,
-                "",
-                processEvents + "正在等待模型思考或首个输出",
-                complete = false,
-            )
-        }
-        reload(sessionId)
-        val runId = withContext(Dispatchers.IO) {
-            graph?.agentRuns?.start(sessionId, clock.now(), messageId = userId)
-        }
+        val (historyBefore, userId, userMessage, answerOnly, processEvents, assistantId) = started
         activeRunId = runId
         activeTranscriptSequence = 0
-        appendAgentEvent(AgentTranscriptStore.Kind.USER_MESSAGE, "本地用户消息已记录")
-        appendAgentEvent(AgentTranscriptStore.Kind.ASSISTANT_MESSAGE, "Agent 对话轮次已开始")
 
         val modelName = model.label.ifBlank { "当前模型" }
         val output = StringBuilder()
@@ -448,6 +499,9 @@ class ConversationViewModel(
             store.updateAssistant(assistantId, content, processEvents, complete, ToolHistory.encode(transcript))
         }
         try {
+            reload(sessionId)
+            appendAgentEvent(AgentTranscriptStore.Kind.USER_MESSAGE, "本地用户消息已记录")
+            appendAgentEvent(AgentTranscriptStore.Kind.ASSISTANT_MESSAGE, "Agent 对话轮次已开始")
             val conversation = withContext(Dispatchers.IO) {
                 (historyBefore.filter { it.id < userId } + userMessage)
                     .flatMap { message ->

@@ -14,7 +14,7 @@
     <!-- 前台保活服务所需权限 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <!-- Android 13+ 需要运行时申请的通知权限（前台服务通知必需） -->
+    <!-- Android 13+ 需要此权限才能在通知栏显示提醒和后台生成进度 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 1 像素悬浮窗权限（特殊权限，需用户手动授予） -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -131,6 +131,14 @@
             android:name=".DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".ui.ChatGenerationService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <receiver
+            android:name=".ui.StopChatGenerationReceiver"
+            android:exported="false" />
 
         <!-- 开机自启广播接收器 -->
         <receiver

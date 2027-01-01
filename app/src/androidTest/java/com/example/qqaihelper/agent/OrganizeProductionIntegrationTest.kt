@@ -342,6 +342,9 @@ class OrganizeProductionIntegrationTest {
                         else -> later
                     }
                     put("due", due)
+                    // These rows have explicit deadlines. The legacy due column alone
+                    // does not supply a user-visible due date for a new item.
+                    put("due_at", due)
                     put("created_at", due.coerceAtMost(past))
                     put("content", "Original content $number")
                     if (number == 3) {

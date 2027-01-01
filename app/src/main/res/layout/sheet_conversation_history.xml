@@ -1,0 +1,99 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingHorizontal="@dimen/notify_page_inset_compact"
+    android:paddingVertical="@dimen/notify_space_md">
+
+    <View
+        android:layout_width="36dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="@dimen/notify_space_sm"
+        android:background="@drawable/notify_sheet_handle"
+        android:importantForAccessibility="no" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/historyTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingHorizontal="@dimen/notify_space_xs"
+            android:text="@string/chat_history_button"
+            android:textAppearance="?attr/textAppearanceTitleLarge"
+            android:textColor="?attr/colorOnSurface"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/historyClearAll"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="@dimen/notify_touch_target_min"
+            android:text="@string/chat_history_clear_all"
+            android:textColor="?attr/colorOnSurfaceVariant" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/historyClose"
+            style="@style/Widget.Notify.HomeIcon"
+            android:contentDescription="@string/chat_history_close"
+            app:icon="@drawable/ic_quick_clear" />
+    </LinearLayout>
+
+    <EditText
+        android:id="@+id/historySearch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/notify_space_sm"
+        android:background="@drawable/home_search"
+        android:drawableStart="@drawable/ic_search"
+        android:drawablePadding="@dimen/notify_space_sm"
+        android:drawableTint="@color/notify_muted"
+        android:hint="@string/chat_history_search"
+        android:imeOptions="actionSearch|flagNoPersonalizedLearning"
+        android:importantForAutofill="no"
+        android:inputType="textNoSuggestions"
+        android:minHeight="@dimen/notify_touch_target_min"
+        android:paddingHorizontal="@dimen/notify_space_lg"
+        android:singleLine="true"
+        android:textColorHint="@color/notify_muted"
+        android:textSize="15sp" />
+
+    <TextView
+        android:id="@+id/historyBusy"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
+        android:paddingHorizontal="@dimen/notify_space_sm"
+        android:paddingTop="@dimen/notify_space_md"
+        android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/historyEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
+        android:gravity="center"
+        android:paddingVertical="@dimen/notify_space_2xl"
+        android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:visibility="gone" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/historySessions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingBottom="@dimen/notify_space_md"
+        android:scrollbars="vertical" />
+</LinearLayout>

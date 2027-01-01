@@ -1,0 +1,6 @@
+<resources>
+    <string name="generation_channel">对话生成进度</string>
+    <string name="generation_title">正在生成回复</string>
+    <string name="generation_open">点按返回当前对话</string>
+    <string name="generation_stop">停止生成</string>
+</resources>

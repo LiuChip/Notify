@@ -1,0 +1,4 @@
+<resources>
+    <string name="chat_background_limited">后台运行受限，请保持应用打开</string>
+    <string name="chat_picker_session_changed">已切换对话，请在原对话中重新选择附件。</string>
+</resources>

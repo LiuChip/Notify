@@ -96,6 +96,10 @@ class ConversationStore(context: Context) {
         }
     }
 
+    /** Pending attachments, the user message and its reply placeholder commit together. */
+    internal fun <T> recordTurn(block: () -> T): T =
+        helper.writableDatabase.transaction { block() }
+
     fun addMessage(
         sessionId: String,
         role: String,
