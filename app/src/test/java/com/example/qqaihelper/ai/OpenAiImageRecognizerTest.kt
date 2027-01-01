@@ -2,6 +2,7 @@ package com.example.qqaihelper.ai
 
 import java.io.ByteArrayInputStream
 import java.math.BigInteger
+import java.net.InetAddress
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.Signature
@@ -205,7 +206,11 @@ class OpenAiImageRecognizerTest {
 
     @Test fun partialJsonTimesOutAndNextRequestCanSucceed() = runBlocking {
         val client = tls.client.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).build()
-        val recognizer = OpenAiImageRecognizer(endpoint(), client,
+        // MockWebServer.start() binds only the first localhost address. After cancellation
+        // OkHttp can prefer the other, unbound address on a dual-stack host.
+        val address = requireNotNull(InetAddress.getByName("localhost").hostAddress)
+        val url = server.url(PATH).newBuilder().host(address).build()
+        val recognizer = OpenAiImageRecognizer(ImageEndpoint(url.toString(), API_KEY, MODEL), client,
             firstOutputTimeoutMillis = 5_000, idleTimeoutMillis = 500)
         server.enqueue(MockResponse().setBody(" ".repeat(4096) + success())
             .throttleBody(4096, 1500, TimeUnit.MILLISECONDS))
