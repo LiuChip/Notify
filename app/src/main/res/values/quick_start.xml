@@ -1,0 +1,21 @@
+<resources>
+    <string name="guide_title">快速上手</string>
+    <string name="guide_hint">试试新建待办、设置提醒和 AI 对话</string>
+    <string name="guide_keywords">教程 帮助 指南 新手 入门 快速开始 使用说明</string>
+    <string name="guide_hide">隐藏首页的快速上手入口</string>
+    <string name="guide_hidden">仍可在「%1$s」中打开「%2$s」</string>
+    <string name="guide_expanded">已展开</string>
+    <string name="guide_collapsed">已收起</string>
+    <string name="guide_create_title">记下第一件事</string>
+    <string name="guide_create_body">点「%4$s」右下角的＋，写下“交课程报告”，设好截止时间后点「%1$s」。\n\n今天截止或今天有提醒的待办都会出现在「%2$s」。想看其他日期，切换到「%3$s」。</string>
+    <string name="guide_saved">已保存，可在「%1$s」中查看</string>
+    <string name="guide_reminders_title">设置提醒</string>
+    <string name="guide_reminders_body">截止时间和提醒时间可以分开设。比如周五交报告，周四晚上就提醒你。\n\n在「%1$s」检查「%2$s」。如果希望提醒准时送达，也请检查「%3$s」。</string>
+    <string name="guide_chat_title">让 AI 帮你排日程</string>
+    <string name="guide_chat_body">在「%1$s」添加服务并选择模型。打开「%2$s」，试着输入“明天下午三点开组会，提前十分钟提醒我”。\n\n发送前先确认顶部的模型。消息和附件会发给所选服务。</string>
+    <string name="guide_capture_title">从通知中提取待办</string>
+    <string name="guide_capture_body">先在「%1$s」选择要处理的应用，再到「%2$s」开启「%3$s」。\n\n系统授权后，Notify 可以读取通知内容。只选择你希望交给模型分析的应用。</string>
+    <string name="guide_tools_title">选择 AI 可以用的工具</string>
+    <string name="guide_tools_body">在「%1$s」点工具名称，查看用途和权限，再用开关决定是否启用。\n\n导入的第三方工具需要先审核。不了解来源时，先保持关闭。</string>
+    <string name="guide_open_tab">打开%1$s</string>
+</resources>

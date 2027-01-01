@@ -82,9 +82,9 @@ The Debug APK is normally at `app/build/outputs/apk/debug/app-debug.apk`. Instal
 Notify’s first official release has `versionName` `1.0` and Android `versionCode` `10`. Increase the integer `versionCode` for each subsequent upgrade.
 
 - The first two components identify the release series, currently `1.1`. The third counts development batches from 1 in each series.
-- Rebuilding the same batch keeps its version. Batch 9 is `1.1.9`, and the next batch is `1.1.10`.
+- Rebuilding the same batch keeps its version. Batch 10 is `1.1.10`, and the next batch is `1.1.11`.
 
-Set the series with `notifyMajor` and `notifyMinor` in `app/build.gradle.kts`. Update `notifyBatch` once per batch. Android `versionCode` is `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch`, so `1.1.9` maps to `101009`. The legacy exporter keeps its existing version.
+Set the series with `notifyMajor` and `notifyMinor` in `app/build.gradle.kts`. Update `notifyBatch` once per batch. Android `versionCode` is `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch`, so `1.1.10` maps to `101010`. The legacy exporter keeps its existing version.
 
 Release signing is not required for an ordinary Debug build. Build scripts create a Release signing configuration only when complete values are present in the local `local.properties`. Otherwise, the generated Release artifact is not a formally signed package for distribution. The configuration keys are:
 
@@ -171,5 +171,7 @@ During ordinary development, run only the test classes affected by the change. F
 ./gradlew.bat :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.NotificationProcessingStoreTest'
 ./gradlew.bat :localllm:testDebugUnitTest --tests 'com.example.qqaihelper.localllm.PluginManagerStorageBudgetTest'
 ```
+
+When changing labels, actions, or screens covered by Quick start, update `QuickStartSheet.kt` and `values*/quick_start.xml` together. Use `SettingsLink` for settings shortcuts and read current tab labels from the bottom navigation. Run `QuickStartDeviceTest` on the automation build with `-e guideLanguage zh` and again with `-e guideLanguage en`. Include a narrow screen with large text and verify each destination.
 
 See [docs/ACCEPTANCE-MATRIX.md](../../../docs/ACCEPTANCE-MATRIX.md) for acceptance levels and release gates. Physical-device tests should wait until the maintainer designates a device. Do not select a target by automatically enumerating devices. Keep checks that have not actually been run marked as pending acceptance.

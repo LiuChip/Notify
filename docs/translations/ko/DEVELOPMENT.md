@@ -82,9 +82,9 @@ Debug APK는 보통 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니�
 Notify의 첫 정식 버전은 `versionName`이 `1.0`이고 Android `versionCode`가 `10`입니다. 이후 업데이트마다 정수인 `versionCode`를 올립니다.
 
 - 앞의 두 숫자는 릴리스 계열을 나타냅니다. 현재 계열은 `1.1`입니다. 세 번째 숫자는 개발 차수로, 새 계열마다 1부터 시작합니다.
-- 같은 차수를 다시 빌드할 때는 버전을 유지합니다. 9차는 `1.1.9`이고 다음 차수는 `1.1.10`입니다.
+- 같은 차수를 다시 빌드할 때는 버전을 유지합니다. 10차는 `1.1.10`이고 다음 차수는 `1.1.11`입니다.
 
-`app/build.gradle.kts`에서 `notifyMajor`와 `notifyMinor`로 계열을 지정하고 차수마다 `notifyBatch`를 한 번만 변경합니다. Android `versionCode`는 `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch`로 계산하므로 `1.1.9`는 `101009`에 해당합니다. 이전 버전용 내보내기 도구는 기존 버전을 유지합니다.
+`app/build.gradle.kts`에서 `notifyMajor`와 `notifyMinor`로 계열을 지정하고 차수마다 `notifyBatch`를 한 번만 변경합니다. Android `versionCode`는 `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch`로 계산하므로 `1.1.10`는 `101010`에 해당합니다. 이전 버전용 내보내기 도구는 기존 버전을 유지합니다.
 
 Release 서명은 일반 Debug 빌드의 선행 조건이 아닙니다. 빌드 스크립트는 로컬 `local.properties`에 필요한 전체 설정이 있을 때만 Release 서명 구성을 만듭니다. 그렇지 않으면 생성된 Release 산출물을 바로 배포할 수 있는 정식 서명 패키지로 간주하면 안 됩니다. 현재 사용하는 설정 키는 다음과 같습니다.
 
@@ -171,5 +171,7 @@ Release 서명은 일반 Debug 빌드의 선행 조건이 아닙니다. 빌드 �
 ./gradlew.bat :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.NotificationProcessingStoreTest'
 ./gradlew.bat :localllm:testDebugUnitTest --tests 'com.example.qqaihelper.localllm.PluginManagerStorageBudgetTest'
 ```
+
+‘빠른 시작’에서 안내하는 메뉴 이름이나 동작, 화면을 변경하면 `QuickStartSheet.kt`와 `values*/quick_start.xml`도 함께 업데이트합니다. 설정 바로가기에는 `SettingsLink`를 사용하고 탭 이름은 하단 탐색 메뉴에서 읽어 옵니다. 자동 테스트용 빌드에서 `-e guideLanguage zh`와 `-e guideLanguage en`을 각각 지정해 `QuickStartDeviceTest`를 실행합니다. 좁은 화면에서 글자를 크게 설정한 경우에도 각 버튼이 올바른 화면으로 연결되는지 확인합니다.
 
 전체 인수 단계와 Release 기준은 [인수 테스트 매트릭스](../../../docs/ACCEPTANCE-MATRIX.md)를 참고하세요. 유지 관리자가 사용할 준비가 된 기기를 지정한 뒤 실제 기기 테스트를 진행하고, 기기를 자동 열거해 대상을 선택하지 마세요. 실제 실행하지 않은 기기 테스트는 계속 미검증 상태로 기록해야 합니다.

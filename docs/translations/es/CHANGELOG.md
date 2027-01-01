@@ -2,9 +2,20 @@
 
 Este registro agrupa los cambios destacados según las categorías de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). La numeración de versiones sigue estas reglas.
 
-- Para verificar una corrección pequeña o una tarea individual, incrementa solo el último componente de `x.x.x`. Estas compilaciones suelen conservarse en local.
-- Para un conjunto de correcciones relacionadas o una función nueva, incrementa el segundo componente para una versión menor.
-- Para una reescritura amplia, una renovación de la interfaz o un cambio importante de funciones, incrementa el primer componente para una versión mayor.
+- Los dos primeros números identifican la serie de versiones, actualmente `1.1`. El tercero indica el lote de desarrollo. Cada serie empieza por el lote 1.
+- Si vuelves a compilar el mismo lote, conserva el número de versión. Al lote 10 le corresponde `1.1.10` y al siguiente, `1.1.11`.
+
+## [1.1.10]
+
+- Si la agenda está vacía, Hoy muestra un acceso directo a la guía de inicio rápido (Quick start). Puedes ocultarlo y volver a abrir la guía desde Ajustes.
+- En **Ajustes → Acerca de** (Settings → About) puedes buscar versiones estables en GitHub. La opción **Código fuente** (Source code) abre el repositorio del proyecto en el navegador.
+- Se ha mejorado el contraste del botón «+» junto a los filtros de grupo en los modos claro y oscuro.
+- El dibujo del icono de inicio se ha reducido aproximadamente un 10 %. La máscara del sistema y los iconos de notificación se mantienen sin cambios.
+
+## [1.1.9]
+
+- Agenda, Chat, Herramientas y Ajustes son las cuatro pestañas de la nueva barra de navegación inferior. Hoy es ahora un filtro de Agenda.
+- En Chat, el reloj de la esquina superior izquierda abre el historial. En la esquina superior derecha, «+» inicia un chat y el lápiz permite cambiar el título. Los títulos personalizados se conservan al enviar nuevos mensajes.
 
 ## [1.0]
 

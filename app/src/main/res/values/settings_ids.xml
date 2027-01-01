@@ -1,5 +1,6 @@
 <resources>
     <item name="profileSettingsButton" type="id" />
+    <item name="quickStartSettingsButton" type="id" />
     <item name="languageSettingsButton" type="id" />
     <item name="appearanceSettingsButton" type="id" />
     <item name="modelEndpointSettingsButton" type="id" />
@@ -19,5 +20,7 @@
     <item name="storageUsageButton" type="id" />
     <item name="backgroundSettingsButton" type="id" />
     <item name="logViewerButton" type="id" />
+    <item name="checkUpdatesButton" type="id" />
+    <item name="sourceCodeButton" type="id" />
     <item name="modelProviderSummary" type="id" />
 </resources>

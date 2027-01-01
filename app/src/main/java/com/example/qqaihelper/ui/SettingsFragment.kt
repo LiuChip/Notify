@@ -22,6 +22,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.example.qqaihelper.AiOptionsActivity
+import com.example.qqaihelper.BuildConfig
 import com.example.qqaihelper.DraftInboxActivity
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.LocaleHelper
@@ -34,12 +35,25 @@ import com.example.qqaihelper.ai.ModelSettingsViewModel
 import com.example.qqaihelper.data.StorageUsage
 import com.example.qqaihelper.reminder.ReminderFallbackStore
 import com.example.qqaihelper.reminder.ReminderNotifier
+import com.example.qqaihelper.update.NotifyUpdates
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Shared by the settings list and the actions in Quick start. */
+internal enum class SettingsLink(
+    val row: Int, val icon: Int, val title: Int, val keywords: Int, val target: Class<out Activity>
+) {
+    MODELS(R.id.modelEndpointSettingsButton, R.drawable.ic_auto_awesome,
+        R.string.hub_model_endpoint, R.string.hub_model_endpoint_keys, ModelServicesActivity::class.java),
+    CAPTURE(R.id.captureRulesSettingsButton, R.drawable.ic_tune,
+        R.string.hub_capture_rules, R.string.hub_capture_rules_keys, RulesActivity::class.java),
+    PERMISSIONS(R.id.permissionCenterButton, R.drawable.ic_security,
+        R.string.hub_permission_center, R.string.hub_permission_center_keys, PermissionCenterActivity::class.java),
+}
 
 class SettingsPosition : ViewModel() {
     var query = ""
@@ -69,18 +83,18 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             R.string.hub_language, R.string.hub_language_keys) { language() }
         row(R.id.appearanceSettingsButton, R.drawable.hub_theme,
             R.string.hub_appearance, R.string.hub_appearance_keys) { appearance() }
+        row(R.id.quickStartSettingsButton, R.drawable.ic_quick_start,
+            R.string.guide_title, R.string.guide_keywords) { QuickStartSheet.show(childFragmentManager) }
 
         group(R.string.hub_services, 0x8565E7)
-        row(R.id.modelEndpointSettingsButton, R.drawable.ic_auto_awesome,
-            R.string.hub_model_endpoint, R.string.hub_model_endpoint_keys) { open(ModelServicesActivity::class.java) }
+        row(SettingsLink.MODELS)
         row(R.id.localModelSettingsButton, R.drawable.ic_memory,
             R.string.hub_local_model, R.string.hub_local_model_keys) { open(AiOptionsActivity::class.java) }
         row(R.id.modelUsageSettingsButton, R.drawable.hub_usage,
             R.string.hub_model_usage, R.string.hub_model_usage_keys) { open(ModelUsageActivity::class.java) }
 
         group(R.string.hub_notifications, 0xFA8B34)
-        row(R.id.captureRulesSettingsButton, R.drawable.ic_tune,
-            R.string.hub_capture_rules, R.string.hub_capture_rules_keys) { open(RulesActivity::class.java) }
+        row(SettingsLink.CAPTURE)
         row(R.id.serviceWindowSettingsButton, R.drawable.ic_history,
             R.string.hub_service_window, R.string.hub_service_window_keys) { window() }
         row(R.id.notificationHistoryButton, R.drawable.ic_receipt,
@@ -89,8 +103,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             R.string.hub_reminder_permission, R.string.hub_reminder_permission_keys) { open(PermissionCenterActivity::class.java) }
 
         group(R.string.hub_access, 0x22AC90)
-        row(R.id.permissionCenterButton, R.drawable.ic_security,
-            R.string.hub_permission_center, R.string.hub_permission_center_keys) { open(PermissionCenterActivity::class.java) }
+        row(SettingsLink.PERMISSIONS)
         row(R.id.securitySettingsButton, R.drawable.ic_home_tool_outline,
             R.string.hub_security, R.string.hub_security_keys) { open(SecuritySettingsActivity::class.java) }
 
@@ -113,6 +126,14 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
             R.string.hub_background, R.string.hub_background_keys) { background() }
         row(R.id.logViewerButton, R.drawable.ic_network_check,
             R.string.hub_log_viewer, R.string.hub_log_viewer_keys) { open(LogViewerActivity::class.java) }
+
+        group(R.string.about_title, 0x3880F5)
+        row(R.id.checkUpdatesButton, R.drawable.ic_check_updates,
+            R.string.about_updates, R.string.about_updates_keys) { UpdateCheckDialog.show(childFragmentManager) }
+        value(R.id.checkUpdatesButton, BuildConfig.VERSION_NAME)
+        row(R.id.sourceCodeButton, R.drawable.ic_source_code,
+            R.string.about_code, R.string.about_code_keys) { openInBrowser(NotifyUpdates.REPOSITORY) }
+        value(R.id.sourceCodeButton, "GitHub")
 
         val input = view.findViewById<EditText>(R.id.settingsSearch)
         val clear = view.findViewById<View>(R.id.settingsSearchClear)
@@ -169,6 +190,9 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         list.addView(card)
         groups.add(Group(header, card, color or 0xff000000.toInt()))
     }
+
+    private fun row(link: SettingsLink) =
+        row(link.row, link.icon, link.title, link.keywords) { open(link.target) }
 
     private fun row(id: Int, icon: Int, title: Int, aliases: Int, action: () -> Unit) {
         val group = groups.last()

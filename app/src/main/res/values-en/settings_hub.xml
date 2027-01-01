@@ -84,4 +84,19 @@
     <string name="hub_background_keys">optimization battery overlay keep alive</string>
     <string name="hub_log_viewer">Activity log</string>
     <string name="hub_log_viewer_keys">error debug</string>
+    <string name="about_title">About</string>
+    <string name="about_updates">Check for updates</string>
+    <string name="about_updates_keys">version upgrade GitHub release</string>
+    <string name="about_code">Source code</string>
+    <string name="about_code_keys">project repository GitHub open source</string>
+    <string name="about_checking">Checking for stable releases on GitHub…</string>
+    <string name="about_up_to_date">No updates available</string>
+    <string name="about_installed">You have version %1$s.</string>
+    <string name="about_new_version">Version %1$s is available</string>
+    <string name="about_release_note">You have version %1$s. See GitHub for details and downloads.</string>
+    <string name="about_open_release">View release</string>
+    <string name="about_empty">No stable release is available on GitHub yet.</string>
+    <string name="about_failure">Could not check for updates. Try again later or view releases in your browser.</string>
+    <string name="about_releases">View releases</string>
+    <string name="about_browser_failure">No browser available</string>
 </resources>

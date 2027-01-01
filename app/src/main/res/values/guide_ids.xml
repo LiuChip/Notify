@@ -1,0 +1,14 @@
+<resources>
+    <item name="guideTaskItem" type="id" />
+    <item name="guideTaskReminders" type="id" />
+    <item name="guideTaskChat" type="id" />
+    <item name="guideTaskCapture" type="id" />
+    <item name="guideTaskTools" type="id" />
+    <item name="guideCreateAction" type="id" />
+    <item name="guidePermissionsAction" type="id" />
+    <item name="guideModelsAction" type="id" />
+    <item name="guideChatAction" type="id" />
+    <item name="guideRulesAction" type="id" />
+    <item name="guideListenerAction" type="id" />
+    <item name="guideToolsAction" type="id" />
+</resources>

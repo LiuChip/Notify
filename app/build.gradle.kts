@@ -16,7 +16,7 @@ val acceptanceTarget = providers.gradleProperty("acceptanceTarget").orNull
 // same version. Start a new release series at batch 1, independent of the legacy exporter.
 val notifyMajor = 1
 val notifyMinor = 1
-val notifyBatch = 9
+val notifyBatch = 10
 require(notifyMinor in 0..99 && notifyBatch in 1..999) { "Notify version components overlap" }
 
 if (legacyExport) {

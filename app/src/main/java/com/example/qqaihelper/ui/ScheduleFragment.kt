@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
@@ -197,6 +198,21 @@ class ScheduleFragment : Fragment() {
             }
         }
         emptyReview.setOnClickListener { showReviews() }
+        val guide = view.findViewById<View>(R.id.homeQuickStartCard)
+        val guidePrefs = requireContext().getSharedPreferences("quick_start", Context.MODE_PRIVATE)
+        val openGuide = view.findViewById<View>(R.id.homeQuickStart)
+        if (config.screenHeightDp < 650 || config.fontScale > 1.3f) {
+            view.findViewById<View>(R.id.homeQuickStartHint).isVisible = false
+            val inset = resources.getDimensionPixelSize(R.dimen.notify_space_sm)
+            openGuide.setPaddingRelative(openGuide.paddingStart, inset, openGuide.paddingEnd, inset)
+        }
+        openGuide.setOnClickListener { QuickStartSheet.show(childFragmentManager) }
+        view.findViewById<View>(R.id.homeQuickStartDismiss).setOnClickListener {
+            guidePrefs.edit().putBoolean("dismissed", true).apply()
+            guide.isVisible = false
+            val message = getString(R.string.guide_hidden, getString(R.string.tab_settings), getString(R.string.guide_title))
+            Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+        }
         childFragmentManager.setFragmentResultListener("reviews_closed", viewLifecycleOwner) { _, _ ->
             viewModel.loadSchedule()
         }
@@ -290,6 +306,8 @@ class ScheduleFragment : Fragment() {
                 empty.isClickable = state.loadFailed
                 empty.isFocusable = state.loadFailed
                 emptyReview.isVisible = state.loaded && unfilteredToday
+                guide.isVisible = state.loaded && !state.loadFailed && unfilteredToday &&
+                    state.timeline.isEmpty() && !guidePrefs.getBoolean("dismissed", false)
                 view.findViewById<View>(R.id.homeEmptyContainer).isVisible = rows.isEmpty()
             }
             if (state.loaded) {

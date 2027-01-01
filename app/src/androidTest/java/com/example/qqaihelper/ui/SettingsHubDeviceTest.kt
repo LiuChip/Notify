@@ -14,12 +14,14 @@ import androidx.test.espresso.action.ViewActions.scrollTo
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.isChecked
+import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.qqaihelper.HomeActivity
+import com.example.qqaihelper.BuildConfig
 import com.example.qqaihelper.LocaleHelper
 import com.example.qqaihelper.R
 import org.hamcrest.Matchers.not
@@ -82,6 +84,24 @@ class SettingsHubDeviceTest {
     private fun open(id: Int) = row(id).perform(scrollTo(), click())
     private fun sheet(id: Int) = row(id).inRoot(isDialog())
     private fun search(query: String) = row(R.id.settingsSearch).perform(scrollTo(), replaceText(query), closeSoftKeyboard())
+
+    @Test fun aboutListsInstalledVersionAndSourceInOneSearchableGroup() {
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            row(R.id.settings).perform(click())
+            row(R.id.sourceCodeButton).perform(scrollTo())
+            capture("settings-about")
+            var query = ""
+            scenario.onActivity { query = it.getString(R.string.about_title) }
+            search(query)
+            row(R.id.checkUpdatesButton).perform(scrollTo())
+                .check(matches(hasDescendant(withText(BuildConfig.VERSION_NAME))))
+                .check(matches(hasDescendant(withText(R.string.about_updates))))
+            row(R.id.sourceCodeButton).perform(scrollTo())
+                .check(matches(hasDescendant(withText(R.string.about_code))))
+            row(R.id.profileSettingsButton).check(matches(not(isDisplayed())))
+            capture("settings-about-search")
+        }
+    }
 
     @Test fun workspacePermissionReturnsToSameConversationAndManualInputComesBack() {
         val policy = context.getSharedPreferences("chat_tools", Context.MODE_PRIVATE)

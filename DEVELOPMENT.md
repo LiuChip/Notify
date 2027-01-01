@@ -81,9 +81,9 @@ Debug APK 通常位于 `app/build/outputs/apk/debug/app-debug.apk`。安装到�
 Notify 首个正式版本的 `versionName` 为 `1.0`，Android `versionCode` 为 `10`。后续可升级版本使用递增的整数 `versionCode`。
 
 - 前两位表示版本系列，当前为 `1.1`。每个系列从第 1 批开始，第三位随开发批次递增。
-- 同一批重复构建沿用原版本号。`1.1.9` 是第 9 批，下一批为 `1.1.10`。
+- 同一批重复构建沿用原版本号。第 10 批为 `1.1.10`，下一批为 `1.1.11`。
 
-在 `app/build.gradle.kts` 中用 `notifyMajor` 和 `notifyMinor` 指定系列，每批只更新一次 `notifyBatch`。Android `versionCode` 按 `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch` 计算，`1.1.9` 对应 `101009`。旧版导出工具沿用原版本号。
+在 `app/build.gradle.kts` 中用 `notifyMajor` 和 `notifyMinor` 指定系列，每批只更新一次 `notifyBatch`。Android `versionCode` 按 `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch` 计算，`1.1.10` 对应 `101010`。旧版导出工具沿用原版本号。
 
 Release 签名不是普通 Debug 构建的前置条件。构建脚本只会在本机 `local.properties` 提供完整配置时创建 Release 签名配置；否则生成的 Release 产物不能视为可直接分发的正式签名包。当前读取的配置键为：
 
@@ -170,6 +170,8 @@ Release 签名不是普通 Debug 构建的前置条件。构建脚本只会在�
 ./gradlew.bat :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.NotificationProcessingStoreTest'
 ./gradlew.bat :localllm:testDebugUnitTest --tests 'com.example.qqaihelper.localllm.PluginManagerStorageBudgetTest'
 ```
+
+修改「快速上手」涉及的标签、操作或页面时，同步更新 `QuickStartSheet.kt` 和 `values*/quick_start.xml`。设置入口复用 `SettingsLink`，切换标签页的按钮从底部导航读取当前标签名。在自动化测试包上分别用 `-e guideLanguage zh` 和 `-e guideLanguage en` 运行 `QuickStartDeviceTest`，包括窄屏大字体场景，逐项核对跳转目标。
 
 完整验收分层和 Release 门槛见 [docs/ACCEPTANCE-MATRIX.md](docs/ACCEPTANCE-MATRIX.md)。真机测试应等维护者指定设备就绪后执行，不通过自动枚举设备选择目标。未实际执行的真机项目应保持待验收状态。
 

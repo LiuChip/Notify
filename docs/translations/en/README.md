@@ -19,9 +19,10 @@ Notify is a lightweight Android assistant centered on notifications. It keeps sc
 - Capture notifications from apps selected by the user, with filtering, processing history, and safe retry.
 - Organize a notification into one or more schedule, task, or note candidates for individual review.
 - Use shared data rules for schedules, tasks, and notes, with source history, change history, reminders, subtasks, and recycle-bin recovery.
-- The five tabs are **Today**, **Schedule**, **AI Chat**, **Tools**, and **Settings**. Tasks without a due date require a one-time or recurring reminder.
-- Today lists unfinished plans for the day first and expands tomorrow’s preview when the list is clear. Overdue tasks from earlier days appear separately. Evening and weekly reviews count tasks due and events ending today and over the last seven days, using local dates.
-- Schedule includes drafts, search, and date range filters. In both Today and Schedule, open item details, check off tasks, and undo deletions. You can also restore items later from the recycle bin in Settings.
+- The four tabs are **Schedule**, **Chat**, **Tools** and **Settings**. Open **Quick start** from Today when your schedule is empty, or from Settings at any time.
+- In Schedule, switch between All, Today and an event group. Today includes tasks due today or with a reminder today. Tasks without a deadline require a one-time or recurring reminder.
+- Search, filter by date range, review drafts, mark tasks complete and undo deletions. Deleted items can also be restored from the recycle bin.
+- Under **Settings → About**, check for stable releases or choose **Source code** to open the project repository in your browser.
 - Import and export standard iCalendar files. The app database remains the source of truth.
 
 ### AI chat and input

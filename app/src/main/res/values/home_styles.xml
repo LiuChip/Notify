@@ -22,6 +22,7 @@
         <item name="android:paddingHorizontal">12dp</item>
         <item name="android:textSize">14sp</item>
         <item name="android:textColor">@color/home_filter_ink</item>
+        <item name="iconTint">@color/home_filter_ink</item>
         <item name="backgroundTint">@color/home_filter_fill</item>
         <item name="cornerRadius">28dp</item>
     </style>

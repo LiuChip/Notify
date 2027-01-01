@@ -84,4 +84,19 @@
     <string name="hub_background_keys">电池 保活 优化 悬浮窗</string>
     <string name="hub_log_viewer">运行日志</string>
     <string name="hub_log_viewer_keys">错误 调试</string>
+    <string name="about_title">关于</string>
+    <string name="about_updates">检查更新</string>
+    <string name="about_updates_keys">升级 版本 新版 GitHub Release</string>
+    <string name="about_code">源代码</string>
+    <string name="about_code_keys">开源 仓库 源码 GitHub</string>
+    <string name="about_checking">正在检查 GitHub 上的正式版本…</string>
+    <string name="about_up_to_date">暂无更新</string>
+    <string name="about_installed">当前版本为 %1$s。</string>
+    <string name="about_new_version">发现新版本 %1$s</string>
+    <string name="about_release_note">当前版本为 %1$s。可在 GitHub 查看更新内容和安装包。</string>
+    <string name="about_open_release">查看新版</string>
+    <string name="about_empty">GitHub 上暂无可用的正式版本。</string>
+    <string name="about_failure">暂时无法检查更新。请稍后重试，或在浏览器中查看发布页。</string>
+    <string name="about_releases">查看发布页</string>
+    <string name="about_browser_failure">没有可用的浏览器</string>
 </resources>

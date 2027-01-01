@@ -82,9 +82,9 @@ Debug APK は通常 `app/build/outputs/apk/debug/app-debug.apk` に生成され�
 Notify の最初の正式版は `versionName` が `1.0`、Android の `versionCode` が `10` です。以降の更新では整数の `versionCode` を増やします。
 
 - 先頭の 2 つの数字はリリース系列を表し、現在は `1.1` です。3 番目の数字は開発のバッチ番号で、系列ごとに 1 から数えます。
-- 同じバッチを再ビルドするときはバージョン番号を変えません。9 番目のバッチは `1.1.9`、次は `1.1.10` です。
+- 同じバッチを再ビルドするときはバージョン番号を変えません。10 番目のバッチは `1.1.10`、次は `1.1.11` です。
 
-`app/build.gradle.kts` の `notifyMajor` と `notifyMinor` で系列を指定し、バッチごとに `notifyBatch` を 1 回だけ更新します。Android の `versionCode` は `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch` で計算し、`1.1.9` では `101009` になります。旧版のエクスポートツールのバージョンは変わりません。
+`app/build.gradle.kts` の `notifyMajor` と `notifyMinor` で系列を指定し、バッチごとに `notifyBatch` を 1 回だけ更新します。Android の `versionCode` は `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch` で計算し、`1.1.10` では `101010` になります。旧版のエクスポートツールのバージョンは変わりません。
 
 Release 署名は通常の Debug ビルドに必要ありません。ビルドスクリプトは、ローカルの `local.properties` に必要な設定がすべてある場合に限り Release 署名設定を作成します。設定がない場合、生成される Release 成果物はそのまま配布できる正式な署名済みパッケージではありません。読み込む設定キーは次のとおりです。
 
@@ -171,5 +171,7 @@ Release 署名は通常の Debug ビルドに必要ありません。ビルド�
 ./gradlew.bat :app:testDebugUnitTest --tests 'com.example.qqaihelper.data.NotificationProcessingStoreTest'
 ./gradlew.bat :localllm:testDebugUnitTest --tests 'com.example.qqaihelper.localllm.PluginManagerStorageBudgetTest'
 ```
+
+クイックスタートで案内するラベル、操作、画面を変更したら、`QuickStartSheet.kt` と `values*/quick_start.xml` も更新します。設定へのリンクには `SettingsLink` を使い、タブ名は下部のナビゲーションから取得します。自動テスト用ビルドで `QuickStartDeviceTest` を `-e guideLanguage zh` と `-e guideLanguage en` で 1 回ずつ実行します。幅の狭い画面で文字を大きくした場合も含め、各ボタンの遷移先を確認します。
 
 受け入れ確認の段階と Release 基準は [docs/ACCEPTANCE-MATRIX.md](../../../docs/ACCEPTANCE-MATRIX.md) を参照してください。実機テストはメンテナーが指定した端末の準備ができてから実行し、自動列挙によって対象端末を選ばないでください。実行していない実機項目は未確認のままにしてください。
