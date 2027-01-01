@@ -137,7 +137,9 @@ class ConversationFragment : Fragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.approval.collectLatest { request ->
                     if (request == null) return@collectLatest
-                    val dialog = MaterialAlertDialogBuilder(requireContext())
+                    val dialog = request.review?.let { review ->
+                        showScheduleReview(review) { request.decision.complete(it) }
+                    } ?: MaterialAlertDialogBuilder(requireContext())
                         .setTitle(request.title)
                         .setMessage(request.summary)
                         .setNegativeButton("拒绝") { _, _ -> request.decision.complete(false) }

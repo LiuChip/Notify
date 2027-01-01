@@ -91,7 +91,14 @@ class ChatCapabilitiesTest {
         assertEquals(setOf("title", "type", "start_date", "start_time", "end_date", "reminder_at", "reminder_frequency", "content", "confidence"), createSchedule)
         val updateSchedule = JSONObject(described.single { it.name == "update_schedule" }.arguments)
             .getJSONObject("properties").keys().asSequence().toSet()
-        assertEquals(setOf("item_id", "title", "content", "done", "start_date", "start_time", "end_date", "reminder_id", "reminder_at"), updateSchedule)
+        assertEquals(setOf("item_id", "title", "content", "done", "type", "event_id", "remove_from_event",
+            "start_date", "start_time", "end_date", "all_day", "clear_due", "recurrence", "scope",
+            "reminder_id", "reminder_at", "reminders"), updateSchedule)
+        val operations = JSONObject(described.single { it.name == "update_schedule" }.arguments)
+            .getJSONObject("properties").getJSONObject("reminders").getJSONObject("items")
+        assertFalse(operations.getBoolean("additionalProperties"))
+        assertEquals(setOf("action", "reminder_id", "trigger_at", "minutes_before", "label", "recurrence", "scope"),
+            operations.getJSONObject("properties").keys().asSequence().toSet())
         val createReminder = JSONObject(described.single { it.name == "create_reminder" }.arguments)
             .getJSONObject("properties").keys().asSequence().toSet()
         assertEquals(setOf("item_id", "trigger_at", "label", "recurrence"), createReminder)
@@ -312,7 +319,8 @@ class ChatCapabilitiesTest {
         )
         assertEquals("unavailable", change().getString("status"))
         assertEquals("unavailable", change("reminder_id" to custom + 1).getString("status"))
-        assertEquals("invalid_arguments", change("reminder_id" to custom, "title" to "修改").getString("status"))
+        assertEquals("invalid_arguments", change("reminder_id" to custom,
+            "reminders" to org.json.JSONArray("""[{"action":"cancel","reminder_id":$custom}]""")).getString("status"))
         assertTrue(prompts.isEmpty())
         assertEquals(original, ReminderStore.list(db, itemId))
 

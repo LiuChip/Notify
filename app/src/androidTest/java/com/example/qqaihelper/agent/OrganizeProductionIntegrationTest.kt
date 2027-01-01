@@ -108,6 +108,14 @@ class OrganizeProductionIntegrationTest {
             "Packaged Python runtime required",
             androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("packagedPython") == "true"
         )
+        checkDelayedResponseCancellation(packaged = true)
+    }
+
+    @Test fun kotlinCancellationDuringDelayedResponseRollsBackAndAllowsRerun() = runBlocking {
+        checkDelayedResponseCancellation(packaged = false)
+    }
+
+    private suspend fun checkDelayedResponseCancellation(packaged: Boolean) = kotlinx.coroutines.coroutineScope {
         val graph = AppGraph(context)
         try {
             MockWebServer().use { server ->
@@ -129,9 +137,12 @@ class OrganizeProductionIntegrationTest {
                         if (response.header("X-Delayed-Reply") == "yes") delayedCall.complete(call)
                     }
                 }).build()
-                val flow = graph.createOrganizer(
-                    OpenAiCompatibleClient(server.url("/v1/chat/completions").toString(), "fixture-key", "fixture-model", client), vault
+                val model = OpenAiCompatibleClient(
+                    server.url("/v1/chat/completions").toString(), "fixture-key", "fixture-model", client
                 )
+                val flow = if (packaged) graph.createOrganizer(model, vault)
+                    else OrganizeController(graph, model, vault,
+                        loadPythonTools = { null }, loadWriters = { null }, loadTransactions = { null })
                 val proposal = launch { flow.propose("Stage then cancel") }
                 try {
                     val call = withTimeout(15_000) { delayedCall.await() }

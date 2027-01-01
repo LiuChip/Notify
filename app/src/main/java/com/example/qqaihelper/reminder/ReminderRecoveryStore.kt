@@ -4,10 +4,30 @@ import android.database.sqlite.SQLiteDatabase
 import com.example.qqaihelper.AppLogger
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** Live-only outbox. It has no item FK: deleted items can still have an alarm to cancel. */
 internal object ReminderRecoveryStore {
     private val drainLock = Any()
+    private val revision = MutableStateFlow(0L)
+    val changes = revision.asStateFlow()
+
+    fun notifyChanged() = revision.update { it + 1 }
+
+    data class PendingItem(val id: Long, val title: String?)
+
+    fun pendingItems(db: SQLiteDatabase): List<PendingItem> {
+        if (!tableExists(db)) return emptyList()
+        return db.rawQuery(
+            """SELECT r.item_id, i.title FROM reminder_recovery r
+                LEFT JOIN item i ON i.id=r.item_id AND i.deleted_at IS NULL AND i.merged_into IS NULL
+                ORDER BY r.item_id""", null
+        ).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(PendingItem(cursor.getLong(0), cursor.getString(1))) }
+        }
+    }
 
     fun recordRestore(db: SQLiteDatabase, itemIds: Set<Long>) {
         if (itemIds.isEmpty()) return
@@ -28,9 +48,11 @@ internal object ReminderRecoveryStore {
         db.rawQuery("SELECT 1 FROM reminder_recovery LIMIT 1", null).use { it.moveToFirst() }
 
     /** Attempt each job once, leaving failures and any concurrent replacements for retry. */
-    fun drain(db: SQLiteDatabase, reconcile: (Long) -> Unit): Boolean = synchronized(drainLock) {
+    fun drain(db: SQLiteDatabase, onlyItemId: Long? = null, reconcile: (Long) -> Unit): Boolean = synchronized(drainLock) {
         if (!tableExists(db)) return@synchronized true
-        val pending = db.rawQuery("SELECT item_id, generation FROM reminder_recovery ORDER BY item_id", null)
+        val where = if (onlyItemId == null) "" else " WHERE item_id = ?"
+        val args = onlyItemId?.let { arrayOf(it.toString()) }
+        val pending = db.rawQuery("SELECT item_id, generation FROM reminder_recovery$where ORDER BY item_id", args)
             .use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getLong(0) to cursor.getString(1)) } }
         for ((id, generation) in pending) {
             try {
@@ -39,10 +61,12 @@ internal object ReminderRecoveryStore {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                AppLogger.e("Restore reminder $id reconciliation failed: ${error.javaClass.simpleName}")
+                AppLogger.e("Reminder $id reconciliation failed: ${error.javaClass.simpleName}")
             }
         }
-        !hasPending(db)
+        if (pending.isNotEmpty() || onlyItemId != null) notifyChanged()
+        // Another writer may have replaced this same generation during the platform call.
+        db.rawQuery("SELECT 1 FROM reminder_recovery$where LIMIT 1", args).use { !it.moveToFirst() }
     }
 
     private fun tableExists(db: SQLiteDatabase): Boolean = db.rawQuery(

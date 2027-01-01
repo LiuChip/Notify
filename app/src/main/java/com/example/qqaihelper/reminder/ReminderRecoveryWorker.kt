@@ -59,10 +59,10 @@ class ReminderRecoveryWorker(context: Context, params: WorkerParameters) : Corou
             )
         }
 
-        internal fun drain(context: Context, helper: ScheduleDbHelper): Boolean {
+        internal fun drain(context: Context, helper: ScheduleDbHelper, onlyItemId: Long? = null): Boolean {
             val scheduler = ReminderScheduler(context)
             val db = helper.writableDatabase
-            return ReminderRecoveryStore.drain(db) { itemId ->
+            return ReminderRecoveryStore.drain(db, onlyItemId) { itemId ->
                 // Python can pause reminders during organization. Resume them using the device's
                 // local recurrence rules when undo or a later move makes the item eligible again.
                 if (ReminderStore.list(db, itemId).any { it.explicit && it.status == "paused" }) {

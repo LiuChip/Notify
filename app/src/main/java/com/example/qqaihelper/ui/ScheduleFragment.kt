@@ -89,6 +89,7 @@ class ScheduleFragment : Fragment() {
     ): View = inflater.inflate(R.layout.fragment_schedule, container, false)
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        bindReminderRetry(view, graph)
         val adapter = HomeCards(viewModel::setDone) { id, confirm ->
             editItemLauncher.launch(ItemEditActivity.createIntent(requireContext(), id, confirm))
         }

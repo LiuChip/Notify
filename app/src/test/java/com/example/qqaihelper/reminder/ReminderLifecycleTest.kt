@@ -12,6 +12,7 @@ import com.example.qqaihelper.data.ItemType
 import com.example.qqaihelper.data.ScheduleDbHelper
 import com.example.qqaihelper.data.ScheduleTime
 import com.example.qqaihelper.data.SqliteBackup
+import com.example.qqaihelper.data.inTransaction
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.time.ZoneId
@@ -67,6 +68,73 @@ class ReminderLifecycleTest {
                 .setAction(ReminderScheduler.ACTION_REMINDER).setData(Uri.parse(uri)),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE
         )
+    }
+
+    @Test fun retryOnlyReconcilesTheChosenItemAndDoesNotRepeatAnAlreadyDeliveredAlarm() {
+        val first = task()
+        val other = task()
+        val rows = ReminderStore.list(db, first)
+        val custom = rows.single { it.explicit }
+        val scheduler = ReminderScheduler(context)
+        db.inTransaction { ReminderRecoveryStore.recordRestore(db, setOf(first, other)) }
+        // Simulate process interruption after AlarmManager accepted the installs but before
+        // the queue entry was acknowledged. Both original reminders must keep their identities.
+        db.execSQL("""CREATE TRIGGER reject_ack BEFORE DELETE ON reminder_recovery
+            BEGIN SELECT RAISE(ABORT, 'retry later'); END""")
+        val attempt = scheduler.reconcileChange(db, first)
+        assertEquals(true, attempt.pending)
+        assertEquals(rows.map { it.id }.toSet(), attempt.results.keys)
+        assertEquals(listOf(first, other), ReminderRecoveryStore.pendingItems(db).map { it.id })
+        db.execSQL("DROP TRIGGER reject_ack")
+        assertEquals(true, ReminderRecoveryWorker.drain(context, graph.helper, first))
+        assertEquals(listOf(other), ReminderRecoveryStore.pendingItems(db).map { it.id })
+        assertEquals(rows, ReminderStore.list(db, first))
+        rows.forEach { assertNotNull(alarm(it)) }
+        ReminderStore.list(db, other).forEach { assertNull(alarm(it)) }
+        val at = ScheduleTime.epoch(custom.triggerAt)
+        val zone = ZoneId.systemDefault()
+        assertNotNull(ReminderStore.consumeDue(db, custom.id, at, at, zone, first))
+        db.inTransaction { ReminderRecoveryStore.recordRestore(db, setOf(first)) }
+        assertEquals(true, ReminderRecoveryWorker.drain(context, graph.helper, first))
+        assertNull(ReminderStore.consumeDue(db, custom.id, at, at, zone, first))
+        assertNull(alarm(custom))
+    }
+
+    @Test fun failedRetryFollowedByCancellationOrCompletionNeverRecreatesThoseAlarms() {
+        val id = task()
+        val rows = ReminderStore.list(db, id)
+        val custom = rows.single { it.explicit }
+        val auto = rows.single { !it.explicit }
+        val scheduler = ReminderScheduler(context)
+        scheduler.reconcile(db, id)
+        db.inTransaction { ReminderRecoveryStore.recordRestore(db, setOf(id)) }
+        assertEquals(false, ReminderRecoveryStore.drain(db, id) { error("platform unavailable") })
+        assertEquals(true, ReminderStore.cancel(db, custom.id))
+        assertEquals(true, ReminderRecoveryWorker.drain(context, graph.helper, id))
+        assertNull(alarm(custom))
+        assertNotNull(alarm(auto))
+        db.inTransaction { ReminderRecoveryStore.recordRestore(db, setOf(id)) }
+        graph.items.setDone(id, true, now)
+        assertEquals(true, ReminderRecoveryWorker.drain(context, graph.helper, id))
+        rows.forEach { assertNull(alarm(it)) }
+        assertEquals(false, ReminderRecoveryStore.hasPending(db))
+    }
+
+    @Test fun concurrentReplacementSurvivesAnOlderSingleItemRetry() {
+        val id = task()
+        val other = task()
+        db.inTransaction { ReminderRecoveryStore.recordRestore(db, setOf(id, other)) }
+        val attempted = mutableListOf<Long>()
+        val complete = ReminderRecoveryStore.drain(db, id) { current ->
+            attempted += current
+            db.inTransaction { ReminderRecoveryStore.recordRestore(db, setOf(current)) }
+        }
+        assertEquals(false, complete)
+        assertEquals(listOf(id), attempted)
+        assertEquals(listOf(id, other), ReminderRecoveryStore.pendingItems(db).map { it.id })
+        assertEquals(true, ReminderRecoveryStore.drain(db, id) { attempted += it })
+        assertEquals(listOf(id, id), attempted)
+        assertEquals(listOf(other), ReminderRecoveryStore.pendingItems(db).map { it.id })
     }
 
     @Test fun organizerRecoveryResumesAnEligiblePausedReminderWithoutDuplicatingIt() {

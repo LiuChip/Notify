@@ -36,7 +36,15 @@ class ChatToolPolicy internal constructor(context: Context, private val access: 
 
     internal fun permits(tool: String): Boolean = access.chatAllowed(tool)
 
+    internal fun requireUpdate(edit: Boolean, reminders: Boolean) {
+        if (edit && !enabled(ChatCapability.EDIT)) throw AgentPermissionDenied("update_schedule", RunPhase.CHAT)
+        if (reminders) require("update_reminder", RunPhase.CHAT)
+    }
+
     override fun require(tool: String, phase: RunPhase) {
+        // The patch executor checks the actual fields before reading or writing anything.
+        // A reminder-only request must also be available with schedule editing disabled.
+        if (phase == RunPhase.CHAT && tool == "update_schedule" && enabled(ChatCapability.REMINDERS)) return
         if (phase != RunPhase.CHAT || !permits(tool)) throw AgentPermissionDenied(tool, phase)
     }
 }

@@ -180,3 +180,23 @@ Release 签名不是普通 Debug 构建的前置条件。构建脚本只会在�
 - 绑定任务专用模型后切换默认服务，再验证原任务、跟随默认的任务和独立图片设置。更换密钥或删除被引用的服务，原选择应提示重新配置。
 - 仅使用受控的本机测试服务检查 HTTP。地址限定为 localhost 或 127.0.0.1，免密必须明确勾选。切换地址或端口后重新确认。日志仅记录请求路径、模型 ID 和是否携带鉴权头。
 - 重点测试为 ModelServicesTest、ModelServiceFormTest、ModelServicesActivityTest 和 ConversationModelsTest。
+
+### 对话中联合修改事项和提醒
+
+`query_schedule` 可用关键词、起止日定位事项。单独传 `group_keyword` 可查询同名事件的编号，再用 `list_reminders` 核实提醒编号。修改前应消除歧义。以下调用将会议改到当天 16:00，并把指定提醒改到 15:50。
+
+```json
+{
+  "item_id": 42,
+  "start_time": "16:00",
+  "reminders": [
+    { "action": "update", "reminder_id": 17, "minutes_before": 10 }
+  ]
+}
+```
+
+- `update_schedule` 只接收要改的字段。正文和标签用空字符串清空，移出分组用 `remove_from_event`，清空待办截止时间用 `clear_due`。未完成且无截止时间的待办仍需至少一条独立提醒。
+- 数组中 `create` 新增一条，`update` 和 `cancel` 指定现有编号。同一编号只能操作一次。`minutes_before` 按修改后的事项时间计算并保存为固定提醒。绝对时间用带时区偏移的 `trigger_at`。单条替换仍兼容 `reminder_id` 与 `reminder_at`，不能和数组混用。
+- 循环事项和循环提醒分别指定 `scope`。只改本次用 `this`，本次及后续用 `future`，清除循环规则用 `recurrence: "NONE"`。无法安全拆分时应显示原因并保留原记录。
+- 只改提醒时使用提醒权限。联合修改需同时具备事项编辑和提醒权限。确认后在同一事务内复验、写入和登记调度任务。`sync_pending` 表示写入已经提交，请到日程页核对或重试系统调度，不要再次提交原请求。
+- 用 `ScheduleUpdateToolTest`、`ScheduleItemPatchTest` 和 `ReminderLifecycleTest` 验证边界。在独立 automation 安装上运行 `ScheduleUpdateDeviceTest` 与 `SchedulePatchConversationDeviceTest`，核对通知、批准前后数据库状态及模型实际收到的回执。

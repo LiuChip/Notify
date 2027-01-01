@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.data.ScheduleDbHelper
+import com.example.qqaihelper.data.inTransaction
+import com.example.qqaihelper.reminder.ReminderRecoveryStore
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -29,6 +31,28 @@ class ScheduleCreateFlowTest {
     @After fun tearDown() {
         HomeActivity.resetGraphForTests()
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
+    }
+
+    @Test fun scheduleRetryIsOnlyVisibleWhileReminderSyncIsPending() {
+        // Prevent the cold-start worker from racing this manually triggered retry.
+        kotlinx.coroutines.runBlocking { HomeActivity.graphFor(context).ensureColdStart() }
+        val controller = Robolectric.buildActivity(HomeActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val db = HomeActivity.graphFor(context).helper.writableDatabase
+            await { activity.findViewById<android.view.View>(R.id.reminderRetry) != null }
+            val retry = activity.findViewById<android.view.View>(R.id.reminderRetry)
+            assertEquals(android.view.View.GONE, retry.visibility)
+            // An already removed item can still have an outstanding platform cancellation.
+            db.inTransaction { ReminderRecoveryStore.recordRestore(db, setOf(991L)) }
+            assertEquals(false, ReminderRecoveryStore.drain(db, 991L) { error("platform busy") })
+            await { retry.visibility == android.view.View.VISIBLE && retry.isEnabled }
+            retry.performClick()
+            await { retry.visibility == android.view.View.GONE && retry.isEnabled }
+            assertEquals(false, ReminderRecoveryStore.hasPending(db))
+        } finally {
+            controller.destroy()
+        }
     }
 
     @Test fun newButtonOpensQuickTaskThenOffersFullEditorWithoutCreatingAnEmptyGroup() {

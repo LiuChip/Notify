@@ -1,0 +1,15 @@
+<resources>
+    <string name="review_decline">Decline</string>
+    <string name="review_allow_once">Allow once</string>
+    <string name="review_previous">From  %1$s</string>
+    <string name="review_proposed">To  %1$s</string>
+    <string name="review_date">%1$s · %2$s</string>
+    <string name="review_time">Item time</string>
+    <string name="review_reminder">Reminder</string>
+    <plurals name="review_early_minutes">
+        <item quantity="one">Reminder · %1$d minute before</item>
+        <item quantity="other">Reminder · %1$d minutes before</item>
+    </plurals>
+    <string name="review_at_start">Reminder · At start</string>
+    <string name="review_clock_readout">From %1$s to %2$s</string>
+</resources>

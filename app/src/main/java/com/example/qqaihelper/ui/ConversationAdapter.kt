@@ -213,6 +213,7 @@ class ConversationAdapter(
                         statuses.any { it in TOOL_FAILURES } -> " · " + context.getString(R.string.chat_tool_failure)
                         !item.complete -> ""
                         "declined" in statuses -> outcomeLabel(R.string.receipt_declined)
+                        "sync_pending" in statuses -> outcomeLabel(R.string.receipt_sync_pending)
                         "scheduled" in statuses -> outcomeLabel(R.string.receipt_reminder_scheduled)
                         "canceled" in statuses -> outcomeLabel(R.string.receipt_reminder_canceled)
                         "already_processed" in statuses -> " · " + context.getString(R.string.chat_tool_review)

@@ -13,18 +13,29 @@ internal class ChatCapabilities(
     val graph: AppGraph,
     val space: ChatWorkspace,
     val policy: ChatToolPolicy,
+    private val requestReview: (suspend (ScheduleReview) -> Boolean)?,
     private val requestApproval: suspend (String, String) -> Boolean,
 ) {
+    constructor(
+        graph: AppGraph, space: ChatWorkspace, policy: ChatToolPolicy,
+        requestApproval: suspend (String, String) -> Boolean,
+    ) : this(graph, space, policy, null, requestApproval)
+
     private val declined = mutableSetOf<String>()
     private val declinedFiles = mutableSetOf<String>()
 
     fun fileDeclined(name: String) = name in declinedFiles
     fun writeDeclined() = "write_file" in declined
 
-    suspend fun approve(name: String, title: String, summary: String, inputFile: String? = null): Boolean {
+    suspend fun approve(
+        name: String, title: String, summary: String, inputFile: String? = null,
+        related: Set<String> = emptySet(), review: ScheduleReview? = null,
+    ): Boolean {
         policy.require(name, RunPhase.CHAT)
-        if (name in declined || (inputFile != null && fileDeclined(inputFile))) return false
-        if (!requestApproval(title, summary)) {
+        if (name in declined || related.any { it in declined } || (inputFile != null && fileDeclined(inputFile))) return false
+        val approved = if (review != null && requestReview != null) requestReview(review) else requestApproval(title, summary)
+        if (!approved) {
+            declined.addAll(related)
             if (name in CapabilityPolicy.PACKAGE_CHANGES) declined.addAll(CapabilityPolicy.PACKAGE_CHANGES)
             else declined.add(name)
             if (inputFile != null) declinedFiles.add(inputFile)
@@ -67,12 +78,15 @@ internal fun declined() = receipt("declined", "用户未授权，未执行。请
 internal fun unavailable(message: String) = receipt("unavailable", message)
 internal fun JSONObject.optional(key: String) = if (has(key)) getString(key) else null
 
-internal data class Field(val key: String, val required: Boolean, val type: String, val hint: String)
+internal data class Field(
+    val key: String, val required: Boolean, val type: String, val hint: String,
+    val items: JSONObject? = null,
+)
 internal fun field(key: String, hint: String = "", required: Boolean = true, type: String = "string") =
     Field(key, required, type, hint)
 internal fun id(key: String) = field(key, type = "integer")
 
-/** Generate and enforce the same flat schema; Android JSONObject getters alone coerce strings and booleans. */
+/** Generate and enforce the same schema. Android JSONObject getters alone coerce strings and booleans. */
 internal fun function(
     name: String, description: String, vararg fields: Field, action: suspend (JSONObject) -> JSONObject,
 ): AgentTool = object : AgentTool {
@@ -85,6 +99,7 @@ internal fun function(
                 put(f.key, JSONObject().put("type", f.type).apply {
                     if (f.hint.isNotBlank()) put("description", f.hint)
                     if (f.type == "integer") put("minimum", 1)
+                    f.items?.let { put("items", it).put("minItems", 1) }
                 })
             }
         }).toString()
@@ -98,6 +113,7 @@ internal fun function(
                 "integer" -> require(value is Number && value.toDouble() in 1.0..9007199254740991.0 &&
                     value.toLong().toDouble() == value.toDouble())
                 "boolean" -> require(value is Boolean)
+                "array" -> require(value is JSONArray && f.items != null && ChatToolSchema.accepts(arguments, args))
                 else -> require(value is String && value.length <= 8192 && '\u0000' !in value)
             }
         }

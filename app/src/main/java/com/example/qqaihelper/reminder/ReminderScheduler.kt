@@ -10,6 +10,8 @@ import android.os.Build
 import androidx.core.app.NotificationManagerCompat
 import com.example.qqaihelper.data.Item
 import com.example.qqaihelper.HomeActivity
+import com.example.qqaihelper.data.inTransaction
+import kotlinx.coroutines.CancellationException
 
 /** Schedules one-shot local reminders for open tasks. */
 class ReminderScheduler(private val context: Context) {
@@ -19,24 +21,78 @@ class ReminderScheduler(private val context: Context) {
 
     fun reconcile(itemId: Long) = reconcile(HomeActivity.graphFor(context).helper.readableDatabase, itemId)
 
-    internal fun reconcile(db: SQLiteDatabase, itemId: Long, restoreReplay: Boolean = false) = synchronized(RECONCILE_LOCK) {
+    internal data class ChangeResult(val pending: Boolean, val results: Map<Long, Result>)
+
+    /** The caller records the item in reminder_recovery in the same transaction as the edit.
+     * Only acknowledge this generation after all cancellations and installs have succeeded. */
+    internal fun reconcileChange(db: SQLiteDatabase, itemId: Long): ChangeResult {
+        val installed = mutableMapOf<Long, Result>()
+        val completed = try {
+            ReminderRecoveryStore.drain(db, itemId) { id ->
+                reconcileRows(db, id, restoreReplay = false, installed = installed)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            // A database failure after commit must not be reported as a failed edit.
+            ReminderRecoveryStore.notifyChanged()
+            false
+        }
+        return ChangeResult(!completed, installed)
+    }
+
+    internal fun reconcile(db: SQLiteDatabase, itemId: Long, restoreReplay: Boolean = false) {
+        try {
+            reconcileRows(db, itemId, restoreReplay)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: RuntimeException) {
+            // Manual edits do not necessarily have a pre-existing recovery entry.
+            if (!restoreReplay) {
+                db.inTransaction { ReminderRecoveryStore.recordRestore(db, setOf(itemId)) }
+                ReminderRecoveryStore.notifyChanged()
+            }
+            throw failure
+        }
+    }
+
+    private fun reconcileRows(
+        db: SQLiteDatabase, itemId: Long, restoreReplay: Boolean,
+        installed: MutableMap<Long, Result>? = null,
+    ) = synchronized(RECONCILE_LOCK) {
         val rows = ReminderStore.list(db, itemId)
         val deadline = ReminderStore.currentTrigger(db, itemId)
-        if (deadline == null) cancelDeadline(itemId)
+        // A failed platform call must not block independent reminders on this item.
+        var failure: RuntimeException? = null
+        fun attempt(operation: () -> Unit) {
+            try {
+                operation()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: RuntimeException) {
+                if (failure == null) failure = error
+            }
+        }
+        if (deadline == null) attempt { cancelDeadline(itemId) }
         rows.forEach { row ->
             if (row.status != "scheduled" || !row.explicit && deadline == null) {
-                if (row.explicit) cancelReminder(row)
+                if (row.explicit) attempt { cancelReminder(row) }
                 return@forEach
             }
             val triggerAt = ReminderStore.currentReminderTrigger(db, row.id)
             if (triggerAt == null) {
-                cancelReminder(row)
+                attempt { cancelReminder(row) }
                 return@forEach
             }
             // Do not discard a valid inexact alarm just because its nominal time has passed.
             val overdue = triggerAt <= System.currentTimeMillis()
-            if (!overdue || restoreReplay) install(row, triggerAt, overdue)
+            if (!overdue || restoreReplay) attempt {
+                val result = install(row, triggerAt, overdue)
+                installed?.put(row.id, result)
+            }
         }
+        failure?.let { throw it }
+        Unit
     }
 
     fun reconcileEvent(eventId: Long) {

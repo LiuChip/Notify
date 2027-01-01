@@ -1,0 +1,14 @@
+<resources>
+    <string name="review_decline">拒绝</string>
+    <string name="review_allow_once">仅允许本次</string>
+    <string name="review_previous">原来　%1$s</string>
+    <string name="review_proposed">改为　%1$s</string>
+    <string name="review_date">%1$s · %2$s</string>
+    <string name="review_time">事项时间</string>
+    <string name="review_reminder">提醒时间</string>
+    <plurals name="review_early_minutes">
+        <item quantity="other">提醒时间 · 提前 %1$d 分钟</item>
+    </plurals>
+    <string name="review_at_start">提醒时间 · 准时</string>
+    <string name="review_clock_readout">从 %1$s 改为 %2$s</string>
+</resources>
