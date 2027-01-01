@@ -11,6 +11,14 @@ plugins {
 // Never reuse Notify's signing configuration for the old application identity.
 val legacyExport = providers.gradleProperty("legacyExport").orNull == "true"
 val acceptanceTarget = providers.gradleProperty("acceptanceTarget").orNull
+
+// Advance the batch once per development delivery. Rebuilding the same batch keeps the
+// same version. Start a new release series at batch 1, independent of the legacy exporter.
+val notifyMajor = 1
+val notifyMinor = 1
+val notifyBatch = 9
+require(notifyMinor in 0..99 && notifyBatch in 1..999) { "Notify version components overlap" }
+
 if (legacyExport) {
     require(acceptanceTarget == null) { "Legacy export and acceptance targets cannot be combined" }
     layout.buildDirectory.set(layout.projectDirectory.dir("build/legacy-export"))
@@ -121,9 +129,9 @@ android {
         manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 37
-        // Android requires an integer versionCode even when the user-facing version is 1.0.
-        versionCode = 10
-        versionName = "1.0"
+        // Reserve two decimal digits for the series and three for the batch (1.1.9 = 101009).
+        versionCode = if (legacyExport) 10 else notifyMajor * 100_000 + notifyMinor * 1_000 + notifyBatch
+        versionName = if (legacyExport) "1.0" else "$notifyMajor.$notifyMinor.$notifyBatch"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

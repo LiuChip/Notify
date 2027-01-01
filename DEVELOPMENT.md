@@ -80,9 +80,10 @@ Debug APK 通常位于 `app/build/outputs/apk/debug/app-debug.apk`。安装到�
 
 Notify 首个正式版本的 `versionName` 为 `1.0`，Android `versionCode` 为 `10`。后续可升级版本使用递增的整数 `versionCode`。
 
-- 单项小修或小任务的验证构建采用 `x.x.x`，只递增末位，通常仅在本地保留。
-- 集中修复一组问题或新增一项功能时，递增第二位，作为小版本更新。
-- 大规模重写、界面重构或重大功能更新时，递增第一位，作为大版本更新。
+- 前两位表示版本系列，当前为 `1.1`。每个系列从第 1 批开始，第三位随开发批次递增。
+- 同一批重复构建沿用原版本号。`1.1.9` 是第 9 批，下一批为 `1.1.10`。
+
+在 `app/build.gradle.kts` 中用 `notifyMajor` 和 `notifyMinor` 指定系列，每批只更新一次 `notifyBatch`。Android `versionCode` 按 `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch` 计算，`1.1.9` 对应 `101009`。旧版导出工具沿用原版本号。
 
 Release 签名不是普通 Debug 构建的前置条件。构建脚本只会在本机 `local.properties` 提供完整配置时创建 Release 签名配置；否则生成的 Release 产物不能视为可直接分发的正式签名包。当前读取的配置键为：
 

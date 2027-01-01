@@ -229,9 +229,20 @@ class SqliteBackup(
         SQLiteDatabase.create(null).use { canonical ->
             helper.createSchema(canonical, ScheduleDbHelper.DATABASE_VERSION)
             if (hasChats) ConversationDatabase(appContext).use { it.onCreate(canonical) }
-            if (schemaSignature(canonical) != schemaSignature(database)) {
-                throw IOException("备份数据库表结构不受支持。")
+            val expected = schemaSignature(canonical)
+            val actual = schemaSignature(database)
+            if (expected == actual) return
+            // Combined archives carry the schedule version only. Upgrade the extracted copy
+            // only if the entire schema matches the previous conversation format.
+            if (hasChats) {
+                val key = "columns:chat_session"
+                val legacyColumns = expected.getValue(key).filterNot { it.startsWith("title_custom|") }
+                if (actual == expected + (key to legacyColumns)) {
+                    database.execSQL(ConversationDatabase.ADD_CUSTOM_TITLE)
+                    if (schemaSignature(database) == expected) return
+                }
             }
+            throw IOException("备份数据库表结构不受支持。")
         }
     }
 

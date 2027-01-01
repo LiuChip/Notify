@@ -15,17 +15,31 @@ class ConversationStore(context: Context) {
     fun close() = helper.close()
 
     fun sessions(): List<ConversationSession> = helper.readableDatabase.rawQuery(
-        "SELECT id,title,updated_at FROM chat_session ORDER BY updated_at DESC", null
+        "SELECT id,title,updated_at,title_custom FROM chat_session ORDER BY updated_at DESC", null
     ).use { cursor ->
         buildList {
             while (cursor.moveToNext()) add(
-                ConversationSession(cursor.getString(0), cursor.getString(1), cursor.getLong(2))
+                ConversationSession(cursor.getString(0), cursor.getString(1), cursor.getLong(2), cursor.getInt(3) != 0)
             )
         }
     }
 
     fun createSession(now: Long = System.currentTimeMillis()): ConversationSession =
         insertSession(helper.writableDatabase, now)
+
+    /** A custom title survives later turns without moving the chat in the history. */
+    fun renameSession(id: String, title: String): Boolean {
+        val name = title.trim()
+        if (name.isEmpty() || name.length > MANUAL_TITLE_LIMIT) return false
+        return helper.writableDatabase.update(
+            "chat_session",
+            ContentValues().apply {
+                put("title", name)
+                put("title_custom", 1)
+            },
+            "id=?", arrayOf(id),
+        ) == 1
+    }
 
     /** Deletes one conversation and its messages as one transaction. */
     fun deleteSession(sessionId: String): Boolean {
@@ -129,14 +143,18 @@ class ConversationStore(context: Context) {
                 attachmentContent?.let { put("attachment_content", it) }
                 put("attachments_json", encodeAttachments(attachments))
             })
-            val sessionUpdates = ContentValues().apply { put("updated_at", now) }
-            if (role == ROLE_USER && content.isNotBlank()) {
-                val title = content.lineSequence().first().trim().take(TITLE_LIMIT).ifBlank { DEFAULT_TITLE }
-                sessionUpdates.put("title", title)
-            }
-            db.update("chat_session", sessionUpdates, "id=?", arrayOf(sessionId))
+            updateActivity(db, sessionId, now, content.takeIf { role == ROLE_USER && it.isNotBlank() })
             id
         }
+    }
+
+    private fun updateActivity(db: SQLiteDatabase, sessionId: String, now: Long, titleSource: String?) {
+        val candidate = titleSource?.let { it.lineSequence().first().trim().take(TITLE_LIMIT).ifBlank { DEFAULT_TITLE } }
+        db.execSQL(
+            """UPDATE chat_session SET updated_at=?,
+               title=CASE WHEN title_custom=0 THEN COALESCE(?, title) ELSE title END WHERE id=?""",
+            arrayOf<Any?>(now, candidate, sessionId),
+        )
     }
 
     /** Unsent private copies survive tab changes and process recreation, scoped to one chat. */
@@ -209,15 +227,7 @@ class ConversationStore(context: Context) {
                 "SELECT content FROM chat_message WHERE session_id=? AND role=? ORDER BY id LIMIT 1",
                 arrayOf(sessionId, ROLE_USER)
             ).use { if (it.moveToFirst()) it.getString(0) else content }
-            db.update(
-                "chat_session",
-                ContentValues().apply {
-                    put("title", firstUser.lineSequence().first().trim().take(TITLE_LIMIT).ifBlank { DEFAULT_TITLE })
-                    put("updated_at", now)
-                },
-                "id=?",
-                arrayOf(sessionId),
-            )
+            updateActivity(db, sessionId, now, firstUser)
             db.setTransactionSuccessful()
             return sessionId
         } finally {
@@ -234,7 +244,10 @@ class ConversationStore(context: Context) {
         ).use { if (it.moveToFirst()) it.getString(0) else null } ?: return null
         db.delete("chat_message", "session_id=? AND id>=?", arrayOf(sessionId, id.toString()))
         db.execSQL(
-            "UPDATE chat_session SET title=COALESCE((SELECT substr(trim(content),1,$TITLE_LIMIT) FROM chat_message WHERE session_id=? AND role=? ORDER BY id LIMIT 1), ?), updated_at=? WHERE id=?",
+            """UPDATE chat_session SET title=CASE WHEN title_custom=0 THEN
+               COALESCE((SELECT substr(trim(content),1,$TITLE_LIMIT) FROM chat_message
+                         WHERE session_id=? AND role=? ORDER BY id LIMIT 1), ?)
+               ELSE title END, updated_at=? WHERE id=?""",
             arrayOf<Any?>(sessionId, ROLE_USER, DEFAULT_TITLE, System.currentTimeMillis(), sessionId),
         )
         return sessionId
@@ -275,6 +288,7 @@ class ConversationStore(context: Context) {
         const val ROLE_USER = "user"
         const val ROLE_ASSISTANT = "assistant"
         const val DEFAULT_TITLE = "新对话"
+        const val MANUAL_TITLE_LIMIT = 80
         private const val TITLE_LIMIT = 32
         private const val ANSWER_ONLY_EDIT = "notify:answer_only_edit"
 
@@ -289,7 +303,12 @@ class ConversationStore(context: Context) {
     }
 }
 
-data class ConversationSession(val id: String, val title: String, val updatedAt: Long)
+data class ConversationSession(
+    val id: String,
+    val title: String,
+    val updatedAt: Long,
+    val customTitle: Boolean = false,
+)
 
 data class ConversationMessage(
     val id: Long,
@@ -321,7 +340,8 @@ internal class ConversationDatabase(context: Context) : SQLiteOpenHelper(context
                 id TEXT PRIMARY KEY NOT NULL,
                 title TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
+                updated_at INTEGER NOT NULL,
+                title_custom INTEGER NOT NULL DEFAULT 0
             )
         """.trimIndent())
         db.execSQL("""
@@ -351,11 +371,13 @@ internal class ConversationDatabase(context: Context) : SQLiteOpenHelper(context
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE chat_message ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'")
         }
+        if (oldVersion < 5) db.execSQL(ADD_CUSTOM_TITLE)
     }
 
     companion object {
         private const val DATABASE_NAME = "agent_conversations.db"
-        private const val VERSION = 4
+        private const val VERSION = 5
+        const val ADD_CUSTOM_TITLE = "ALTER TABLE chat_session ADD COLUMN title_custom INTEGER NOT NULL DEFAULT 0"
         private const val CREATE_PENDING =
             "CREATE TABLE chat_pending(session_id TEXT PRIMARY KEY NOT NULL, attachments_json TEXT NOT NULL)"
     }

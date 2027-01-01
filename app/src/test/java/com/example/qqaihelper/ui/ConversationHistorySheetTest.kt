@@ -44,6 +44,16 @@ class ConversationHistorySheetTest {
         context.deleteDatabase(ScheduleDbHelper.DATABASE_NAME)
     }
 
+    @Test fun searchUsesTranslatedDefaultButNeverTranslatesAManualTitle() {
+        val auto = ConversationSession("1", ConversationStore.DEFAULT_TITLE, 2)
+        val manual = auto.copy(id = "2", customTitle = true)
+        val state = ConversationViewModel.State(sessions = listOf(auto, manual))
+        val zone = ZoneId.of("UTC")
+        val english = historyRows(state, "new chat", zone, "New chat").single()
+        assertEquals(auto.copy(title = "New chat"), english.session)
+        assertEquals(manual, historyRows(state, manual.title, zone, "New chat").single().session)
+    }
+
     @Test fun dayHeadersAreLocalAndRecomputedAfterFilteringAcrossFallBack() {
         val zone = ZoneId.of("America/New_York")
         val sessions = listOf(

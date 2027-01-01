@@ -81,9 +81,10 @@ Debug APK는 보통 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니�
 
 Notify의 첫 정식 버전은 `versionName`이 `1.0`이고 Android `versionCode`가 `10`입니다. 이후 업데이트마다 정수인 `versionCode`를 올립니다.
 
-- 작은 수정이나 단일 작업을 확인하는 빌드는 `x.x.x`의 마지막 숫자만 올리며 보통 로컬에만 보관합니다.
-- 관련 오류를 한꺼번에 수정하거나 기능을 추가하는 경우 마이너 업데이트로 두 번째 숫자를 올립니다.
-- 대규모 코드 재작성, UI 개편, 주요 기능 변경 시 메이저 업데이트로 첫 번째 숫자를 올립니다.
+- 앞의 두 숫자는 릴리스 계열을 나타냅니다. 현재 계열은 `1.1`입니다. 세 번째 숫자는 개발 차수로, 새 계열마다 1부터 시작합니다.
+- 같은 차수를 다시 빌드할 때는 버전을 유지합니다. 9차는 `1.1.9`이고 다음 차수는 `1.1.10`입니다.
+
+`app/build.gradle.kts`에서 `notifyMajor`와 `notifyMinor`로 계열을 지정하고 차수마다 `notifyBatch`를 한 번만 변경합니다. Android `versionCode`는 `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch`로 계산하므로 `1.1.9`는 `101009`에 해당합니다. 이전 버전용 내보내기 도구는 기존 버전을 유지합니다.
 
 Release 서명은 일반 Debug 빌드의 선행 조건이 아닙니다. 빌드 스크립트는 로컬 `local.properties`에 필요한 전체 설정이 있을 때만 Release 서명 구성을 만듭니다. 그렇지 않으면 생성된 Release 산출물을 바로 배포할 수 있는 정식 서명 패키지로 간주하면 안 됩니다. 현재 사용하는 설정 키는 다음과 같습니다.
 

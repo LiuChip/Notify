@@ -24,6 +24,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.qqaihelper.HomeActivity
 import com.example.qqaihelper.R
 import com.example.qqaihelper.data.ConversationSession
+import com.example.qqaihelper.data.ConversationStore
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -71,7 +72,7 @@ class ConversationHistorySheet : BottomSheetDialogFragment(R.layout.sheet_conver
             val state = model.state.value
             val notice = state.historyNotice()
             val query = search.text.toString().trim()
-            val results = historyRows(state, query, zone)
+            val results = historyRows(state, query, zone, getString(R.string.chat_default_title))
             busy.isVisible = notice != null
             if (notice != null) busy.setText(notice)
             clear.isVisible = query.isEmpty() && state.sessions.isNotEmpty()
@@ -145,16 +146,26 @@ internal data class HistoryRow(
     val enabled: Boolean,
 )
 
+internal fun ConversationSession.displayTitle(defaultTitle: String): String =
+    if (!customTitle && title == ConversationStore.DEFAULT_TITLE) defaultTitle else title
+
 /** Sessions are already newest first. Group after filtering, using local calendar days across DST. */
-internal fun historyRows(state: ConversationViewModel.State, query: String, zone: ZoneId): List<HistoryRow> {
+internal fun historyRows(
+    state: ConversationViewModel.State,
+    query: String,
+    zone: ZoneId,
+    defaultTitle: String = ConversationStore.DEFAULT_TITLE,
+): List<HistoryRow> {
     var previous: LocalDate? = null
     val enabled = state.historyNotice() == null
     return state.sessions.mapNotNull { session ->
-        if (!session.title.contains(query, ignoreCase = true)) return@mapNotNull null
+        val title = session.displayTitle(defaultTitle)
+        if (!title.contains(query, ignoreCase = true)) return@mapNotNull null
         val date = Instant.ofEpochMilli(session.updatedAt).atZone(zone).toLocalDate()
         val heading = date.takeUnless { it == previous }
         previous = date
-        HistoryRow(session, heading, state.sessionId == session.id, enabled)
+        val display = if (title == session.title) session else session.copy(title = title)
+        HistoryRow(display, heading, state.sessionId == session.id, enabled)
     }
 }
 

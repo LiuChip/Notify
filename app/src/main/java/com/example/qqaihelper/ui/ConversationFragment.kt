@@ -146,12 +146,23 @@ class ConversationFragment : Fragment() {
         emptyState = view.findViewById(R.id.chatEmptyState)
 
         view.findViewById<View>(R.id.chatHistoryButton).setOnClickListener { showHistory() }
+        val title = view.findViewById<TextView>(R.id.chatSessionTitle)
+        val rename = view.findViewById<View>(R.id.chatRenameButton)
+        rename.setOnClickListener {
+            val state = viewModel.state.value
+            val session = state.sessions.firstOrNull { it.id == state.sessionId } ?: return@setOnClickListener
+            if (childFragmentManager.findFragmentByTag(RenameChatDialog.TAG) == null) {
+                RenameChatDialog.create(session.id, session.displayTitle(getString(R.string.chat_default_title)))
+                    .showNow(childFragmentManager, RenameChatDialog.TAG)
+            }
+        }
         val newChat = view.findViewById<View>(R.id.chatNewButton)
         newChat.setOnClickListener { viewModel.newConversation() }
         childFragmentManager.setFragmentResultListener(ServiceModelSheet.CHAT, viewLifecycleOwner) { _, data ->
             viewModel.selectModel(ServiceModelSheet.target(data), ServiceModelSheet.selection(data))
         }
-        view.findViewById<View>(R.id.chatModelSelector).setOnClickListener {
+        val modelSelector = view.findViewById<com.google.android.material.button.MaterialButton>(R.id.chatModelSelector)
+        modelSelector.setOnClickListener {
             val session = viewModel.state.value.sessionId ?: return@setOnClickListener
             if (childFragmentManager.findFragmentByTag(ServiceModelSheet.CHAT) != null) return@setOnClickListener
             val choice = viewModel.currentModel(session)
@@ -221,13 +232,16 @@ class ConversationFragment : Fragment() {
             viewModel.state.collect { state ->
                 bindDraft(state.sessionId)
                 newChat.isEnabled = !state.sending && !state.loading && !state.importing
+                val session = state.sessions.firstOrNull { it.id == state.sessionId }
+                rename.isEnabled = newChat.isEnabled && session != null
+                val defaultTitle = getString(R.string.chat_default_title)
+                title.text = session?.displayTitle(defaultTitle) ?: defaultTitle
                 renderAttachmentPreview()
                 timeline?.submit(state.sessionId, state.messages)
                 emptyState?.visibility = if (state.messages.isEmpty()) View.VISIBLE else View.GONE
-                view.findViewById<TextView>(R.id.chatSessionTitle).text = state.sessions
-                    .firstOrNull { it.id == state.sessionId }?.title ?: "新对话"
                 val modelLabel = state.modelName.ifBlank { getString(R.string.chat_service_pick) }
-                view.findViewById<com.google.android.material.button.MaterialButton>(R.id.chatModelSelector).text = modelLabel
+                if (modelSelector.text != modelLabel) modelSelector.text = modelLabel
+                if (modelSelector.tooltipText != modelLabel) modelSelector.tooltipText = modelLabel
                 updateSendButton(state.sending, state.loading)
                 if (state.error == null) {
                     lastReportedError = null

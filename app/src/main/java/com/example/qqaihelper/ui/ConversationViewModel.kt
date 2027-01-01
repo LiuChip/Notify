@@ -192,19 +192,34 @@ class ConversationViewModel(
     }
 
     /** Block send, edit and a second switch while a session change is waiting on storage. */
-    private fun changeSession(action: () -> ConversationSession?) {
+    private fun updateSession(action: suspend () -> Unit) {
         val current = mutableState.value
         if (current.sending || current.importing || current.loading) return
         mutableState.update { it.copy(loading = true) }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val next = action()
-                if (next == null) mutableState.update { it.copy(loading = false) } else publish(next)
+                action()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                mutableState.update { it.copy(loading = false, error = "无法更新对话，请稍后重试") }
+                val message = getApplication<Application>().getString(R.string.chat_update_failure)
+                mutableState.update { it.copy(loading = false, error = message) }
             }
+        }
+    }
+
+    private fun changeSession(action: () -> ConversationSession?) = updateSession {
+        val next = action()
+        if (next == null) mutableState.update { it.copy(loading = false) } else publish(next)
+    }
+
+    fun renameConversation(id: String, title: String) {
+        if (id != state.value.sessionId || title.isBlank()) return
+        updateSession {
+            check(store.renameSession(id, title))
+            // A title edit doesn't replace the active conversation or touch its composer.
+            val sessions = store.sessions()
+            mutableState.update { it.copy(loading = false, sessions = sessions, error = null) }
         }
     }
 

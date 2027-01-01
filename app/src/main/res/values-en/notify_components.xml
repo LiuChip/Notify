@@ -25,6 +25,10 @@
     <string name="chat_start_title">How can I help?</string>
     <string name="chat_start_hint">Send a message or attach images and files.</string>
     <string name="chat_history_button">Chat history</string>
+    <string name="chat_default_title">New chat</string>
+    <string name="chat_rename_button">Rename chat</string>
+    <string name="chat_rename_hint">Chat title</string>
+    <string name="chat_update_failure">Couldn’t update the chat. Try again later.</string>
     <string name="chat_new_button">New chat</string>
     <string name="chat_latest_button">Jump to latest message</string>
     <string name="notify_chat_hint">Message…</string>

@@ -16,20 +16,18 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/chatHistoryButton"
-            style="@style/Widget.Material3.Button.TextButton.Icon"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            style="@style/Widget.Notify.HomeIcon"
+            android:layout_marginEnd="@dimen/notify_touch_target_min"
             android:contentDescription="@string/chat_history_button"
-            android:minWidth="48dp"
-            android:text=""
-            app:icon="@drawable/ic_history"
-            app:iconSize="22dp" />
+            android:tooltipText="@string/chat_history_button"
+            app:icon="@drawable/ic_chat_history" />
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="center"
+            android:paddingTop="@dimen/notify_space_md"
             android:orientation="vertical">
 
             <TextView
@@ -39,7 +37,7 @@
                 android:ellipsize="end"
                 android:gravity="center"
                 android:maxLines="1"
-                android:text="新对话"
+                android:text="@string/chat_default_title"
                 android:textAppearance="?attr/textAppearanceTitleMedium"
                 android:textStyle="bold" />
 
@@ -52,8 +50,10 @@
                 android:minWidth="0dp"
                 android:maxLines="1"
                 android:ellipsize="end"
-                android:paddingHorizontal="8dp"
-                android:text="选择模型"
+                android:paddingHorizontal="@dimen/notify_space_xs"
+                android:paddingTop="0dp"
+                android:paddingBottom="@dimen/notify_space_lg"
+                android:text="@string/chat_service_pick"
                 android:textSize="12sp"
                 app:icon="@drawable/ic_expand_more"
                 app:iconGravity="end"
@@ -62,15 +62,20 @@
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/chatNewButton"
-            style="@style/Widget.Material3.Button.TextButton.Icon"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:contentDescription="@string/chat_new_button"
-            android:minWidth="48dp"
-            android:text=""
+            android:id="@+id/chatRenameButton"
+            style="@style/Widget.Notify.HomeIcon"
+            android:contentDescription="@string/chat_rename_button"
+            android:tooltipText="@string/chat_rename_button"
             app:icon="@drawable/ic_edit"
-            app:iconSize="22dp" />
+            app:iconTint="@color/chat_header_icon" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/chatNewButton"
+            style="@style/Widget.Notify.HomeIcon"
+            android:contentDescription="@string/chat_new_button"
+            android:tooltipText="@string/chat_new_button"
+            app:icon="@drawable/ic_chat_new"
+            app:iconTint="@color/chat_header_icon" />
     </LinearLayout>
 
     <include layout="@layout/organize_pending" />

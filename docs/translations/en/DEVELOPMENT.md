@@ -81,9 +81,10 @@ The Debug APK is normally at `app/build/outputs/apk/debug/app-debug.apk`. Instal
 
 Notify’s first official release has `versionName` `1.0` and Android `versionCode` `10`. Increase the integer `versionCode` for each subsequent upgrade.
 
-- For a build that checks one small fix or task, increment only the final component of `x.x.x`. These builds usually stay local.
-- For a batch of related fixes or a new feature, increment the second component for a minor release.
-- For a substantial rewrite, UI overhaul, or major feature update, increment the first component for a major release.
+- The first two components identify the release series, currently `1.1`. The third counts development batches from 1 in each series.
+- Rebuilding the same batch keeps its version. Batch 9 is `1.1.9`, and the next batch is `1.1.10`.
+
+Set the series with `notifyMajor` and `notifyMinor` in `app/build.gradle.kts`. Update `notifyBatch` once per batch. Android `versionCode` is `notifyMajor * 100000 + notifyMinor * 1000 + notifyBatch`, so `1.1.9` maps to `101009`. The legacy exporter keeps its existing version.
 
 Release signing is not required for an ordinary Debug build. Build scripts create a Release signing configuration only when complete values are present in the local `local.properties`. Otherwise, the generated Release artifact is not a formally signed package for distribution. The configuration keys are:
 

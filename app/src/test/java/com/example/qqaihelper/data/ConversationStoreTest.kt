@@ -1,6 +1,7 @@
 package com.example.qqaihelper.data
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -30,8 +31,15 @@ class ConversationStoreTest {
         context.deleteDatabase("agent_conversations.db")
     }
 
+    private fun SQLiteDatabase.createLegacySession() {
+        execSQL("""CREATE TABLE chat_session(id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL,
+            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)""")
+        execSQL("INSERT INTO chat_session VALUES('old', '原有标题', 100, 123)")
+    }
+
     @Test fun upgradingVersionOnePreservesExistingConversationAndEnablesToolHistory() {
         context.openOrCreateDatabase("agent_conversations.db", Context.MODE_PRIVATE, null).use { db ->
+            db.createLegacySession()
             db.execSQL("CREATE TABLE chat_message(id INTEGER PRIMARY KEY,session_id TEXT,role TEXT,content TEXT,events_json TEXT,complete INTEGER,created_at INTEGER,attachment_name TEXT,attachment_content TEXT)")
             db.execSQL("INSERT INTO chat_message VALUES (1,'old','assistant','原有内容','[]',1,123,null,null)")
             db.version = 1
@@ -45,6 +53,7 @@ class ConversationStoreTest {
 
     @Test fun upgradingVersionTwoKeepsLegacyTextAndToolHistoryAndStartsWithEmptyDraft() {
         context.openOrCreateDatabase("agent_conversations.db", Context.MODE_PRIVATE, null).use { db ->
+            db.createLegacySession()
             db.execSQL("CREATE TABLE chat_message(id INTEGER PRIMARY KEY,session_id TEXT,role TEXT,content TEXT,events_json TEXT,complete INTEGER,created_at INTEGER,attachment_name TEXT,attachment_content TEXT,tool_history TEXT)")
             db.execSQL("INSERT INTO chat_message VALUES (1,'old','user','prompt','[]',1,1,'a.txt','old data','[{}]')")
             db.version = 2
@@ -54,6 +63,73 @@ class ConversationStoreTest {
         assertEquals("[{}]", msg.toolHistory)
         assertTrue(msg.attachments.isEmpty())
         assertTrue(store.pending("old").isEmpty())
+    }
+
+    @Test fun upgradingVersionFourKeepsAutomaticTitlesUntilTheUserRenamesTheChat() {
+        context.openOrCreateDatabase("agent_conversations.db", Context.MODE_PRIVATE, null).use { db ->
+            db.createLegacySession()
+            db.execSQL("""CREATE TABLE chat_message(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES chat_session(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+                content TEXT NOT NULL, events_json TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)),
+                created_at INTEGER NOT NULL, attachment_name TEXT, attachment_content TEXT,
+                tool_history TEXT NOT NULL DEFAULT '[]', attachments_json TEXT NOT NULL DEFAULT '[]')""")
+            db.execSQL("CREATE INDEX chat_message_session_order ON chat_message(session_id,id)")
+            db.execSQL("CREATE TABLE chat_pending(session_id TEXT PRIMARY KEY NOT NULL, attachments_json TEXT NOT NULL)")
+            db.execSQL("""INSERT INTO chat_message(session_id,role,content,events_json,complete,created_at)
+                VALUES('old','user','原有内容','[]',1,123)""")
+            db.version = 4
+        }
+        assertEquals(ConversationSession("old", "原有标题", 123), store.sessions().single())
+        assertEquals("原有内容", store.messages("old").single().content)
+        store.addMessage("old", "user", "自动标题")
+        assertEquals("自动标题", store.sessions().single().title)
+        assertTrue(store.renameSession("old", "自选标题"))
+        store.addMessage("old", "user", "继续对话")
+        assertEquals("自选标题", store.sessions().single().title)
+    }
+
+    @Test fun customTitleSurvivesReopeningSendingEditingAndRetractingEvenTheFirstMessage() {
+        val chat = store.createSession(now = 1)
+        val other = store.createSession(now = 2)
+        val title = "课程设计 · 周报"
+        assertTrue(store.renameSession(chat.id, "  $title  "))
+        store.close()
+        store = ConversationStore(context)
+        val renamed = chat.copy(title = title, customTitle = true)
+        assertEquals(listOf(other, renamed), store.sessions())
+        val first = store.addMessage(chat.id, "user", "第一条消息", now = 3)
+        store.addMessage(chat.id, "assistant", "收到", now = 4)
+        assertEquals(renamed.copy(updatedAt = 4), store.latestSession())
+        assertEquals(chat.id, store.editUserAndTrim(first, "修改后的消息", now = 5))
+        assertEquals(renamed.copy(updatedAt = 5), store.latestSession())
+        assertEquals(chat.id, store.retractFrom(first))
+        assertTrue(store.messages(chat.id).isEmpty())
+        assertEquals(title, store.latestSession()?.title)
+        assertTrue(store.renameSession(chat.id, "第二个标题"))
+        assertEquals("第二个标题", store.latestSession()?.title)
+    }
+
+    @Test fun explicitDefaultTitleIsStillACustomTitle() {
+        val chat = store.createSession()
+        assertTrue(store.renameSession(chat.id, ConversationStore.DEFAULT_TITLE))
+        store.addMessage(chat.id, "user", "保留原名")
+        assertEquals(ConversationStore.DEFAULT_TITLE, store.sessions().single().title)
+        assertTrue(store.sessions().single().customTitle)
+    }
+
+    @Test fun invalidRenamesNeverChangeTheChatOrDisableAutomaticNaming() {
+        val chat = store.createSession()
+        val limit = "名".repeat(ConversationStore.MANUAL_TITLE_LIMIT)
+        assertFalse(store.renameSession("missing", "不存在"))
+        assertFalse(store.renameSession(chat.id, " \t\n　"))
+        assertFalse(store.renameSession(chat.id, limit + "名"))
+        assertEquals(chat, store.sessions().single())
+        store.addMessage(chat.id, "user", "自动命名")
+        assertEquals("自动命名", store.sessions().single().title)
+        assertTrue(store.renameSession(chat.id, limit))
+        assertEquals(limit, store.sessions().single().title)
     }
 
     @Test fun persistsMessagesProcessDetailsAndSelectedFileContentLocally() {
